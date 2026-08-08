@@ -72,6 +72,12 @@ async function runAll() {
   const e2eMcpTest = await import("../openhands-tools/e2e-mcp.test.ts");
   await e2eMcpTest.run();
 
+  // openhands-ocr 感知引擎测试（07 移植）
+  const ocrTest = await import("../ocr/ocr.test.ts");
+  await ocrTest.run();
+  const winOcrTest = await import("../ocr/win-ocr.test.ts");
+  await winOcrTest.run();
+
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
   await treeTest.run();

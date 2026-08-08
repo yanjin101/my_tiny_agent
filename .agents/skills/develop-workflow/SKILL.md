@@ -25,7 +25,7 @@ Spec → Design → Plan → Implement → Review → Verify
 | Design | `project_develop_docs/designs/{模块}.md` | AI 起草，人确认 | `designs/README.md` |
 | Plan | `project_develop_docs/plans/{phase}-{模块}.md` | AI 写，人批准后执行 | `plans/README.md` |
 | Implement | 代码 + 测试 | AI 写，人审查 | 代码规范（`模块开发规范.md` §5） |
-| Review | 审查本次新增/修改代码（加载 `code-review` skill） | AI 自主执行 | `code-review` skill |
+| Review | 审查本次新增/修改代码（加载 `code-review` skill）+ 大任务开对抗式审查子 agent | AI 自主执行 | `code-review` skill + 本文档「对抗式审查」节 |
 | Verify | 测试通过 + 闭环验证 | AI 执行 | 本文档「闭环验证」节 |
 
 **每篇文档顶部必须有**（`doc-completeness` check 强制）：
@@ -94,6 +94,18 @@ Spec → Design → Plan → Implement → Review → Verify
 - **审查框架**：5 支柱（正确性/安全性/可维护性/性能/测试），分级 🔴 阻塞 / 🟡 建议 / 💭 小改进
 - **结果处置**：🔴 必须修复后才算完成；🟡/💭 可保留，落盘到 `project_develop_docs/audits/` 追踪（写审计或 postmortem 时附审查结论）
 - **完整框架**见 `project_develop_docs/audits/README.md`；审查 lens（slop/test）见 `code-review` skill
+
+## 对抗式审查（独立视角，大任务必做）
+
+**实施完成后（验收前），开后台对抗审查子 agent 复核本次开发过程。** 代码审查查"代码对不对"，对抗审查查"流程合不合规 + 决策与实现是否一致"——主 agent 有认知盲区（改了 A 忘同步 B、中途拍板没登记 plan、design 承诺没落地），独立视角才能发现。
+
+- **触发时机**：Implement + 文档三件套完成后、验收（verify）之前；大任务（多文件/跨文档/长会话）必做
+- **开法**：后台 `Agent(run_in_background=true, subagent_type=explore)`，prompt 明确"对抗式审查、只读、以文件系统+git 为证据"
+- **维度**（大任务可拆两个子 agent 分工）：
+  - **流程与文档**：plan ticket 状态/认领/归档、baseline 只减不增、文档规范（design 无过程残留/spec 决策登记/doc-completeness/no-user-path）、模块 README 同步、git 提交边界、devlogs/audits 完整性
+  - **代码与 spec 对照**：spec 决策表逐条 vs 实现、事件透传彻底性、scope 原语自洽、死代码/残留、测试覆盖、决策改了没更新 spec
+- **结果处置**：🔴 必须修（验收前）；🟡/💭 落盘 audits/ 追踪；审查结论写入 03 式审查报告（audits/）
+- **依据**：2026-08-08 03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中
 
 ## 闭环验证（最重要）
 

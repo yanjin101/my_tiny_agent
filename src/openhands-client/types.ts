@@ -153,6 +153,10 @@ export type EngineEvent =
   | { type: "engine.agent_message"; text: string }
   /** 工具审批请求（透传，2026-08-08 定位修正——审批决策上移消费方 ToolStateTracker） */
   | { type: "engine.request_permission"; tool_call_id: string; tool_name: string; raw_input?: string }
+  /** 工具结果载体（透传，2026-08-08 定位修正——finish 工具 observation 原样 emit，消费方判定） */
+  | { type: "engine.observation"; tool_name: string; text: string }
+  /** 壳会话状态同步（透传，2026-08-08 定位修正——D-T-4 状态同步原样 emit，消费方镜像进 engine.state） */
+  | { type: "engine.state_update"; status: string; at?: string }
   | { type: "engine.stage_report"; stage: string; result: string; detail?: string; next?: string }
   | { type: "engine.output"; status: "done" | "blocked"; detail?: string };
 
@@ -192,7 +196,7 @@ export type TransportEvent =
       tool_name: string;
       status: string;
       raw_output?: string;
-      /** 工具服务算好的确定性信号（design D-读写-3）：连续感知内容相同 → no_progress。openhands-client 消费该判定结果做 STUCK 检测（Effect），不自己重算 */
+      /** 工具服务算好的确定性信号（design D-读写-3）：连续感知内容相同 → no_progress。消费方 ToolStateTracker 消费该判定结果做 STUCK 检测（2026-08-08 定位修正），适配层不重算 */
       no_progress?: boolean;
       /** 错误源标注（2026-08-08 定位修正）：transport（调用层失败）/ tool（返回内容含错）/ 缺省 = 正常 */
       errorSource?: "transport" | "tool";
@@ -253,14 +257,15 @@ export interface ITransport {
   sessionGoalResume(opts: { sessionId: string }): Promise<{ ok: boolean }>;
   /** 最终结论（官方 GET /{id}/agent_final_response——最后 agent finish 文本） */
   sessionFinalResponse(opts: { sessionId: string }): Promise<AgentFinalResponse>;
-  /** 审批响应（request_permission 反向 RPC 的应答） */
+  /** 审批响应（request_permission 反向 RPC 的应答）——sessionId 显式传（不依赖 transport 实例状态，App 级复用安全） */
   approvePermission(opts: {
+    sessionId: string;
     toolCallId: string;
     decision: "approve_always" | "approve_once" | "reject";
   }): Promise<{ ok: boolean }>;
   /** 订阅被管 agent 事件（ACP session/update 反向推送） */
   onEvent(handler: (event: TransportEvent) => void): void;
-  /** 关闭连接 + 清理（design §4 cleanup） */
+  /** 关闭连接（App 级无状态——只释放连接资源；会话删除由 sessionCancel 负责，2026-08-08 scope 修正） */
   close(): Promise<void>;
 }
 

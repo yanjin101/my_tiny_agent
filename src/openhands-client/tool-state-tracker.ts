@@ -5,8 +5,9 @@
 // 结果写工具状态文件（{root}/.mypi/tools/<tool>/，Agent 级分区，跨 session 存活）。
 // 适配层（openhands-client）只透传事件，不判定。
 //
-// Scope：call 级（随一次 run 实例化，判定中间状态随 run 结束清理）；
-// 工具状态文件 = Agent 级（keyed by 工具名，跨 session 存活，模式 = 大脑 goal_memory）。
+// Scope：实例 = call 级（随一次 run 实例化，dispose 退订即弃）；判定状态（noProgressStreak）
+// 持久化在 state.json（Agent 级文件，跨 run 保留——工具状态不随 session 销毁，模式 = goal_memory）。
+// 工具状态文件 = Agent 级（keyed by 工具名，跨 session 存活）。
 // =============================================================================
 
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -120,7 +121,7 @@ function sanitizeToolName(tool: string): string {
 export interface ToolStateTrackerOptions {
   /** 工具状态根目录（{root}/.mypi/tools） */
   toolsDir: string;
-  /** 审批白名单前缀（approve_always）；非白名单 → reject；带 escalateReasons → escalate */
+  /** 审批白名单前缀（匹配 → approve_always；否则 reject）——当前仅两路，escalate 升级由消费方 hooks 处理 */
   allowPrefixes?: string[];
   /** no_progress 触发 STUCK 的连续次数（默认 3） */
   stuckThreshold?: number;
@@ -145,6 +146,7 @@ export interface ToolStateTrackerHooks {
  * 工具调用结果（engine.tool_call）按错误源分流写工具状态文件。
  */
 export class ToolStateTracker {
+  private readonly client: OpenHandsClient;
   private readonly store: ToolStateStore;
   private readonly stuckThreshold: number;
   private readonly allowPrefixes: string[];
@@ -153,6 +155,7 @@ export class ToolStateTracker {
   private readonly unsubscribers: Array<() => void> = [];
 
   constructor(client: OpenHandsClient, options: ToolStateTrackerOptions, hooks: ToolStateTrackerHooks = {}) {
+    this.client = client;
     this.store = new ToolStateStore(options.toolsDir);
     this.stuckThreshold = options.stuckThreshold ?? 3;
     this.allowPrefixes = options.allowPrefixes ?? [];
@@ -189,19 +192,22 @@ export class ToolStateTracker {
     if (ev.errorSource === "transport") {
       st.lastStatus = "transport_error";
       // 调用层失败不算工具踩坑（transport 故障），不 appendPitfall——记录状态即可
+      // 预留语义（2026-08-08）：真实 transport 调用层失败走命令 catch（throw），不进事件流；
+      // 本分支供未来"transport 把异常转 terminal 事件"的形态使用
       this.store.write(st);
       return;
     }
     if (ev.errorSource === "tool" || ev.status === "error") {
       st.lastStatus = "error";
       st.noProgressStreak = 0; // 失败 → no_progress 清零
-      // appendPitfall 内部更新 pitfallCount 并 write；随后用最新 st（重新读）覆盖 lastStatus 相关字段
+      // appendPitfall 内部更新 pitfallCount 并 write；随后用最新 st（重新读）合并首次 st 的 lastCalledAt
       this.store.appendPitfall(ev.tool_name, {
         module: "openhands-client/tool-state-tracker",
         input: ev.tool_call_id,
         output: `工具返回错误（status=${ev.status}）${ev.errorMessage ? `：${ev.errorMessage}` : ""}`,
       });
       const latest = this.store.read(ev.tool_name); // 含 appendPitfall 后的 pitfallCount
+      latest.lastCalledAt = st.lastCalledAt; // 继承首次 read 的 lastCalledAt（appendPitfall 内部 write 用旧值覆盖过）
       latest.lastStatus = "error";
       latest.noProgressStreak = 0;
       this.store.write(latest);
@@ -237,8 +243,11 @@ export class ToolStateTracker {
   /** 审批决策：白名单 approve_always / 非白 reject（适配层透传，判定在此） */
   private onRequestPermission(ev: Extract<EngineEvent, { type: "engine.request_permission" }>): void {
     if (!this.transport) return; // 无 transport 注入则消费方自行处理
+    const sessionId = this.client.status().session_id;
+    if (sessionId === null) return; // 无会话不审批
     const isAllow = this.allowPrefixes.some((p) => ev.tool_name.startsWith(p));
     void this.transport.approvePermission({
+      sessionId,
       toolCallId: ev.tool_call_id,
       decision: isAllow ? "approve_always" : "reject",
     });

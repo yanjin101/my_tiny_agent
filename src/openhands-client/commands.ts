@@ -258,6 +258,7 @@ export class OpenHandsClient {
 
     const to = validateTransition(s.execution_status, Status.RUNNING);
     await this.transport.approvePermission({
+      sessionId: s.session_id,
       toolCallId: s.escalation.toolCallId ?? s.escalation.reason, // 审批升级带真实 toolCallId；文本声明升级无工具调用，回落 reason
       decision: "approve_once",
     });
@@ -306,7 +307,7 @@ export class OpenHandsClient {
     if (s.execution_status === Status.WAITING) {
       const toolCallId = s.escalation?.toolCallId;
       if (s.session_id !== null && toolCallId !== undefined && toolCallId !== null) {
-        await this.transport.approvePermission({ toolCallId, decision: "reject" });
+        await this.transport.approvePermission({ sessionId: s.session_id, toolCallId, decision: "reject" });
       }
     }
     this.commitTransition(s.execution_status, to);
@@ -560,6 +561,24 @@ export class OpenHandsClient {
           tool_call_id: ev.tool_call_id,
           tool_name: ev.tool_name,
           ...(ev.raw_input !== undefined ? { raw_input: ev.raw_input } : {}),
+        });
+        break;
+      case "observation":
+        // 透传（2026-08-08 定位修正）：observation（finish 工具结果载体）原样 emit，消费方判定
+        this.phase.assertCanCommit();
+        this.events.emitEngine({
+          type: "engine.observation",
+          tool_name: ev.tool_name,
+          text: ev.text,
+        });
+        break;
+      case "state_update":
+        // 透传（2026-08-08 定位修正）：壳会话状态同步（D-T-4）原样 emit，消费方镜像进 engine.state
+        this.phase.assertCanCommit();
+        this.events.emitEngine({
+          type: "engine.state_update",
+          status: ev.status,
+          ...(ev.at !== undefined ? { at: ev.at } : {}),
         });
         break;
     }

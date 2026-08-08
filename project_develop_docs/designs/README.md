@@ -66,6 +66,8 @@ project_develop_docs/      → (文档目录，非源码架构)
 
 | 模块 | 设计文档 | 状态 | 实现位置 |
 |------|---------|------|---------|
+| agent 核心（01 移植） | `agent-core-port.md` | 已完成（2026-08-08） | `src/` |
+| OpenHands 消费层（02/03） | `openhands-client.md` | 已完成（2026-08-08 定位修正：适配层薄 + 小脑 call 级 + 工具状态文件化） | `src/openhands-client/` |
 | computer-use（屏幕操作引擎） | `computer-use/`（`engine.md` + `openhands-shell.md` + `brain-dashboard.md`） | 当前（进行中，D8 大脑走 ACP 解耦目标架构版，见 plans/） | `built-in-cli/computer-use/` + `src/openhands-client/` |
 | 项目规范检查 | `check.md` | 已完成 | `built-in-cli/check/` |
 | 可移植 check | `portable-check.md` | 已完成 | `built-in-cli/check/` |

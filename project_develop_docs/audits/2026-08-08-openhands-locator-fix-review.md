@@ -43,7 +43,7 @@
 - notifyStuck 复用 escalate Fact 类型——审计语义混用，后续拆 Fact 类型
 - transport_error 不清 noProgressStreak——边界行为，后续评估
 - tryExtractEscalate 严格匹配（带空格 JSON 变体解析不到）——后续放宽
-- 03 plan Blocked by 格式（应为路径）——已补路径
+- 03 plan Blocked by 格式（应为路径）——**重审（agent-6）发现此前记录"已补路径"与实际不符（实际未改），本次已补为归档路径**
 
 ## 统计
 

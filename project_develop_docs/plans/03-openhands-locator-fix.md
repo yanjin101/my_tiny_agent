@@ -5,7 +5,7 @@
 > 场景: 02 核心骨架移植完成后，用户定位校准（2026-08-08 拍板）：openhands-client 是**纯适配层**（判定权在消费方）；小脑 = **一次性执行器**（call 级，不跨 run 复用会话）；工具状态 = **工具自身持久化文件**（Agent 级分区，模式 = 大脑 goal_memory/pitfalls）。本 plan 实施这一定位修正。
 > 关联 spec: `project_develop_docs/specs/modules/openhands-client.md`（核心决策已更新）
 > 关联 design: `project_develop_docs/designs/openhands-client.md`（定位修正版）
-> Blocked by: 02 已完成（核心骨架稳定）
+> Blocked by: `project_develop_docs/plans/archive/openhands-client/02-openhands-client-core.md`（02 已完成并归档）
 
 ## 变更范围
 

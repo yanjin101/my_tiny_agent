@@ -2,7 +2,7 @@
 
 > 创建日期: 2026-08-03 12:35
 > 场景: spec `nuphus-mcp.md` + design `nuphus-mcp.md` 落地——nuphus-mcp 作为 MCP server 接入 mypi（复用 mcp_call），感知+操作全走 nuphus（像素级），Windows-MCP 降级命令执行。目标：**零新增业务代码，纯配置 + 复用**。
-> 状态: 进行中（Phase 1 已完成；Phase 2：mermaid-scan + YOLO 已完成；区域截图 capture 进行中）
+> 状态: 已废弃（2026-08-08 归档）——被 screen-mcp 取代（computer-use-nuphus-cleanup 拍板"彻底弃用 nuphus MCP"，S11 后 NuphusBridge → ScreenMcpBridge 运行时替换）；保留留档
 
 ## Phase 2: mermaid-scan CLI（检测薄封装）
 

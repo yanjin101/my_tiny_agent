@@ -311,8 +311,5 @@
       "files": []
     }
   },
-  "baseline": {
-    "plan-status-consistency/PLAN_STATUS_STALE/computer-use-strategy-loop.md": "历史快照（迁移 2026-08-08）：已完成 plan 引用旧 mypi 的 built-in-cli/trace/（未迁移，参考源 = MYPI_REF）；历史快照不追改",
-    "plan-status-consistency/PLAN_STATUS_STALE/trace-computer-use-link.md": "历史快照（迁移 2026-08-08）：已完成 plan 引用旧 mypi 的 built-in-cli/trace/src/*.ts（未迁移，参考源 = MYPI_REF）；历史快照不追改"
-  }
+  "baseline": {}
 }

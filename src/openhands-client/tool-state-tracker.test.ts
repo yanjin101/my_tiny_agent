@@ -215,6 +215,7 @@ export async function run() {
       const st = new ToolStateStore(toolsDir).read("screen_perceive");
       assert.equal(st.lastStatus, "error", "工具错误标注");
       assert.equal(st.pitfallCount, 1, "工具错误写踩坑");
+      assert.ok(st.lastCalledAt !== null, "error 路径 lastCalledAt 更新（上次修复次生问题）");
       assert.ok(existsSync(join(toolsDir, "screen_perceive", "pitfalls.md")), "pitfalls.md 已建");
       tracker.dispose();
     } finally {

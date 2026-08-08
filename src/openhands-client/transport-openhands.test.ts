@@ -208,26 +208,28 @@ export async function run() {
     assert.deepEqual(list.map((s) => s.sessionId), ["conv-1", "conv-2"]);
   });
 
-  test("approvePermission → POST /{id}/events/respond_to_confirmation（accept/reject）", async () => {
+  test("approvePermission → POST /{id}/events/respond_to_confirmation（accept/reject，sessionId 显式传）", async () => {
     const { transport } = makeTransport({
       "/api/conversations": { id: "conv-1" },
       "/respond_to_confirmation": { success: true },
     });
     await transport.sessionNew({});
-    await transport.approvePermission({ toolCallId: "tc-1", decision: "reject" });
+    await transport.approvePermission({ sessionId: "conv-1", toolCallId: "tc-1", decision: "reject" });
     const call = transport.calls.find((c) => c.path === "/api/conversations/conv-1/events/respond_to_confirmation");
     assert.ok(call, "有 respond_to_confirmation 调用");
     assert.equal((call!.body as { accept: boolean }).accept, false, "reject → accept=false");
   });
 
-  test("close → DELETE /{id}", async () => {
+  test("close → 只关连接不 DELETE 会话（App 级无状态，2026-08-08 scope 修正）", async () => {
     const { transport } = makeTransport({
       "/api/conversations": { id: "conv-1" },
-      "/api/conversations/conv-1": null,
     });
     await transport.sessionNew({});
     await transport.close();
-    assert.ok(transport.calls.some((c) => c.method === "DELETE" && c.path === "/api/conversations/conv-1"));
+    assert.ok(
+      !transport.calls.some((c) => c.method === "DELETE" && c.path === "/api/conversations/conv-1"),
+      "close 不删会话（会话删除由 sessionCancel 负责）",
+    );
   });
 
   // ---------------------------------------------------------------------------

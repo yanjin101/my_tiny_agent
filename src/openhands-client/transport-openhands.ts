@@ -245,14 +245,16 @@ export class OpenHandsTransport implements ITransport {
    * computer-use 粗粒度授权（§9.1 注记）：request_permission 逐次审批场景几乎不走，
    * 白名单默认 approve、非白默认 reject，均经此端点回写。
    */
+  /** approvePermission → POST /api/conversations/{id}/events/respond_to_confirmation（sessionId 显式传，App 级复用安全） */
   async approvePermission(opts: {
+    sessionId: string;
     toolCallId: string;
     decision: "approve_always" | "approve_once" | "reject";
   }): Promise<{ ok: boolean }> {
     const accept = opts.decision !== "reject";
     await this.request(
       "POST",
-      `/api/conversations/${this.activeSessionId ?? "<session>"}/events/respond_to_confirmation`,
+      `/api/conversations/${opts.sessionId}/events/respond_to_confirmation`,
       {
         accept,
         reason: accept ? "Approved by computer-use whitelist." : "Rejected by computer-use whitelist.",
@@ -266,7 +268,7 @@ export class OpenHandsTransport implements ITransport {
     this.handlers.push(handler);
   }
 
-  /** close → DELETE /api/conversations/{id} + 关 WS（cleanup 删除窗口） */
+  /** close → 只关连接（App 级无状态，2026-08-08 scope 修正：会话删除由 sessionCancel 负责，不依赖 activeSessionId） */
   async close(): Promise<void> {
     if (this.ws !== null) {
       try {
@@ -275,10 +277,6 @@ export class OpenHandsTransport implements ITransport {
         // 关闭失败不掩盖
       }
       this.ws = null;
-    }
-    if (this.activeSessionId !== null) {
-      await this.request("DELETE", `/api/conversations/${this.activeSessionId}`);
-      this.activeSessionId = null;
     }
   }
 

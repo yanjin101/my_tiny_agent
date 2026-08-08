@@ -20,7 +20,7 @@
 - **控制面命令**（OpenHandsClient）：run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status + goalStart/goalStop/goalResume/list/result
 - **读写模型**：StateStore（`engine.state` 快照 autosave）+ FactLog（`engine.facts.jsonl`，seq 续接）+ PhaseGuard（resuming→live 双相位）
 - **事件流**：EventBus（engine.* 事件 + Signal 双通道，订阅者异常隔离）
-- **审批决策器**：ApprovalPolicy（白名单前缀 → approve_always / reject / escalate）
+- **审批决策（消费方）**：判定权在消费方——ToolStateTracker 白名单审批（approve_always / reject）；`ApprovalPolicy` 为消费方可复用组件（当前无产品使用，2026-08-08 定位修正）
 - **可插拔 Transport**：ITransport 抽象 + InMemoryTransport 骨架（测试用）+ OpenHandsTransport（真实壳 REST/WS 连接，端点取证照抄）
 - **门面**：`createOpenHandsClient({dir, workflowRef?, transport?})`——dir 注入（不硬编码路径）；审批入口 = 消费方 `ToolStateTrackerOptions.allowPrefixes`（判定权在消费方，2026-08-08）
 

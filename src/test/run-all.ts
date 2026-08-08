@@ -5,6 +5,13 @@
 
 async function runAll() {
   const start = Date.now();
+  // 全局超时兜底（2026-08-09 test-guard）：测试脚本若存在挂点（如 fetch 无超时/无限等待），
+  // 120s 强制退出并报错，避免无限阻塞（阻塞式跑测试问题的代码层兜底）
+  const watchdog = setTimeout(() => {
+    console.error(`\n❌ 测试超时（>120s），疑似脚本挂点。请检查测试内是否有无限等待/无超时网络请求。`);
+    process.exit(1);
+  }, 120_000);
+  watchdog.unref();
 
   console.log(`\n\x1b[34m========================================`);
   console.log(`  my_tiny_agent 测试套件（核心）`);
@@ -97,6 +104,7 @@ async function runAll() {
   console.log(`\x1b[34m========================================`);
   console.log(`  核心完成 (${elapsed}s)`);
   console.log(`========================================\x1b[0m`);
+  clearTimeout(watchdog);
 }
 
 runAll();

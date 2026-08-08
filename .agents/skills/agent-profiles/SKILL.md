@@ -52,4 +52,4 @@ whenToUse: 启动子 agent、选择业务角色、决定 Capability 权限、处
 
 ## 完整文档
 
-详见 `profiles/README.md`
+详见 `src/profiles/README.md`

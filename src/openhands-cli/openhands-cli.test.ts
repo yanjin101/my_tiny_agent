@@ -1,0 +1,349 @@
+// =============================================================================
+// 测试：控制面 CLI（openhands-cli）
+// 覆盖（plan 04 闭环验证目标）：
+//   1 命令 → JSON 输出（{status:"ok",data} / {status:"error",code,message}）
+//   2 help --json 契约：version:"1.0"/cli/description/base_dir/commands + 15 命令名 + params 键无 --
+//   3 注册表分发：15 命令逐个路由命中正确 client 方法（无 if 链）
+//   4 参数透传：run --workflow → client.run({workflowRef})；--json 与 --flag 等价
+//   5 goal/navigate 双支持：位置参数 vs --json 键
+//   6 错误码：未知命令 / navigate 缺 event_id / goal 缺 action / goal start 缺 objective
+// 不依赖真实 client（mock clientFactory 注入）。
+// =============================================================================
+
+import { strict as assert } from "node:assert";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { runCli } from "./cli.ts";
+import { Status, type StateSnapshot } from "../openhands-client/index.ts";
+
+export async function run() {
+  let passed = 0;
+  let failed = 0;
+  const tests: Promise<void>[] = [];
+  const test = (name: string, fn: () => void | Promise<void>) => {
+    tests.push(
+      Promise.resolve()
+        .then(fn)
+        .then(
+          () => {
+            passed++;
+          },
+          (e) => {
+            console.error(`  ❌ ${name}: ${(e as Error).message}`);
+            failed++;
+          },
+        ),
+    );
+  };
+
+  console.log("\n📦 openhands-cli (OpenHands 控制面 CLI)");
+
+  const snap = (over: Partial<StateSnapshot> = {}): StateSnapshot => ({
+    version: 1,
+    execution_status: Status.IDLE,
+    session_id: null,
+    workflow_ref: null,
+    stage: null,
+    checkpoint: null,
+    escalation: null,
+    updated_at: "2026-08-08T00:00:00.000Z",
+    ...over,
+  });
+
+  /** 假 client（记录调用，返回可控快照） */
+  const makeFakeClient = (calls: string[]) => ({
+    run: async (opts?: unknown) => {
+      calls.push(`run:${JSON.stringify(opts ?? {})}`);
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-1", workflow_ref: "wf.md" });
+    },
+    resume: async (opts?: unknown) => {
+      calls.push(`resume:${JSON.stringify(opts ?? {})}`);
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-1" });
+    },
+    pause: async () => {
+      calls.push("pause");
+      return snap({ execution_status: Status.PAUSED, session_id: "conv-1" });
+    },
+    interrupt: async () => {
+      calls.push("interrupt");
+      return snap({ execution_status: Status.PAUSED, session_id: "conv-1" });
+    },
+    status: () => {
+      calls.push("status");
+      return snap();
+    },
+    abort: async () => {
+      calls.push("abort");
+      return snap();
+    },
+    confirm: async (opts?: unknown) => {
+      calls.push(`confirm:${JSON.stringify(opts ?? {})}`);
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-1" });
+    },
+    finish: async (reason?: string) => {
+      calls.push(`finish:${reason ?? ""}`);
+      return snap({ execution_status: Status.FINISHED, session_id: "conv-1" });
+    },
+    fork: async (opts?: unknown) => {
+      calls.push(`fork:${JSON.stringify(opts ?? {})}`);
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-2" });
+    },
+    navigate: async (eventId: string) => {
+      calls.push(`navigate:${eventId}`);
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-1" });
+    },
+    cleanup: async () => {
+      calls.push("cleanup");
+      return snap();
+    },
+    goalStart: async (opts?: unknown) => {
+      calls.push(`goalStart:${JSON.stringify(opts ?? {})}`);
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-1" });
+    },
+    goalStop: async () => {
+      calls.push("goalStop");
+      return snap({ execution_status: Status.PAUSED, session_id: "conv-1" });
+    },
+    goalResume: async () => {
+      calls.push("goalResume");
+      return snap({ execution_status: Status.RUNNING, session_id: "conv-1" });
+    },
+    list: async () => {
+      calls.push("list");
+      return [{ sessionId: "conv-1", executionStatus: Status.RUNNING, title: "t1" }];
+    },
+    result: async () => {
+      calls.push("result");
+      return { response: "done" };
+    },
+  });
+
+  const makeOptions = (calls: string[], client = makeFakeClient(calls)) => ({
+    stateDir: mkdtempSync(join(tmpdir(), "oh-cli-")),
+    projectRoot: "D:/proj",
+    clientFactory: () => client as never,
+    log: () => {},
+  });
+
+  // ---------------------------------------------------------------------------
+  // 1. help --json 契约
+  // ---------------------------------------------------------------------------
+
+  test("help → 命令表 JSON（version/base_dir/commands + 15 命令名 + params 键无 --）", async () => {
+    const calls: string[] = [];
+    const r = await runCli(["help"], makeOptions(calls));
+    assert.equal(r.exitCode, 0);
+    const d = JSON.parse(r.out) as {
+      status: string;
+      data: { version: string; cli: string; description: string; base_dir: string; commands: Array<{ name: string; params: { type: string; properties: Record<string, unknown>; required?: string[] } }> };
+    };
+    assert.equal(d.status, "ok");
+    assert.equal(d.data.version, "1.0");
+    assert.equal(d.data.cli, "openhands-cli");
+    assert.ok(d.data.description.length > 0);
+    assert.equal(d.data.base_dir, "D:/proj");
+    const names = d.data.commands.map((c) => c.name);
+    const expected = ["help", "run", "resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "navigate", "goal", "list", "result", "cleanup"];
+    assert.equal(names.length, 15, "命令表 15 项（含 help）");
+    for (const n of expected) assert.ok(names.includes(n), `含 ${n}`);
+    // params properties 键无 -- 前缀（对齐 cli-harness scanner 契约）
+    const runCmd = d.data.commands.find((c) => c.name === "run")!;
+    const props = Object.keys(runCmd.params.properties);
+    assert.ok(props.includes("workflow") && !props.includes("--workflow"), "params 键无 -- 前缀");
+    // required 契约（JSON Schema 必填语义：navigate event_id / goal action 实际必填）
+    const navigateCmd = d.data.commands.find((c) => c.name === "navigate")!;
+    assert.deepEqual(navigateCmd.params.required, ["event_id"], "navigate required event_id");
+    const goalCmd = d.data.commands.find((c) => c.name === "goal")!;
+    assert.deepEqual(goalCmd.params.required, ["action"], "goal required action");
+    // help 不构造 client
+    assert.equal(calls.length, 0, "help 不应构造 client");
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2/3. run 参数透传（--flag 与 --json 等价）
+  // ---------------------------------------------------------------------------
+
+  test("run --workflow → client.run({workflowRef}) + 输出快照", async () => {
+    const calls: string[] = [];
+    const r = await runCli(["run", "--workflow", "wf.md"], makeOptions(calls));
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(calls, ['run:{"workflowRef":"wf.md"}']);
+    const d = JSON.parse(r.out) as { status: string; data: { execution_status: string; session_id: string } };
+    assert.equal(d.status, "ok");
+    assert.equal(d.data.execution_status, Status.RUNNING);
+    assert.equal(d.data.session_id, "conv-1");
+  });
+
+  test("run --json 等价于 --flag（workflow/instruction/model/mode/workdir 透传）", async () => {
+    const calls: string[] = [];
+    const r = await runCli(
+      ["run", "--json", '{"workflow":"wf.md","instruction":"hi","model":"m1","mode":"yolo","workdir":"/w"}'],
+      makeOptions(calls),
+    );
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(calls, ['run:{"workflowRef":"wf.md","instruction":"hi","model":"m1","sessionMode":"yolo","workDir":"/w"}']);
+  });
+
+  test("run 默认 workflowRef 用 options.workflowRef", async () => {
+    const calls: string[] = [];
+    const opts = { ...makeOptions(calls), workflowRef: "default.md" };
+    const r = await runCli(["run"], opts);
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(calls, ['run:{"workflowRef":"default.md"}']);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4. 命令路由命中正确 client 方法
+  // ---------------------------------------------------------------------------
+
+  test("resume/pause/interrupt/status/abort/confirm/finish/fork/cleanup/list/result 路由", async () => {
+    const calls: string[] = [];
+    const opts = makeOptions(calls);
+    for (const cmd of ["resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "cleanup", "list", "result"]) {
+      const r = await runCli([cmd], opts);
+      assert.equal(r.exitCode, 0, `${cmd} 退出码 0`);
+      assert.equal(JSON.parse(r.out).status, "ok", `${cmd} 输出 ok`);
+    }
+    assert.ok(calls.includes("resume:{}"));
+    assert.ok(calls.includes("pause"));
+    assert.ok(calls.includes("interrupt"));
+    assert.ok(calls.includes("status"));
+    assert.ok(calls.includes("abort"));
+    assert.ok(calls.includes("confirm:{}"));
+    assert.ok(calls.includes("finish:"));
+    assert.ok(calls.includes("fork:{}"));
+    assert.ok(calls.includes("cleanup"));
+    assert.ok(calls.includes("list"));
+    assert.ok(calls.includes("result"));
+  });
+
+  test("confirm --instruction / finish --reason / fork --from 参数透传", async () => {
+    const calls: string[] = [];
+    const opts = makeOptions(calls);
+    assert.equal((await runCli(["confirm", "--instruction", "继续"], opts)).exitCode, 0);
+    assert.equal((await runCli(["finish", "--reason", "够了"], opts)).exitCode, 0);
+    assert.equal((await runCli(["fork", "--from", "evt-9"], opts)).exitCode, 0);
+    assert.ok(calls.includes('confirm:{"instruction":"继续"}'));
+    assert.ok(calls.includes("finish:够了"));
+    assert.ok(calls.includes('fork:{"fromEventId":"evt-9"}'));
+  });
+
+  // ---------------------------------------------------------------------------
+  // 5. goal/navigate 双支持（位置参数 vs --json 键）
+  // ---------------------------------------------------------------------------
+
+  test("goal start 位置参数 + --flag → client.goalStart 全参数", async () => {
+    const calls: string[] = [];
+    const r = await runCli(
+      ["goal", "start", "--objective", "翻译 README", "--max-iterations", "5", "--model", "m1", "--mode", "yolo", "--workdir", "/w"],
+      makeOptions(calls),
+    );
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(calls, ['goalStart:{"objective":"翻译 README","maxIterations":5,"model":"m1","sessionMode":"yolo","workDir":"/w"}']);
+  });
+
+  test("goal start --json 键等价（action/objective 双承载）", async () => {
+    const calls: string[] = [];
+    const r = await runCli(["goal", "--json", '{"action":"start","objective":"翻译 README","max-iterations":"3"}'], makeOptions(calls));
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(calls, ['goalStart:{"objective":"翻译 README","maxIterations":3}']);
+  });
+
+  test("goal stop/resume 路由（位置参数 + --json）", async () => {
+    const calls: string[] = [];
+    const opts = makeOptions(calls);
+    assert.equal((await runCli(["goal", "stop"], opts)).exitCode, 0);
+    assert.equal((await runCli(["goal", "--json", '{"action":"resume"}'], opts)).exitCode, 0);
+    assert.ok(calls.includes("goalStop"));
+    assert.ok(calls.includes("goalResume"));
+  });
+
+  test("navigate 位置参数与 --json 键等价", async () => {
+    const calls: string[] = [];
+    const opts = makeOptions(calls);
+    assert.equal((await runCli(["navigate", "evt-3"], opts)).exitCode, 0);
+    assert.equal((await runCli(["navigate", "--json", '{"event_id":"evt-7"}'], opts)).exitCode, 0);
+    assert.ok(calls.includes("navigate:evt-3"));
+    assert.ok(calls.includes("navigate:evt-7"));
+  });
+
+  // ---------------------------------------------------------------------------
+  // 6. 错误码
+  // ---------------------------------------------------------------------------
+
+  test("未知命令 → ERR_OPENHANDS_CLI_UNKNOWN_CMD + exitCode 1", async () => {
+    const calls: string[] = [];
+    const r = await runCli(["bogus"], makeOptions(calls));
+    assert.equal(r.exitCode, 1);
+    const d = JSON.parse(r.out) as { status: string; code: string; message: string };
+    assert.equal(d.status, "error");
+    assert.equal(d.code, "ERR_OPENHANDS_CLI_UNKNOWN_CMD");
+  });
+
+  test("navigate 缺 event_id → ERR_MISSING_EVENT_ID", async () => {
+    const r = await runCli(["navigate"], makeOptions([]));
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_EVENT_ID");
+  });
+
+  test("goal 缺 action → ERR_MISSING_GOAL_ACTION", async () => {
+    const r = await runCli(["goal"], makeOptions([]));
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_GOAL_ACTION");
+  });
+
+  test("goal start 缺 objective → ERR_MISSING_GOAL_OBJECTIVE", async () => {
+    const r = await runCli(["goal", "start"], makeOptions([]));
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_GOAL_OBJECTIVE");
+  });
+
+  test("--json 非法 JSON → ERR_OPENHANDS_CLI_INVALID_PARAMS", async () => {
+    const r = await runCli(["run", "--json", "{bad"], makeOptions([]));
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_CLI_INVALID_PARAMS");
+  });
+
+  test("--flag 无值 → 键存在无值（undefined），不传参数给 client", async () => {
+    const calls: string[] = [];
+    const r = await runCli(["run", "--workflow"], makeOptions(calls));
+    assert.equal(r.exitCode, 0);
+    // workflow undefined → 不传 workflowRef（client.run({})）
+    assert.deepEqual(calls, ["run:{}"]);
+  });
+
+  test("--json 后无值 → 空对象，等价无参数", async () => {
+    const calls: string[] = [];
+    const r = await runCli(["run", "--json"], makeOptions(calls));
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(calls, ["run:{}"]);
+  });
+
+  test("goal --max-iterations 非数字 → ERR_OPENHANDS_CLI_INVALID_PARAMS", async () => {
+    const r = await runCli(["goal", "start", "--objective", "x", "--max-iterations", "abc"], makeOptions([]));
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_CLI_INVALID_PARAMS");
+  });
+
+  test("client 抛错 → 错误透传 JSON + 退出码 1", async () => {
+    const calls: string[] = [];
+    const failing = {
+      ...makeFakeClient(calls),
+      run: async () => {
+        throw new Error("boom");
+      },
+    };
+    const r = await runCli(["run"], makeOptions(calls, failing));
+    assert.equal(r.exitCode, 1);
+    const d = JSON.parse(r.out) as { status: string; code: string; message: string };
+    assert.equal(d.status, "error");
+    assert.equal(d.code, "ERR_OPENHANDS_CLI");
+    assert.ok(d.message.includes("boom"));
+  });
+
+  await Promise.all(tests);
+  console.log(`  openhands-cli: ${passed} 通过, ${failed} 失败`);
+  if (failed > 0) throw new Error(`openhands-cli 测试失败 ${failed} 项`);
+}

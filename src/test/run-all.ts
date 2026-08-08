@@ -51,6 +51,10 @@ async function runAll() {
   const toolStateTrackerTest = await import("../openhands-client/tool-state-tracker.test.ts");
   await toolStateTrackerTest.run();
 
+  // openhands-cli 控制面 CLI 测试（首个消费方，04 移植）
+  const openhandsCliTest = await import("../openhands-cli/openhands-cli.test.ts");
+  await openhandsCliTest.run();
+
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
   await treeTest.run();

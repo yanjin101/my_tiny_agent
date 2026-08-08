@@ -5,7 +5,8 @@
   "private": true,
   "description": "从零重写的 tiny agent 项目（规范驱动：AGENTS.md + skills + project_develop_docs + check 引擎）",
   "bin": {
-    "mytiny": "./src/bin/cli.js"
+    "mytiny": "./src/bin/cli.js",
+    "openhands-cli": "./src/openhands-cli/bin.js"
   },
   "scripts": {
     "setup": "npm install && npm link",

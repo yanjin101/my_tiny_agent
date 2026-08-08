@@ -109,6 +109,7 @@ my_tiny_agent/
 │   ├── check/              规范检查用法（docs/structure/workflow 子 skill；引擎在 built-in-cli/check/）
 │   ├── code-review/        代码审查（父容器：slop/ + test/）
 │   ├── research/           研究报告写作规范
+│   ├── retrospective/      阶段性复盘（阶段完成后的过程/报错/决策/坑复盘 → postmortem + 预防分流）
 │   └── skill-solidify/     skill 固化（skill → code）
 ├── project_develop_docs/   ← 项目文档（从 mypi 迁移 2026-08-08；历史文档路径指向旧实现，标注参考）
 │   ├── README.md            总控入口（子目录职责 + 写入时机）
@@ -259,6 +260,7 @@ hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
 - Agent Profile 路由 → `agent-profiles` skill
 - 研究报告写作（primary sources/引用/画图软约束）→ `research` skill
 - 代码审查 lens（slop/test）→ `code-review` skill
+- 阶段性复盘（阶段完成后的过程/报错/决策/坑复盘 → postmortem + 预防分流）→ `retrospective` skill
 - 项目规范检查（check CLI 用法/检查项/输出解析）→ `check` skill（自包含：用法不依赖本文件，见 `.agents/skills/check/`）
 
 ## Hooks 必载约束

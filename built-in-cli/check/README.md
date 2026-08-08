@@ -293,10 +293,11 @@ mypi 默认启用 `dir-readme`（project_develop_docs 子目录）、`file-namin
 
 规则：
 - **已完成 + 验收标准节存在 `- [ ]` 未勾 → error**（`PLAN_TICKET_UNCLOSED`）——完成即闭环
+- **已完成 + `## 完成 checklist` 节缺失或未全勾 → error**（`PLAN_CHECKLIST_UNCLOSED`）——收尾必做项（决策改→spec 同步/文档三件套一致/README/AGENTS 树/坑分流）2026-08-09 程序化
 - **进行中 + 验收标准全勾 → warning**（`PLAN_TICKET_READY_DONE`）——干完没改状态
 - 待实施 → 不查（未开工）；`archive/` 不扫描（只读 plansDir 根目录文件）；`template.md` 跳过（状态行是三词占位示例）
 
-边界：只统计 `## 验收标准` 节内 checkbox（到下一个 `##` 标题截止）；前置条件/分步执行的 checkbox 不算。配置 `checks.planTicketClosure`（enabled/plansDir/ignorePatterns/severity）。
+边界：只统计 `## 验收标准` 与 `## 完成 checklist` 节内 checkbox（各到下一个 `##` 标题截止）；前置条件/分步执行的 checkbox 不算。配置 `checks.planTicketClosure`（enabled/plansDir/ignorePatterns/severity）。
 
 ### plan-status-consistency 检查项流程
 

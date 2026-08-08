@@ -33,6 +33,14 @@
 - [x] 无 spawn 依赖：`grep -rn "tool-service\|mcp-config" src/openhands-cli/` 无 import 命中（注释说明可命中）
 - [x] 门面无反向依赖：`src/openhands-client/index.ts` 无 openhands-cli import
 
+## 完成 checklist（收尾必做，check 强制）
+
+- [x] 决策变更已同步 spec（04 决策表 10 条 + 审查后新增 4 条 + 三审 help 顶层/close 修复）
+- [x] 文档三件套一致（design 终态 / plan 验收措辞与实际实现一致——help 特判豁免已同步）
+- [x] 模块 README 同步（src/openhands-cli/README 结构/API/审查节）
+- [x] AGENTS.md 结构树 + 移植节奏同步（openhands-cli 04 已移植）
+- [x] 坑记录分流（04 postmortem + 两轮审查报告 + reviewer 已知坑）
+
 ## 前置条件
 
 - [x] spec 已确认（`specs/modules/openhands-cli.md`，用户拍板命名 + 裁剪）

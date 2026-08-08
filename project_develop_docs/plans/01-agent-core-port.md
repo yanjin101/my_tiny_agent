@@ -48,6 +48,14 @@
 - [x] `npm run verify` 通过（闭环：typecheck + test + check + 解耦断言一次跑完）
 - [x] 冒烟启动：`npm run dev` 能进入 TUI 且完成 agent 恢复/创建
 
+## 完成 checklist（收尾必做，check 强制）
+
+- [x] 决策变更已同步 spec（决策表/成功标准——01 决策如存储定位后续修正已登记 03 spec）
+- [x] 文档三件套一致（spec/design/plan 终态，无过程残留）
+- [x] 模块 README 同步（src/ 各核心模块 README）
+- [x] AGENTS.md 结构树 + 移植节奏同步
+- [x] 坑记录分流（pit57 认领教训 + postmortem）
+
 ## 前置条件
 
 - [x] spec 已确认（`specs/agent-core-port.md`，用户已批 plan 附 spec 决策）

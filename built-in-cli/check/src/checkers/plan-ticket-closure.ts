@@ -17,6 +17,8 @@ const STATUS_RE = /^>\s*状态[:：]\s*(待实施|进行中|已完成)/;
 const SECTION_HEAD_RE = /^##\s+/;
 /** 验收标准节标题（"## 验收标准（必填，可验证）" 等变体） */
 const ACCEPTANCE_HEAD_RE = /^##\s*验收标准/;
+/** 完成 checklist 节标题 */
+const CHECKLIST_HEAD_RE = /^##\s*完成 checklist/;
 /** 未勾 checkbox：- [ ] */
 const UNCHECKED_RE = /^\s*-\s*\[\s*\]/;
 /** 已勾 checkbox：- [x] / - [X] */
@@ -31,6 +33,14 @@ export interface PlanTicketState {
   acceptanceChecked: number;
   /** 未勾数 */
   acceptanceUnchecked: number;
+  /** 完成 checklist 节是否存在（缺失 = 未遵守模板，2026-08-09 收尾必做程序化） */
+  checklistPresent: boolean;
+  /** checklist 节内 checkbox 总数 */
+  checklistTotal: number;
+  /** 已勾数 */
+  checklistChecked: number;
+  /** 未勾数 */
+  checklistUnchecked: number;
 }
 
 /**
@@ -52,34 +62,57 @@ export function parsePlanTicket(content: string): PlanTicketState | null {
     }
   }
 
-  // 验收标准节区间：## 验收标准 → 下一个 ## 标题
-  let inAcceptance = false;
-  let total = 0;
-  let checked = 0;
+  // 双节解析：## 验收标准 + ## 完成 checklist（各到下一个 ## 标题截止）
+  let section: "none" | "acceptance" | "checklist" = "none";
+  let accTotal = 0;
+  let accChecked = 0;
+  let clTotal = 0;
+  let clChecked = 0;
+  let checklistPresent = false;
   for (const line of lines) {
     if (SECTION_HEAD_RE.test(line)) {
       if (ACCEPTANCE_HEAD_RE.test(line)) {
-        inAcceptance = true;
+        section = "acceptance";
         continue;
       }
-      if (inAcceptance) break; // 验收节结束
-    }
-    if (!inAcceptance) continue;
-    if (UNCHECKED_RE.test(line)) {
-      total++;
+      if (CHECKLIST_HEAD_RE.test(line)) {
+        section = "checklist";
+        checklistPresent = true;
+        continue;
+      }
+      if (section !== "none") section = "none"; // 其他 ## 标题 → 当前节结束
       continue;
     }
-    if (CHECKED_RE.test(line)) {
-      total++;
-      checked++;
+    if (section === "acceptance") {
+      if (UNCHECKED_RE.test(line)) {
+        accTotal++;
+        continue;
+      }
+      if (CHECKED_RE.test(line)) {
+        accTotal++;
+        accChecked++;
+      }
+    } else if (section === "checklist") {
+      if (UNCHECKED_RE.test(line)) {
+        clTotal++;
+        continue;
+      }
+      if (CHECKED_RE.test(line)) {
+        clTotal++;
+        clChecked++;
+      }
     }
   }
 
   return {
     status,
-    acceptanceTotal: total,
-    acceptanceChecked: checked,
-    acceptanceUnchecked: total - checked,
+    acceptanceTotal: accTotal,
+    acceptanceChecked: accChecked,
+    acceptanceUnchecked: accTotal - accChecked,
+    checklistPresent,
+    checklistTotal: clTotal,
+    checklistChecked: clChecked,
+    checklistUnchecked: clTotal - clChecked,
   };
 }
 
@@ -133,6 +166,26 @@ export const planTicketClosureChecker: Checker = {
           sourcePath: filePath,
           docRef: "plans/README.md（Plan 推进 · 完成）",
         });
+      }
+
+      if (state.status === "已完成") {
+        if (!state.checklistPresent || state.checklistTotal === 0) {
+          diagnostics.push({
+            code: "PLAN_CHECKLIST_UNCLOSED",
+            severity,
+            message: `plan 标"已完成"但缺 ## 完成 checklist 节（${entry.name}）— 收尾必做项未登记（决策改→spec 同步等），补节并逐项勾`,
+            sourcePath: filePath,
+            docRef: "plans/template.md（完成 checklist 节）",
+          });
+        } else if (state.checklistUnchecked > 0) {
+          diagnostics.push({
+            code: "PLAN_CHECKLIST_UNCLOSED",
+            severity,
+            message: `plan 标"已完成"但有 ${state.checklistUnchecked} 条完成 checklist 未勾（${entry.name}）— 收尾必做（决策改→spec 同步/README/AGENTS 树/坑分流），全勾才算闭环`,
+            sourcePath: filePath,
+            docRef: "plans/template.md（完成 checklist 节）",
+          });
+        }
       }
 
       if (state.status === "进行中" && state.acceptanceTotal > 0 && state.acceptanceUnchecked === 0) {

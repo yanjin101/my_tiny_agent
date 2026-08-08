@@ -56,6 +56,14 @@
 - [x] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全绿
 - [x] 文档三件套时序合规（spec ≤ design ≤ plan）
 
+## 完成 checklist（收尾必做，check 强制）
+
+- [x] 决策变更已同步 spec（03 决策表 11 条 + 存储定位/全局 CLI 伴随变更登记）
+- [x] 文档三件套一致（design 定位修正版终态，无过程残留）
+- [x] 模块 README 同步（src/openhands-client/README 定位修正 + 审查节）
+- [x] AGENTS.md 结构树 + 移植节奏同步（openhands-client 已移植）
+- [x] 坑记录分流（pit57 认领教训 + 03 postmortem + 审查报告）
+
 ## 前置条件
 
 - [x] 定位确认（用户拍板：适配层薄 / 小脑 call 级 / 工具状态文件化）

@@ -1,0 +1,10 @@
+{
+  "name": "@mypi/check",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "可移植项目规范检查 CLI — 配置驱动的项目结构/文档/工作流检查",
+  "bin": {
+    "check": "./bin/check.js"
+  }
+}

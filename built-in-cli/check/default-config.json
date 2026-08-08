@@ -1,0 +1,156 @@
+{
+  "dirs": {
+    "source": "src",
+    "docs": "docs",
+    "hooks": "hooks",
+    "tools": "src/tools"
+  },
+  "warningThreshold": 10,
+  "checks": {
+    "rootDirectory": {
+      "enabled": false,
+      "allowedFiles": [],
+      "allowedDirs": []
+    },
+    "moduleStructure": {
+      "enabled": false,
+      "requireTypes": true,
+      "requireReadme": true,
+      "skipModules": []
+    },
+    "hooksStructure": {
+      "enabled": false,
+      "requireHookMd": true
+    },
+    "toolNaming": {
+      "enabled": false,
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "excludedFiles": [],
+      "excludedDirs": []
+    },
+    "docCompleteness": {
+      "enabled": false,
+      "requireScene": true,
+      "dateFormat": "YYYY-MM-DD HH:MM",
+      "skipDirs": [],
+      "skipFiles": []
+    },
+    "pitfallPreventionSplit": {
+      "enabled": false,
+      "dirs": [],
+      "requireSplitMark": true
+    },
+    "analysisPending": {
+      "enabled": false,
+      "files": []
+    },
+    "workflowCompleteness": {
+      "enabled": false,
+      "skipModules": [],
+      "requireSpec": true,
+      "requireDesign": true,
+      "requirePlan": true,
+      "checkOrder": true
+    },
+    "moduleBoundaries": {
+      "enabled": false,
+      "rules": []
+    },
+    "treeConsistency": {
+      "enabled": false,
+      "files": [],
+      "requiredPaths": [],
+      "ignorePaths": [],
+      "severity": "error"
+    },
+    "docReferenceFreshness": {
+      "enabled": false,
+      "files": [],
+      "rootPrefixes": [],
+      "ignorePatterns": [],
+      "severity": "error",
+      "codeRefs": {
+        "enabled": false,
+        "sources": []
+      }
+    },
+    "rules": {
+      "enabled": false,
+      "items": []
+    },
+    "planStatusConsistency": {
+      "enabled": false,
+      "plansDir": "plans",
+      "rootPrefixes": [],
+      "ignorePatterns": [],
+      "severity": "error"
+    },
+    "docOrder": {
+      "enabled": false,
+      "specsDir": "specs",
+      "designsDir": "designs",
+      "plansDir": "plans"
+    },
+    "linkAnchor": {
+      "enabled": false,
+      "dirs": [],
+      "severity": "warning"
+    },
+    "termConsistency": {
+      "enabled": false,
+      "terminologyFile": "",
+      "scanTargets": [],
+      "ignoreFiles": [],
+      "severity": "error"
+    },
+    "enumDocCoverage": {
+      "enabled": false,
+      "severity": "error",
+      "items": []
+    },
+    "docFlowDiagram": {
+      "enabled": false,
+      "severity": "warning",
+      "files": []
+    },
+    "removedSymbols": {
+      "enabled": false,
+      "severity": "error",
+      "roots": [],
+      "items": []
+    },
+    "gitVersioned": {
+      "enabled": false,
+      "severity": "error",
+      "checkUncommitted": true,
+      "maxShown": 20
+    },
+    "computerUseHint": {
+      "enabled": false,
+      "severity": "info",
+      "files": [],
+      "freshWindowHours": 24
+    },
+    "noUserPath": {
+      "enabled": false,
+      "dirs": [],
+      "codeDirs": [],
+      "codeExtensions": [
+        ".ts",
+        ".tsx",
+        ".js",
+        ".mts",
+        ".mjs",
+        ".cjs",
+        ".py",
+        ".pyw",
+        ".sh"
+      ],
+      "excludeDirs": [],
+      "ignoreFiles": [],
+      "ignorePatterns": [],
+      "severity": "error"
+    }
+  },
+  "baseline": {}
+}

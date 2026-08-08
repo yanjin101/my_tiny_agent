@@ -1,0 +1,318 @@
+{
+  "dirs": {
+    "source": "src",
+    "docs": "project_develop_docs",
+    "hooks": ".agents/skills/mypi-hooks",
+    "tools": "built-in-cli"
+  },
+  "warningThreshold": 10,
+  "checks": {
+    "rootDirectory": {
+      "enabled": true,
+      "allowedFiles": [
+        "package.json",
+        "package-lock.json",
+        "README.md",
+        "AGENTS.md",
+        ".gitignore"
+      ],
+      "allowedDirs": [
+        "built-in-cli",
+        "src",
+        "project_develop_docs",
+        "node_modules",
+        ".git",
+        ".agents",
+        ".mypi"
+      ]
+    },
+    "moduleStructure": {
+      "enabled": true,
+      "requireTypes": true,
+      "requireReadme": true,
+      "skipModules": [
+        "check",
+        "bin",
+        "profiles",
+        "test"
+      ]
+    },
+    "hooksStructure": {
+      "enabled": true,
+      "requireHookMd": true
+    },
+    "toolNaming": {
+      "enabled": false,
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "excludedFiles": [],
+      "excludedDirs": []
+    },
+    "docCompleteness": {
+      "enabled": true,
+      "requireScene": true,
+      "dateFormat": "YYYY-MM-DD HH:MM",
+      "skipDirs": [
+        "dev-workflows",
+        "维护流程"
+      ],
+      "skipFiles": [
+        "README.md",
+        "template.md",
+        "复利工程方法论.md",
+        "模块开发规范.md",
+        "module-index.md"
+      ]
+    },
+    "workflowCompleteness": {
+      "enabled": true,
+      "skipModules": [
+        "bin",
+        "profiles",
+        "test"
+      ],
+      "requireSpec": true,
+      "requireDesign": true,
+      "requirePlan": true,
+      "checkOrder": true
+    },
+    "moduleBoundaries": {
+      "enabled": true,
+      "rules": [
+        {
+          "from": "*",
+          "to": "hooks",
+          "reason": "hook 系统只观察事件（observe-only），不得被业务模块反向依赖——仅装配层（index.ts）可 import hooks"
+        },
+        {
+          "from": "tui",
+          "to": "*",
+          "reason": "TUI 是纯展示层，零业务依赖（红线 tui → *，原 mypi-agent-core 迁移）"
+        }
+      ]
+    },
+    "treeConsistency": {
+      "enabled": true,
+      "files": [
+        "AGENTS.md"
+      ],
+      "requiredPaths": [],
+      "ignorePaths": [
+        "node_modules"
+      ],
+      "severity": "error"
+    },
+    "docReferenceFreshness": {
+      "enabled": true,
+      "files": [
+        "AGENTS.md",
+        "README.md"
+      ],
+      "rootPrefixes": [
+        "built-in-cli",
+        "project_develop_docs",
+        ".agents",
+        "AGENTS.md",
+        "README.md",
+        "package.json",
+        "package-lock.json",
+        ".gitignore"
+      ],
+      "ignorePatterns": [
+        "npm run verify",
+        "ERR_XXX",
+        "MYPI_REF",
+        "MYPI_CONFIG"
+      ],
+      "severity": "error",
+      "codeRefs": {
+        "enabled": true,
+        "sources": [
+          "built-in-cli/check/src/checkers"
+        ]
+      }
+    },
+    "rules": {
+      "enabled": true,
+      "items": [
+        {
+          "type": "dir-readme",
+          "dirs": [
+            "project_develop_docs/specs",
+            "project_develop_docs/designs",
+            "project_develop_docs/plans",
+            "project_develop_docs/research",
+            "project_develop_docs/audits",
+            "project_develop_docs/devlogs",
+            "project_develop_docs/dev-workflows",
+            "project_develop_docs/modules",
+            "project_develop_docs/维护流程"
+          ]
+        },
+        {
+          "type": "file-naming",
+          "dirs": [
+            "project_develop_docs/research"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}-\\d{4}-[a-z0-9-]+\\.md$"
+        },
+        {
+          "type": "no-todo",
+          "excludeDirs": [
+            "plans"
+          ],
+          "excludeFiles": [
+            "文档质量检查.md"
+          ],
+          "ignorePatterns": [
+            "TODO/FIXME 残留",
+            "无 TODO",
+            "TODO 等"
+          ]
+        },
+        {
+          "type": "skill-name",
+          "dirs": [
+            ".agents/skills"
+          ]
+        }
+      ]
+    },
+    "planStatusConsistency": {
+      "enabled": true,
+      "plansDir": "project_develop_docs/plans",
+      "rootPrefixes": [
+        "built-in-cli",
+        "project_develop_docs",
+        ".agents",
+        "AGENTS.md",
+        "README.md",
+        "package.json",
+        "package-lock.json",
+        ".gitignore"
+      ],
+      "ignorePatterns": [
+        "session_<uuid>",
+        "MYPI_REF"
+      ],
+      "severity": "error"
+    },
+    "docOrder": {
+      "enabled": true,
+      "specsDir": "project_develop_docs/specs",
+      "designsDir": "project_develop_docs/designs",
+      "plansDir": "project_develop_docs/plans"
+    },
+    "linkAnchor": {
+      "enabled": true,
+      "dirs": [
+        "project_develop_docs"
+      ],
+      "severity": "warning"
+    },
+    "termConsistency": {
+      "enabled": true,
+      "terminologyFile": "project_develop_docs/specs/project/terminology.md",
+      "scanTargets": [
+        "project_develop_docs",
+        "AGENTS.md",
+        "README.md"
+      ],
+      "ignoreFiles": [
+        "project_develop_docs/specs/project/terminology.md"
+      ],
+      "severity": "error"
+    },
+    "enumDocCoverage": {
+      "enabled": true,
+      "severity": "error",
+      "items": []
+    },
+    "docFlowDiagram": {
+      "enabled": true,
+      "severity": "warning",
+      "files": [
+        "built-in-cli/*/README.md"
+      ]
+    },
+    "removedSymbols": {
+      "enabled": true,
+      "severity": "error",
+      "roots": [
+        "built-in-cli"
+      ],
+      "items": []
+    },
+    "gitVersioned": {
+      "enabled": true,
+      "severity": "error",
+      "checkUncommitted": true,
+      "maxShown": 20
+    },
+    "computerUseHint": {
+      "enabled": false,
+      "severity": "info",
+      "freshWindowHours": 24,
+      "files": [
+        "project_develop_docs/**"
+      ]
+    },
+    "noUserPath": {
+      "enabled": true,
+      "dirs": [
+        "project_develop_docs",
+        ".agents/skills",
+        "README.md",
+        "AGENTS.md"
+      ],
+      "codeDirs": [
+        "built-in-cli",
+        "src"
+      ],
+      "codeExtensions": [
+        ".ts",
+        ".tsx",
+        ".js",
+        ".mts",
+        ".mjs",
+        ".cjs",
+        ".py",
+        ".pyw",
+        ".sh"
+      ],
+      "excludeDirs": [
+        "project_develop_docs/designs/archive",
+        "project_develop_docs/plans/archive",
+        "project_develop_docs/research",
+        "project_develop_docs/devlogs",
+        "project_develop_docs/audits",
+        "built-in-cli/archive"
+      ],
+      "ignoreFiles": [
+        ".agents/skills/research/SKILL.md",
+        "project_develop_docs/research/README.md",
+        "built-in-cli/check/src/checkers/no-user-path.ts",
+        "built-in-cli/check/src/checkers/no-user-path.test.ts"
+      ],
+      "ignorePatterns": [
+        "C:\\Windows",
+        "C:\\Program Files",
+        "/Users/you",
+        "F:/"
+      ],
+      "severity": "error"
+    },
+    "pitfallPreventionSplit": {
+      "enabled": true,
+      "dirs": [],
+      "requireSplitMark": true
+    },
+    "analysisPending": {
+      "enabled": true,
+      "files": []
+    }
+  },
+  "baseline": {
+    "plan-status-consistency/PLAN_STATUS_STALE/computer-use-strategy-loop.md": "历史快照（迁移 2026-08-08）：已完成 plan 引用旧 mypi 的 built-in-cli/trace/（未迁移，参考源 = MYPI_REF）；历史快照不追改",
+    "plan-status-consistency/PLAN_STATUS_STALE/trace-computer-use-link.md": "历史快照（迁移 2026-08-08）：已完成 plan 引用旧 mypi 的 built-in-cli/trace/src/*.ts（未迁移，参考源 = MYPI_REF）；历史快照不追改"
+  }
+}

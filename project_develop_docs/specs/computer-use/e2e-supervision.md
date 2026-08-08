@@ -1,0 +1,154 @@
+# e2e 观测机制规格（主 agent 观测者 + 裁判职责抽离 + e2e MCP 工具面约束）
+
+> 创建日期: 2026-08-07 08:21
+> 修订日期: 2026-08-07（v2 观测者定位——依据 goal API 消费矩阵研究 + 官方 goal 文档，核心结论：裁判职责抽离，主 agent 只观测）
+> 场景: 大脑闭环（cu_* 驱动小脑 + 复盘迭代）完成 goal，主 agent 从"监督者（判停滞介入）"改为**观测者（只和用户一起看，用户叫停才介入）**——裁判职责抽离给官方 goal 循环 + errHits 确定性程序，e2e MCP = 观测工具面（约束工具面）
+
+## 业务场景
+
+大脑（壳内被管 agent）自主闭环（写 workflow → 驱动小脑 → 观察 → 复盘 → 迭代）完成 goal。主 agent **不执行、不裁判、只观测**：和用户一起看进度，仅在用户叫停时介入终止。**约束工具面 = 主 agent 会话只挂 e2e MCP**，职责隔离程序化。
+
+**v1 → v2 变更依据**（研究 `research/2026-08-07-0930-openhands-goal-api-logic.md` §9.5 + `research/2026-08-07-0952-openhands-goal-docs.md`）：
+- **裁判不能下场动手**是官方 goal 设计准则（audit vs driver 分离）——主 agent 兼任裁判 = 双重身份（开发/裁判）切换靠自觉 = 弱约束
+- **官方 goal 已内建裁判循环**（judge_goal 审结果判完成）+ **mypi errHits 确定性验收**——裁判职责程序化，不需要主 agent 承担
+- **用户优先打断是官方协议语义**（官方文档原文："A normal user message interrupts the active goal... user take control without losing the goal state"）——支持"主 agent 只观测、用户叫停才介入"
+
+## 功能范围
+
+### 什么要做
+
+- e2e MCP 4 工具（`e2e_spawn` / `e2e_observe` / `e2e_intervene` / `e2e_result`），内部封装官方 goal 端点 + 壳 REST + goal_memory 读
+- 主 agent 会话工具面**只挂 e2e MCP**（看不到 cu_*/screen_*）——越权形态程序化消灭
+- skill（computer-use-screen-operator）升级为观测者定位
+- e2e 闭环跑通：大脑 cu_* 闭环 + 官方 goal 裁判 + errHits 确定性验收 → errHits 非空
+
+### 什么不做（Out of Scope，必填）
+
+- **不做主 agent 自主判停滞/介入**——v1 的 check-stall 语义删除；停滞判定归官方 goal 循环（PAUSED/ERROR/STUCK 早停），主 agent cron 只做空闲唤醒提醒
+- **不改造大脑工具面**——大脑仍用 brain-control cu_* 闭环，不改挂 e2e MCP
+- **不实现新裁判逻辑**——裁判 = 官方 judge_goal + errHits 程序，mypi 侧只读不写
+- **不改造小脑**——screen-tools screen_* 不变
+- **不做 goal 状态机业务逻辑**——官方 GoalController 已管，mypi 不重复实现
+
+## 约束
+
+- 主 agent 观测大脑**只能用 e2e 工具**（e2e_observe / e2e_intervene / e2e_result）——看不到 cu_*/screen_*
+- 大脑用 brain-control cu_* 做闭环（大脑工具面不变）
+- e2e MCP 是主 agent 侧挂载（.kimi-code/mcp.json 或 mcp 配置），非大脑会话
+- **兜底调整**：v1 的"主 agent cron + check-stall 判停滞"——停滞判定归**官方 goal 循环**（PAUSED/ERROR/STUCK 早停），主 agent cron 降级为"空闲唤醒提醒用户看进度"（不再自主判停滞介入）
+
+## 核心决策（用户拍板记录）
+
+| 决策 | 内容 | 理由（用户原话/讨论结论） | 落点 |
+|------|------|--------------------------|------|
+| 主 agent 角色 | **观测者**——只和用户一起观测，不裁判不执行（v2 修订） | "主 agent 和我一起观测所有现象 只有在开发的时候终止goal行为 其他的时候主 agent 只和用户一起观察"——主 agent 兼任裁判靠自觉 = 弱约束，裁判职责抽离 | §角色分层 |
+| 裁判职责 | **抽离给官方 goal 循环 + errHits 确定性程序**（v2 修订） | "e2e api 更像是 judge_goal"——官方已内建 judge_goal 裁判循环，mypi 叠加 errHits 确定性验收，主 agent 不承担裁判判断 | §裁判职责抽离 |
+| 用户优先 | **用户叫停才介入**（v2 修订） | 官方文档："normal user message interrupts the active goal"——用户优先打断是官方语义；主 agent 只在用户要开发/终止时行动 | §e2e MCP 接口 |
+| e2e MCP 定位 | **主 agent 的观测工具面**（非裁判工具面，v2 修订） | "然后只能使用e2e工具进行监督 约束工具面"——主 agent 是 e2e 工具使用主体，但工具语义从"监督"收窄为"观测 + 用户叫停时终止" | §e2e MCP 接口 |
+| 约束方式 | 主 agent 会话只挂 e2e MCP（工具面约束程序化） | 坑 54：消灭犯错形态（越权形态 = 主 agent 有 cu_*/screen_* 工具——移除） | §工具面约束 |
+| 闭环归属 | 大脑用 brain-control cu_* 做闭环（不改为 e2e MCP） | 大脑工具面 = 业务层（cu_*），主 agent 工具面 = 观测层（e2e_*）——角色隔离 | §角色分层 |
+| skill 定位 | 主 agent 观测指南（角色/流程/工具面约束/兜底） | skill = 知识（告诉 LLM 怎么做观测） | §skill |
+| 任务开始机制 | **SessionStart hook + 环境文件 + AGENTS 注入**（2026-08-08 用户定） | "创建时注入任务开始时执行的机制 大脑重启时重新检查环境文件 环境文件里有用户最新的指示"——objective 是 user 消息，大脑把环境准备当"可权衡的一步"（两轮 e2e 实证：读了 0a 但零布局）；kimi 原生 SessionStart hook（startup/resume 触发，已实证 kimi acp 会话执行）读环境文件 → 写入 AGENTS.md → kimi 检测变化自动重载注入 system prompt | §大脑任务开始机制 |
+
+## 决策过程（wayfinder 内化：v1 监督者 → v2 观测者的决策地图）
+
+| # | 决策点 | 选项 | 选择 | 为什么（含排除理由） |
+|---|--------|------|------|----------------------|
+| 1 | 主 agent 角色 | 监督者（v1）vs 观测者（v2） | **观测者** | 主 agent 兼任裁判 = 双重身份（开发/裁判）切换靠自觉 = 弱约束；官方 goal 已内建 judge_goal 裁判循环，裁判职责可程序化，主 agent 该退出裁判位 |
+| 2 | 裁判归属 | 主 agent 判停滞 vs 官方 goal 循环 + errHits | **抽离给官方 + errHits** | "e2e api 更像是 judge_goal"——官方已内建裁判（audit vs driver 分离准则），mypi 叠加 errHits 确定性验收比 LLM 裁判便宜可靠 |
+| 3 | 介入触发 | 主 agent 自主介入（v1）vs 用户叫停才介入（v2） | **用户叫停才介入** | 官方文档原文："A normal user message interrupts the active goal... user take control without losing the goal state"——用户优先打断是官方协议语义，主 agent 只在用户要开发/终止时行动 |
+| 4 | 主 agent cron | 判停滞介入（v1）vs 空闲唤醒提醒（v2） | **空闲唤醒提醒** | 停滞判定已归官方 goal 循环（PAUSED/ERROR/STUCK 早停），cron 若再自主介入 = 裁判职责残留，降级为提醒用户看进度 |
+| 5 | 环境准备约束 | 工具门（cu_env_check 硬前提）vs 身份级注入（system prompt）vs SessionStart hook 机制 | **SessionStart hook + 环境文件 + AGENTS 注入** | "出发点就错了"——用户要的不是机械锁（工具门），是"任务开始执行的机制"（创建时注入，重启时重读环境文件）；SessionStart hook（kimi 原生，startup/resume 触发，已实证 kimi acp 执行）是任务开始机制，环境文件 = 用户最新指示（动态），AGENTS.md = 注入通道 |
+
+## 角色-工具面分层（v2 修订）
+
+```
+主 agent（观测者）──▶ e2e MCP（观测工具面：e2e_observe / e2e_intervene / e2e_result）
+    │                  只挂 e2e MCP——看不到 cu_*/screen_*（约束工具面）
+    │                  e2e_spawn（建大脑给 goal，官方 goal 循环）
+    │                  ⚠️ 只观测 + 用户叫停才介入（不自主判停滞）
+    ▼
+大脑（闭环执行者）──▶ brain-control cu_*（cu_run / cu_get_events / cu_review / cu_abort）
+    │                  大脑自主闭环（写 workflow → 驱动小脑 → 观察 → 复盘 → 迭代）
+    ▼
+小脑（执行者）──────▶ screen-tools screen_*（感知/操作）
+    ▼
+裁判（程序化）──────▶ 官方 judge_goal（LLM 裁判）+ errHits（确定性验收）——抽离出主 agent
+```
+
+**主 agent 观测流程（v2）**：`service start` → `e2e_spawn`（注入 goal + 验收标准，官方 goal 循环）→ **和用户一起 `e2e_observe` 看进度**（不自主判停滞）→ **用户叫停时 `e2e_intervene`**（终止 goal / 切回开发）→ `e2e_result` 收结论（程序判定 errHits）→ `service stop`。停滞判定归官方 goal 循环早停，主 agent cron 只做空闲唤醒提醒。
+
+## 裁判职责抽离（v2 新增，核心）
+
+**主 agent 不再承担裁判判断**——裁判 = 官方 goal 循环（judge_goal）+ errHits 确定性程序：
+
+```
+官方 goal 循环内（自治，不需要主 agent）：
+  GoalController（确定性决策：iteration/上限）
+  judge_goal（LLM 裁判：审结果判完成）
+  + mypi errHits（确定性验收字段叠加）
+
+主 agent（退出裁判位，回归本职）：
+  ╰─ 只和用户一起观测（e2e_observe 看进度）
+  ╰─ 只在用户叫停时才行动（e2e_intervene 终止 goal）
+  ╰─ 用户要开发时 → 终止 goal → 切回开发模式
+```
+
+**为什么这是"确定性工程 × Agent 混合驱动"的彻底版**：裁判 = 确定性工程（程序 judge_goal + errHits），主 agent = Agent 观测者（不承担裁判判断）——约束不再靠主 agent 自觉，靠程序。
+
+## e2e MCP 接口定义（v2 修订：观测 + 用户叫停终止）
+
+| 工具 | 参数 | 返回 | 语义（v2） |
+|------|------|------|-----------|
+| `e2e_spawn` | goal（任务描述）+ 验收标准 + workDir（可选） | 大脑会话 id | 建大脑会话给 goal（官方 goal 循环）——起点不变 |
+| `e2e_observe` | goalId（可选，默认最近大脑会话） | 进度快照：会话状态 / 迭代次数 / goal 状态（官方 GoalStatus）/ 最近信号（errHits）/ 是否停滞 | **观测**（和用户一起看进度）——无副作用 |
+| `e2e_intervene` | action（stop_goal / abort / finish）+ reason + instruction | 结果 | **仅用户叫停时终止**：stop_goal（官方 goal stop，可 resume）/ abort（弃会话）/ finish（收尾）。**不再有主 agent 自主介入语义** |
+| `e2e_result` | goalId（可选） | 最终结论：官方 final_response + errHits 确定性验收 + goal_memory 复盘落盘确认 | **程序判定**（errHits 非空=完成），主 agent 只转达 |
+
+**约束**：主 agent **只挂 e2e MCP**（不挂 brain-control）——cu_*/screen_* 全部不可见（越权形态消灭）。e2e MCP 内部封装官方 goal 端点（spawn/observe/stop/resume）+ 壳 REST（会话状态/结论）+ goal_memory 读（复盘确认）。
+
+## 小脑形态（spec 依据，防误判"实现偏离"）
+
+**小脑 = 壳内 ACPAgent 会话（带 session 的 kimi agent runtime），不是无 session 反射弧**——依据：
+- `specs/computer-use/architecture.md` §1.1：「为什么 L3 叫小脑（不叫反射弧）」——L3 的感知→判断→动作**经过 LLM 语义理解**，长时间自动执行，不属于一次性反射
+- `goal_runtime/SKILL.md`：「workflow 是给 screen-operator（小脑，壳内 ACPAgent spawn 的 kimi agent runtime）的执行指引」
+
+本轮验证实证：小脑会话 = ACPAgent（kimi acp）、**有 session**（379 事件连续执行）、执行 workflow 后 finished——**与 spec 一致**。
+
+「无 session 反射弧（kimi -p 单次调用）」仅为 goal API 研究报告中的**可行性设想**（`research/2026-08-07-0930-openhands-goal-api-logic.md` §9 消费矩阵讨论），**未拍板、未进 spec**——不构成"实现偏离 spec"。
+
+## 测试接缝（Seam，大功能必填）
+
+在哪个边界测试——优先已有接缝、用最高接缝、越少越好：
+
+- **最高接缝 = 端到端闭环**：大脑跑 workflow → `e2e_result` 返回 errHits 非空——唯一验收判据（对应成功标准最后一条）
+- **官方 goal 端点层**（已有接缝，薄封装）：`POST /conversations/{id}/goal` + `GET /conversations/{id}/agent_final_response`——spawn/result 工具正确性在此测（curl 直连壳验证返回结构）
+- **e2e MCP 工具面**（HTTP 契约）：`tools/list` 返回 4 个 e2e_* + 参数 schema——工具注册/参数校验在此测
+- **壳 REST**：会话状态/结论读取（e2e_observe / e2e_result 的信息源）
+
+理想一个接缝（端到端闭环）；中间两层用于快速定位（工具层出错先查 tools/list 与 curl goal 端点，再进闭环）。
+
+## skill（主 agent 观测指南，v2 修订）
+
+`computer-use-screen-operator` 升级为**观测者定位**：
+- 角色：**观测者，不是裁判、不是执行者**——大脑执行闭环，官方 goal 循环 + errHits 裁判，主 agent 只和用户一起看
+- 流程：service start → e2e_spawn（给 goal，官方 goal 循环）→ **和用户一起 e2e_observe 看进度** → 用户叫停时 e2e_intervene → e2e_result 转达结论 → service stop
+- 工具面约束：**只能用 e2e 工具**（不直接调 cu_*/screen_*——坑 34）
+- **不自主判停滞介入**：停滞判定归官方 goal 循环早停；主 agent cron 只做空闲唤醒提醒用户看进度
+
+## 成功标准
+
+- [ ] 主 agent 会话工具面**只含 e2e MCP**（e2e_spawn/observe/intervene/result——无 brain-control 的 cu_*，无 screen_*）——越权形态消灭
+- [ ] `e2e_spawn` 建大脑会话给 goal（官方 goal 循环）
+- [ ] `e2e_observe` 返回进度快照（会话状态/goal 状态/errHits 信号/停滞）
+- [ ] `e2e_intervene` **仅用户叫停时终止**（stop_goal/abort/finish）——无主 agent 自主介入语义
+- [ ] `e2e_result` 返回结论（final_response + errHits 确定性验收 + 复盘落盘确认）
+- [ ] 裁判职责抽离：主 agent 不承担裁判判断（判停滞归官方 goal 循环，验收归 errHits 程序）
+- [ ] skill 说明观测者角色 + 工具面约束 + 不自主判停滞
+- [ ] e2e 闭环跑通（大脑 cu_* 闭环 + 官方 goal 裁判 + errHits 验收 → errHits 非空）
+
+## 待办/开放问题
+
+- e2e_observe 的进度快照信息源：壳 REST（会话状态）+ 官方 goal 状态事件（GoalStatus，含 verdict）+ 壳事件（阶段汇报）
+- 主 agent cron 的语义变更：从"判停滞介入"改为"空闲唤醒提醒用户看进度"——cron prompt 怎么写
+- skill 升级 vs 新增：computer-use-screen-operator 升级为观测者定位（避免两份）

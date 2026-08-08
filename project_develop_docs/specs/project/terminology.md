@@ -1,0 +1,121 @@
+# mypi 术语表（受控词表）
+
+> 创建日期: 2026-08-01 20:08
+> 场景: 文档用词的单一事实源——`term-consistency` 检查项翻译本表为扫描规则，命中禁用词报违规；写作/审查以规范用词为准
+> 迁移标注（2026-08-08）：术语的架构角色/作用域列引用旧 mypi 实现路径（如 `src/openhands-client/`、`mcp_service/mcp_tools/computer-use/`）——保留为历史参考（参考源 = MYPI_REF），新项目按需重新适配；受控词与禁用词本身有效
+
+## 格式说明（机器可解析，勿改列名）
+
+本表由 `built-in-cli/check` 的 `term-consistency` 检查器解析（按表格列名读取，列顺序可调整，列名不可改）。每个条目：
+
+| 列 | 含义 |
+|----|------|
+| 概念 | 领域概念名（不扫描，仅阅读） |
+| 规范用词 | 文档应使用的词 |
+| 禁用词 | 扫描命中的词（`\|` 分隔多个；按独立单词匹配，如 `turn` 不会误伤 `turn_start`） |
+| 豁免上下文 | **合法使用禁用词的语境**（单个正则，`\|` 分隔分支；豁免匹配与命中词**重叠**或在其**左侧 ≤30 字符**内则跳过该命中） |
+| 作用域 | 扫描范围（`*` = 全部扫描目录；逗号分隔 glob 限定子范围） |
+| 语义 | 中英对照定义（不扫描，供人/agent 阅读） |
+
+**内置豁免**（checker 通用，无需登记）：引号/反引号包裹的元引用（`turn`、`"turn"`）与代码路径段（`agent/turn/index.ts`）默认豁免——写作时引用禁用词本身请用引号包裹。
+
+**写作约定**：文档中使用"规范用词"；确需引用禁用词时（如描述存量代码 `turn_start`、引用 kimi code 的 `turn` 概念），应使用引号包裹或落入"豁免上下文"列的正则范围，否则报违规。
+
+## 粒度术语（记忆架构，见 designs/memory/architecture.md）
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 交互级（一次问答） | `run()` | `turn` | `turn[._][a-z]+\|end_turn\|prompt-turn\|kimi\|eve\|grok\|claude\|事件名\|span 名` | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/modules/**, AGENTS.md, README.md` | 一次问答：用户发一条消息，agent 处理到给出最终回答的完整过程。英文 interaction-level。⚠️ `turn` 在 kimi code 是交互级、在 mypi 事件名里却是迭代级——同一词两层含义，mypi 文档统一用 `run()` |
+| 迭代级（一轮循环） | `round` | `turn` | `turn[._][a-z]+\|end_turn\|prompt-turn\|kimi\|eve\|grok\|claude\|事件名\|span 名` | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/modules/**, AGENTS.md, README.md` | 一轮循环：一次"调 LLM → 解析 → 执行工具 → 结果回填"。英文 iteration-level。⚠️ 同上一行——mypi 文档统一用 `round`；存量事件名 `turn_start/turn_end` 描述时加注"实指迭代级" |
+| 事件级（一条记录） | `record` |  |  | `*` | 不可再分的最小状态转移（一条消息/一次工具调用/一次用量）。英文 event-level。代码名 `WireRecord` |
+| 会话级（一次对话） | `session` |  |  | `*` | 从创建到结束的完整对话，跨多次交互持续累积。英文 session-level |
+
+## 目录与模块命名
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 内置 CLI 目录 | `built-in-cli` | `build-in-cli` |  | `*` | 项目内置 CLI 工具集目录（曾误写为 `build-in-cli`，命名不一致已修复，防复发）。英文 built-in CLI |
+
+## 记忆召回概念（语义约束，判据见 research/2026-08-01-2048-kimi-code-history-recall.md）
+
+> 语义纠偏组：无禁用词（"记忆召回/记忆重放/RAG"等均为合法词），约束靠**语义列**——写作时按语义列的定义与从属关系使用，防止"RAG 与 agent 记忆召回并列"、"把 wire 重放叫成记忆召回"类错误。**规范用词用英文专业术语（与粒度术语组同模式：`run()`/`round` 一样），中文只做阐释**。概念详细论证见研究报告 §0。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 信息层级判据 | `information-level criterion` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：信息层级判据（高抽象层/低抽象层）。记忆召回的根本判据是信息层级（抽象度×信息量）：LLM 完成任务只需高抽象层（概况/状态/窗口），低抽象层（全量逐事件细节）给人查。**不是**"结果进不进 LLM 上下文"（人搜到的结果最终也可贴回给 LLM——那是人发起的注入） |
+| agent 记忆召回 | `agent memory recall` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：agent 记忆召回（宽泛概念，模型运行时按需召回自身记忆，本质是按需检索注入）。**⊇ RAG**（RAG 是其一种技术/子集）。**mypi 未实现**（狭义召回：查询驱动的按需检索注入；mypi 现有 wire 重放/engram 注入属"记忆重放/固定注入"，不是召回）。英文 ≈ retrieval-augmented injection |
+| RAG | `RAG` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：检索增强生成。agent 记忆召回的**一种技术（子集）**：针对外部知识库的按需检索注入，可理解为前者的"缓存加速"。**不是并列概念**。mypi 无外部知识库，无关。英文 retrieval-augmented generation |
+| 按需检索注入 | `on-demand retrieval injection` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：按需检索注入。agent 记忆召回的别名/本质特征：区别于 engram/state/窗口的"结构化固定注入"（固定来源+固定时机） |
+| 记忆重放 | `memory replay` / `wire replay` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, README.md, AGENTS.md` | 中文：记忆重放 / wire 重放。**mypi 已实现**的恢复机制：启动/切换容器时，从 wire.jsonl **按固定顺序重放**事件流，重建滑动窗口（最近 maxRounds 轮完整消息链）与上次任务状态（state），供 LLM 使用。特征是**固定来源（wire）+ 固定时机（恢复时）+ 固定形态（窗口/状态）**——不是"按查询检索"。**≠ memory recall**（二者是并列机制，不是同义）：replay = "恢复现场"（机械回放已有记录，mypi 在做）；recall = "按需检索"（查询驱动挑选相关记忆，mypi 未实现）。**写作提示**：描述 mypi 的 wire 恢复机制用 memory replay（记忆重放），不要用 memory recall（记忆召回）；讨论召回机制本身（为什么不做/未来是否做）仍用 memory recall——两者都是合法词 |
+
+## 可观测性协议术语（语义约束，判据见 research/2026-08-03-0825-otel-protocol-terms.md）
+
+> 语义纠偏组：无禁用词（OTel/OTLP/trace/span 等均为合法词），约束靠**语义列**——写作时按语义列的定义与层级关系使用，防止"OTel 与 OTLP 混用""trace 与 span 混用""用 OTLP 表达接入控制面"类错误。**规范用词用英文专业术语，中文只做阐释**（同记忆召回组模式）。完整术语体系（含导出链路、传播、语义约定）见研究报告。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 开放遥测标准 | `OpenTelemetry` / `OTel` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：开放遥测。可观测性标准总称（项目+规范：API/SDK/语义约定/导出协议，CNCF 维护）。**≠ OTLP**（OTLP 只是其传输协议）。指"标准/生态"时说 OTel；不要用"OTel 协议"指 OTLP |
+| 开放遥测传输协议 | `OTLP` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：开放遥测传输协议。OTel 的官方传输协议（gRPC 4317 / HTTP 4318），把 trace/metrics/logs 按标准格式发给后端。**≠ OTel**（OTLP 是协议，OTel 是标准）。**⚠️ 只做观测（发数据给后端看），不做管控（暂停/确认/发指令）**——管控是 ACP/openhands-acp-agent-server 的事。**不要**说"OTLP 协议"（OTLP 本身就是 Protocol，冗余）。英文 OpenTelemetry Protocol |
+| 完整请求链路 | `trace` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：链路。一次逻辑操作的完整路径 = 多个 span 组成的 DAG（根 span 无 parent）。**≠ span**（span 是链路上的单个操作节点）。说"trace 树/决策链路"指整体。英文 trace（注意与 mypi 事件名 `traceId` 同源：mypi traceId = agentId，会话即 trace，与 eve/Claude Code 一致） |
+| 单个操作单元 | `span` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：跨度/操作单元。一个操作：名字、起止时间、attributes、events、parent_id、status。**≠ trace**（span 是节点，trace 是整棵树）。说"span 层级/父子 span/span 属性"用 span。英文 span |
+| 跨度身份 | `span context` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：跨度上下文。span 的最小不可变身份：trace_id + span_id + trace flags + tracestate；跨进程传播的就是它。是"身份"不是"内容"（消息体不在此列）。英文 span context / SpanContext |
+| 上下文传播 | `context propagation` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：上下文传播。把 span context（trace_id + parent span_id）跨进程/网络传递的机制——分布式追踪的核心，无它则 span 无法跨进程组装成 trace。标准格式 W3C TraceContext（`traceparent` 头）；子进程经环境变量 `TRACEPARENT` 继承。英文 context propagation |
+| LLM 语义属性 | `gen_ai.\*` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：LLM 语义属性。LLM 遥测的标准属性命名（`gen_ai.operation.name` / `gen_ai.provider.name` / `gen_ai.request.model` 等），eve/OpenHands/Claude Code 均使用；mypi llm span 属性应对齐，未来接任何后端零映射。英文 gen_ai semantic attributes |
+| agent 控制协议 | `ACP` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：agent 客户端协议。让 agent 被外部客户端托管/管控（会话/工具/确认/媒体消息）的协议——OpenHands agent-canvas 经 `@agentclientprotocol/*` 接入 Claude Code/Codex/Gemini。**⚠️ 管控协议，不是观测协议**：想"接入 OpenHands 控制面"走 ACP，不要用"接 OTLP"表达。英文 Agent-Client Protocol。mypi 未实现，未来评估 |
+
+## computer-use 架构角色术语（判据见 specs/computer-use/architecture.md D1-D5 + designs/computer-use/openhands-shell.md + research/2026-08-04-0645-openhands-acp-client.md）
+
+> 语法纠偏组：约束 computer-use 模块文档的术语用词。**架构角色（2026-08-04 定稿 + 2026-08-06 命名修订）**：**壳 = agent-server（统一 agent 抽象层）**（openhands-acp-agent-server，管理被管会话：生命周期/8 状态机/事件流/审批）；**小脑 = kimi agent runtime**（kimi acp = 其 ACP server 形态，被管 agent：语义判断 + 执行上下文记忆）；**ACP = 交互协议**（壳 ↔ 小脑）；**大脑 = 主 agent + 用户**（前台控制面，升级才介入）；**openhands-client = agent 消费层**（`src/openhands-client/`：消费壳接口 + 状态翻译 + 控制面命令 + 业务逻辑——OpenHands 生态对应 consumer/client，对齐 openhands `remote_conversation.py`；曾用名沿革："对接层"→"交互层"→2026-08-06 定稿"消费层"）；**engine.ts = 业务参考**（screen_* 工具封装 + 确定性信号，**不做集成**）。判断拆两级：确定性信号判断（工具服务层：`content_changed`/`no_progress`/`errHits`）vs 语义状态判断（小脑：理解 OCR 内容）。
+
+| 概念 | 规范用词 | 禁用词 | 提示词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|--------|-----------|--------|-----------------|
+| 壳（agent-server，统一 agent 抽象层） | `壳` / `agent-server` / `OpenHands` | `自研壳` \| `mypi 壳` | `agent-runtime` \| `agent_runtime` \| `mypi 自研` | `不是 mypi 自研\|曾误写` | `project_develop_docs/designs/computer-use/**, project_develop_docs/specs/computer-use/**, built-in-cli/computer-use/**, project_develop_docs/plans/computer-use-arch-loop.md` | 中文：壳。**openhands-acp-agent-server（统一 agent 抽象层）**——管理被管会话（生命周期/8 状态机/事件流/审批），对上层（openhands-client 消费层）提供统一 agent 抽象：任意 agent 后端（acp 类型 = kimi acp / sdk 类型）都归一为被管会话。**壳 = agent-server，不是 mypi 自研模块，也不是 engine.ts**（2026-08-04 修正：曾误把"壳"理解为 mypi 自研 agent runtime；2026-08-06 补定位"统一 agent 抽象层"）。提示词命中说明附近可能有"壳 = agent runtime"类短语错位。英文 shell / agent server / OpenHands |
+| agent 消费层 | `openhands-client` | `managed-agent` \| `mypi 对接层` \| `调度层` | `交互层` |  | 同上 | 中文：agent 消费层。**mypi 侧消费壳接口的层**（对齐 OpenHands 术语：RemoteConversation / consumer / client，判据见 research/2026-08-04-0723-kimi-telemetry-architecture.md + openhands-sdk `conversation/impl/remote_conversation.py`）——消费壳 REST/WS + 状态翻译（壳 8 态 → mypi 控制面语义）+ 控制面命令（11 命令）+ 业务逻辑（workflow 注入 / 事件消费 / 大脑通道 / 审批决策）。**不是 LLM agent**（程序模块），**不是壳**（壳 = agent-server 统一 agent 抽象层），**不是小脑**（小脑 = kimi agent runtime）。命名沿革：`managed-agent`（误导弃用，2026-08-04）→ `对接层`（2026-08-04 定稿 `src/openhands-client/`）→ `交互层`（2026-08-06，与 ACP 交互语义撞车）→ **`消费层`（2026-08-06 定稿：与 ACP client 天然区分——client 是协议角色，consumer 是业务消费方；OpenHands 官方术语 RemoteConversation / consumer / client 中 consumer 最强调业务消费）**。英文 agent consumer layer / openhands client |
+| openhands-client 的传输实现 | `OpenHandsTransport` |  |  |  | 同上 | 中文：openhands-client 模块内的 **ITransport 实现**（`src/openhands-client/transport-openhands.ts`，与 InMemoryTransport 平级，可插拔替换）——**agent-server 的 REST/WS client**（发起 HTTP 请求 + 订阅 WS 事件流），把 ITransport 方法映射到 agent-server 端点（design §3.5.3）。**内部可插拔组件**：openhands-client 对外（大脑）只暴露控制面 API（run/resume/pause…），OpenHandsTransport 是内部连 agent-server 的传输件，**对外不可见**。**不是 server**（agent-server 才是 server，监听端口等请求）。英文 OpenHandsTransport |
+| 小脑（被管 agent） | `小脑` |  | `kimi -p` |  | 同上 | 中文：小脑。**kimi agent runtime**（kimi acp = 其 ACP server 形态，被管 agent）：语义判断 + 执行上下文记忆（低功耗长时间自动执行，IO 强约束固定）。**≠ 壳**——壳（OpenHands）是管控方，小脑（kimi agent runtime）是被管方。提示词 `kimi -p` 命中说明附近可能有"小脑 = kimi -p session"旧表述（应 kimi agent runtime）。英文 cerebellum / kimi agent runtime |
+| 交互协议（壳↔小脑） | `ACP` |  |  |  | 同上 | 中文：agent 客户端协议。**壳（OpenHands）↔ 小脑（kimi agent runtime）之间的交互协议**——会话（new/load/resume）/prompt/事件流（session/update）/审批（request_permission）/cancel。**角色分工（2026-08-04 确认）**：ACP client = 壳内 **ACPAgent**（agent-server 的 agent 后端类型 `agent_kind="acp"`）；ACP server = 被管 agent（kimi acp = agent-server 视角的 **agent 后端**）。**接口边界**：openhands-client 的对外接口面 = **agent-server 方法（REST/WS 会话控制 + 事件流）**，ACP/ACPAgent 是壳内部实现不外露——openhands-client 仅解析事件流中转发出来的 ACP 事件格式，不发起 ACP 调用。英文 Agent-Client Protocol |
+| 小脑的指代 | `小脑` / `screen-operator` | `子 agent` |  |  | 同上 | 中文：小脑的指代。computer-use 模块文档中，执行 workflow 的角色只叫 **小脑 / screen-operator**，**不要叫"子 agent"**（那是通用 agent 术语，本模块心智模型不用它——小脑是被管 agent、screen-operator 是 agent 文件）。英文 cerebellum / screen-operator |
+| 工具服务（业务参考） | `engine`（业务参考） | `执行引擎` | `引擎` |  | 同上 | 中文：engine（`built-in-cli/computer-use/archive/engine.ts`，2026-08-05 归档）是 MVP 验证产物，**仅作业务逻辑参考**（screen_* 工具封装 + 确定性信号 no_progress/content_changed/errHits + 节流 + window-facts），**不做集成**——壳逻辑由 OpenHands + openhands-client 对接层承担。**不要写"engine 是壳/engine 做集成"**。提示词 `引擎` 命中说明附近可能有"引擎状态机/引擎是壳"错位（应"壳状态机"、壳 = OpenHands）。英文 engine（business reference only） |
+| 小脑工具通道 | `mcp__plugin-computer-use_engine__\*` | `mcp__engine__\*` |  | `mcp_call\|mypi 侧\|mypi 运行时\|mcp\.servers\.engine` | 同上 | 中文：小脑工具通道。小脑（kimi agent runtime）经 ACP `session/new` 的 `mcpServers` 转发拿到 screen_* 工具（engine 工具服务作为 MCP server 传入），工具名对齐插件引擎命名（`mcp__plugin-computer-use_engine__screen_*`）。`mcp__engine__*` 是 mypi 侧（mcp_call）命名，小脑用不到 |
+
+## ACP 协议状态术语（协议层标准，判据见 ACP prompt-lifecycle.mdx + specs/computer-use/architecture.md §3.1 事实登记）
+
+> 语义纠偏组：无禁用词，约束靠**语义列**。**ACP 协议层状态 ≠ OpenHands 壳状态**——ACP（agentclientprotocol.com）是壳↔小脑的交互协议。**当前 OpenHands 壳跑 ACP v1**（`acp_agent.py:2694` `initialize(protocol_version=1)`，v1 是 `prompt-turn` 模型，**无统一状态枚举**）；下面登记的 Session States 3 态 + stopReason 是 **ACP v2（draft）的协议未来标准，当前对接层不涉及**——不要用 v2 状态描述当前事件流。OpenHands 8 态是**壳内部实现细节**（本地 Conversation 执行状态机），与 ACP 协议状态无强绑定（壳把 v1 的 prompt 完成/中断翻译成自己的 8 态）。**写作约束**：写"壳状态机/被管会话状态"用 OpenHands 8 态（IDLE/RUNNING/…，见 computer-use 架构角色组与 spec §3.1）；写"ACP 协议事件"（当前只有 v1 事件）不要引入 v2 的 `state_update` 状态名；**不要用 OpenHands 状态名描述 ACP 协议事件，也不要用 ACP 状态名替代 OpenHands 壳状态**。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| ACP 会话状态 | `Session States` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：ACP 会话状态。**ACP v2（draft）协议层**的前台工作状态，经 `session/update`（`state_update`）通知上报，**只有 3 个值**：`running`（前台工作进行中）/ `idle`（agent 就绪，可处理新 prompt）/ `requires_action`（前台工作被用户动作阻塞）。**无 stuck/error 状态**（错误走 error 类型，取消走 `stopReason: cancelled`）。**⚠️ 当前 OpenHands 壳跑 ACP v1，不产生 v2 的 `state_update` 事件**——本条目是未来协议标准，不是当前对接层协议。英文 Session States |
+| ACP 停止原因 | `stopReason` |  |  | 同上 | 中文：ACP 停止原因。**ACP v2（draft）** idle `state_update` 必须携带的停止原因，5 个标准值：`end_turn`（LLM 无更多请求自然完成）/ `max_tokens`（token 上限）/ `max_turn_requests`（模型请求次数超限）/ `refusal`（拒绝继续）/ `cancelled`（客户端取消）。自定义值必须以 `_` 开头。当前壳跑 v1，无此字段。英文 stop reason |
+| ACP 协议版本（当前壳实际） | `ACP v1` | `ACP v2` |  | 同上 | 中文：ACP 协议版本。**当前 OpenHands 壳（ACPAgent ↔ kimi acp）实际跑 ACP v1**——`openhands-sdk/openhands/sdk/agent/acp_agent.py:2694` `conn.initialize(protocol_version=1)`，v1 是 `prompt-turn` 模型（`session/prompt` 等完整 `PromptResponse`，无统一状态枚举）。**不要写"当前对接层是 ACP v2"**——v2 只是协议规范未来版（draft），当前对接层不涉及。**调研登记（2026-08-04）**：OpenHands main **无 v2 支持**（`protocol_version=1` 硬编码无版本协商，acp SDK schema ref `v0.12.2` = v1 系列）；ACP v2 官方公告（2026-07-20 `acp-v2-draft.mdx`）：**draft，官方明确"会变、别上生产、v1 长期共存"**（发布形式 `v2.0.0-alphaX`）；OpenHands issues 无 v2 升级计划。英文 ACP v1 |
+
+## hook 语义术语（判据见 specs/modules/hooks.md §待办 + kimi code 源码取证）
+
+> 语义纠偏组：约束 hook 相关文档用词。**两套 hook 系统**必须区分——mypi 内部 hook（`src/hooks/`，observe-only，管 mypi 主 agent 的 AgentEvent）与 kimi code / Claude Code / OpenHands 的 hook（**可阻断**，PreToolUse/Stop 等，管 agent 执行）。写"mypi hook"指前者（observe-only）；写"kimi/生态 hook"指后者（可阻断）。hook 可阻断化（mypi 侧）是待办，见 specs/modules/hooks.md。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 只观察 hook（mypi 现状） | `observe-only` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, project_develop_docs/specs/project/terminology.md` | 中文：只观察钩子。hook 只读事件、只做副作用（写日志/记忆/通知），**不能**拦截事件、**不能**阻断 agent 动作、**不能**修改/注入模型上下文（mypi v3 约束 1）。mypi 内部 hook 的语义。英文 observe-only |
+| 可阻断 hook（生态标准） | `blockable` / 可阻断 |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, project_develop_docs/specs/project/terminology.md` | 中文：可阻断钩子。handler 返回 `action: 'allow' \| 'block'`（+ reason），PreToolUse 可拦截工具调用、Stop 可拒绝 agent 停止。kimi code（`HookResult.action`）、Claude Code、OpenHands（`blocked_actions` 持久化）的标准。**mypi 未实现**（待办，specs/modules/hooks.md §待办）。英文 blockable hook |
+| hook 语义分级 | `hook 语义` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：hook 语义分级。按"能否改变 agent 行为"分两级：observe-only（只观察，不改行为）⊂ 可阻断（可拦截/拒绝，改行为）。mypi 内部 hook = observe-only；生态 hook = 可阻断。**写作提示**：描述 mypi 内部 hook 说"observe-only"；描述 kimi/Claude Code/OpenHands hook 说"可阻断"；不要混用（"mypi hook 可阻断"是待办，当前不成立） |
+| 双端兼容 hook | `双端兼容` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, project_develop_docs/specs/project/terminology.md` | 中文：双端兼容。同一 hook 声明在 mypi 与 kimi code 两端都能被驱动（hook.md 不变，handler 双模式：被 mypi import 导出 handle / 被 kimi 按 command 拉起走 stdin/stdout）。**语义差异**：观察型事件两端都是 observe-only；阻断型事件（Stop）kimi 端保留阻断、mypi 端映射为记录（待办：可阻断化后两端语义对齐）。英文 dual-compatible hook |
+| 工具使用前 hook（生态事件名） | `PreToolUse` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, project_develop_docs/specs/project/terminology.md` | 中文：工具使用前钩子。kimi/Claude Code/OpenHands 事件：agent 调用工具前触发，可返回 block 拦截（mypi 对应 AgentEvent 的 `tool_execution_start` 之前，待办加阻断点）。英文 PreToolUse |
+| 停止钩子（生态事件名） | `Stop` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, project_develop_docs/specs/project/terminology.md` | 中文：停止钩子。kimi/Claude Code/OpenHands 事件：agent 想结束（FINISHED）时触发，可返回 block **拒绝停止**（把反馈注入 user 消息让 agent 继续）。**≠ resume**（Stop 管"能不能停"，resume 管"停后怎么恢复"，两码事）。mypi 对应 AgentEvent 的 `agent_end` 之前（待办加阻断点）。英文 Stop hook |
+
+## agent 运行时术语（判据见 research/2026-08-04-0645-openhands-acp-client.md + OpenHands SDK 源码 + kimi-code agent-core-v2 源码）
+
+> 语义纠偏组：无禁用词，约束靠**语义列**。**`agent runtime` 是 computer-use 壳的新架构归属**——engine（MVP 验证产物）不做集成，仅作业务代码参考（screen_* 工具封装 + 确定性信号）；壳 = agent runtime（从 0 开发）+ OpenHands 机制参考。OpenHands **没有** "agent runtime" 统一定义（"runtime" 在其语境指远程执行环境）；kimi-code 有 **per-agent runtime**（每 agent 实例的工具注册/激活），含义相近但范围不同，引用时用原词。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| agent 运行时 | `agent runtime` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, built-in-cli/computer-use/**, AGENTS.md` | 中文：agent 运行时。**对齐 kimi-code 定义**：执行 agent 的运行时（agent 作用域全部执行机制）——Agent 实体 + 交互循环 + 工具面（toolRegistry → toolActivation → toolApproval → toolExecutor）+ 权限（permission\*）+ 上下文（context\*）+ 状态（agent-scope state container，可观测 + 随 agent 销毁）+ 遥测 + 持久化（wire.jsonl）。kimi-code 证据：`agent-core/src/agent/cron/manager.ts` "the rest of the agent runtime (Agent / turn / telemetry / tool surface)"；`agent-core-v2/src/agent/`（agent 作用域全部执行机制）；CHANGELOG #2192 "per-agent runtime state … in the agent-scope state container"。**OpenHands 无此统一定义**（SDK 无 runtime 模块；其 "runtime" 指远程执行环境/运行中切模型；执行 agent 拆为 `Conversation` + `openhands-acp-agent-server` + `workspace`）。computer-use 语境（2026-08-04 修正）：**小脑 = kimi agent runtime（kimi acp = 其 ACP server 形态，被管 agent）；壳 = OpenHands（software-agent-sdk，管控方）**——agent runtime 是 **kimi 的（被管侧）**，不是 mypi 自研壳；mypi 侧对接层 = **openhands-client（`src/openhands-client/`，命名 2026-08-04 定稿）**：封装 OpenHands 接口 + ACP 事件解析层 + 业务逻辑；engine（`src/engine.ts`，MVP 产物）仅作业务代码参考（screen_* 工具封装 + 确定性信号），不做集成。英文 agent runtime |
+| 每 agent 运行时（kimi 叫法） | `per-agent runtime` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**` | 中文：每 agent 运行时。**`agent runtime` 的 kimi-code 叫法（同义）**——kimi-code 对"每个 agent 实例的运行时"的称呼（agent-core-v2：toolContribution "registers it into the per-agent runtime registry"、toolActivation 把 toolRegistry 贡献变成 per-agent runtime 条目；CHANGELOG #2192 "per-agent runtime state … agent-scope state container"）。与 `agent runtime` 同义：mypi 文档统一用 `agent runtime`，引用 kimi 源码/文档时可用原词 per-agent runtime。英文 per-agent runtime |
+
+## 确定性工程（方法论核心思想，判据见 https://github.com/alibaba/open-code-review/blob/main/README.zh-CN.md + designs/computer-use/openhands-shell.md §8.6 策略闭环）
+
+> **语义纠偏组**：无禁用词（"确定性/工程/Agent"均为合法词），约束靠**语义列**。核心思想：**"确定性工程 × Agent 混合驱动"**——把系统里"不能出错"的环节交给工程逻辑（代码/模板/规则，确定性、可预期、可调试），把"动态决策"交给 Agent（LLM，擅长模糊判断）。**确定性工程负责强约束，Agent 负责动态决策，各司其职。** 这不是"工程 vs Agent 二选一"，而是**分层**：确定性工程是底座（保证下限），Agent 是上层（负责弹性）。判断写作是否用对：写"某环节由确定性工程保证"时，必须能指出**具体用什么工程机制**（模板引擎/规则匹配/独立模块），不能空说"用确定性方法"；写"某环节交给 Agent"时，必须说明**为什么这里需要动态决策**（模糊/上下文相关/无固定规则）。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 确定性工程 | `确定性工程` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, AGENTS.md` | 中文：确定性工程。**核心思想（open-code-review 定义）**："将确定性工程与 Agent 结合，各司其职。确定性工程——负责强约束：对场景中'不能出错'的环节，由工程逻辑而非语言模型来保证"（精准文件筛选、智能文件打包、精细化规则匹配、外挂定位/反思组件）。**本质：把"必须正确"的环节从 LLM 的模糊性中剥离，交给可预期、可调试、可测试的工程逻辑**。mypi 对应：确定性信号（content_changed/no_progress/errHits）、工具面白名单、状态机、trace 落盘、策略闭环的 C1-C4 判据、**screen 工具服务的确定性原语**（布局/激活/窗口标题，不依赖 OCR 判断）。英文 deterministic engineering |
+| Agent 动态决策 | `Agent 动态决策` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, AGENTS.md` | 中文：Agent 动态决策。**核心思想（open-code-review 定义）**："将 Agent 的优势集中发挥在它真正擅长的地方——动态决策、动态召回上下文"（场景化提示词调优、场景化工具集沉淀）。**本质：LLM 负责模糊/上下文相关的判断，不负责确定性执行**。mypi 对应：小脑的"当前 UI 是什么/滚动到哪/这个报错意味着什么"语义判断、workflow 阶段决策、升级判断。英文 agent dynamic decision |
+| 混合驱动 | `确定性工程 × Agent 混合驱动` |  |  | `project_develop_docs/designs/**, project_develop_docs/specs/**, project_develop_docs/plans/**, project_develop_docs/research/**, AGENTS.md` | 中文：确定性工程与 Agent 混合驱动。**open-code-review 核心设计理念**——确定性工程负责强约束（不能出错的环节），Agent 负责动态决策（模糊判断），两者组合而非替代。**判断标准：一个环节要么归确定性工程（必须有具体工程机制），要么归 Agent（必须说明为何需动态决策），不允许模糊地带**。mypi 对应：computer-use 的四层架构（L1 手眼确定性原语 + L2 壳确定性信号 + L3 小脑语义判断 + L4 大脑决策）正是混合驱动的落地；策略闭环（design §8.6）的 C1-C4 判定 = 确定性判据 + 大脑动态决策。英文 hybrid driven (deterministic engineering × agent) |

@@ -1,0 +1,258 @@
+# mypi Agent 工作指南
+
+## 本文件书写原则
+
+本文件是 mypi 仓库的**工作指南**（给 coding agent 和人），不是 README——项目介绍看 `README.md`，模块规格看 `project_develop_docs/`。
+
+1. **hot-path 原则** — 只放高频热路径规则（核心原则、硬规则、项目地图、加载机制）；细节下沉到 skill / `project_develop_docs/` / 模块 README，不在本文件展开。
+2. **可机检优先** — 规则先问"能不能进 check"：能则标 🔒（`npm run check` 强制）并把实现写进 `built-in-cli/check/`；不能才标 📖 靠自觉。本文件不写无法验证的空规则。
+3. **单一事实源** — 规则明细放配置/代码（如 `project_develop_docs/specs/project/check.config.json`），本文件只**登记 + 指引**，不复制明细。
+4. **分层更新** — 全局规则写本文件；目录级规则写最近的子目录 `AGENTS.md`（如各 skill 目录内的规范文件）。
+5. **可验证** — 引用的命令、路径、文档必须真实存在（`npm run check` 的 doc-completeness / workflow-completeness 会查）。
+6. **简洁** — 每节一个主题，不重复 rationale；改完代码后同步更新本文件对应描述，不留过时内容。
+7. **零上下文友好（trivial）** — 假设读者是没接触过本项目的初学者 / agent：术语要么是常识、要么先解释再用，不堆行话。判断标准：新 agent 读完这句话不用查资料就能执行（vs 第 6 条"简洁"= 不啰嗦，本条 = 自包含）。
+8. **树是导航，不是事实源** — 项目结构树只画目录级骨架，不展开逐文件（eve：结构由文件系统定义，文档只是地图）；细节指向模块 README。**可机检部分**：树中出现的路径必须真实存在（`tree-consistency` 检查项强制，防止树腐化）；精简度本身无法静态检查，📖 靠自觉。
+
+## 核心原则
+
+- **闭环验证先行** — 每个功能完成后，必须有一个自测试命令同时验证所有原始目标。不要只测最后改的那一个。
+- **磨刀不误砍柴工** — 先 spec → design → plan，再写代码。讨论阶段可以反复，执行阶段不换方向。
+- **目录即信息** — 功能代码（built-in-cli/、src/）和用户数据必须平级，不能嵌套。目录名必须反映内容类型。
+- **根目录白名单** — 根目录只保留以下标准文件，其他文件必须放在对应子目录中：
+  `package.json` / `package-lock.json` / `README.md` / `AGENTS.md` / `.gitignore`
+  （规范声明 `check.config.json` 在 `project_develop_docs/specs/project/`）
+  创建新文件时，先确认它属于哪个已有目录；不属于任何目录的，先创建目录再放文件，不要放根目录。
+- **踩坑闭环 = 预防分流，不是记录堆积** — 坑记录（pitfalls/archive）是事后案例（append 无妨，仅追溯）；**坑的"预防"必须分流到可执行处**：能代码化 → check（🔒 程序强制，不靠 agent 记得）；不能但高频 → 模块 agent.md 自我约束（热路径规则，≤15 条防膨胀）；低频 → 案例留档。防"靠记得"约束（坑 44）。📖
+- **记忆语义命名（目录即信息的延伸）** — agent/系统的**持久记忆/状态目录**用认知语义命名（`goal_memory`/`archive`），不用泛化"doc"；按域/主体隔离（goal/主 agent/大脑/overseer）；有生命周期：创建（空记忆初始化）→ 活跃（闭环读写）→ 封存（提炼分流：高价值 → check/agent.md/SKILL，低价值 → 归档仅追溯）→ 遗忘（做梦机制，未来）。**文档资产（spec/design/plan 契约）不属于记忆体系**，维持各自 check 规范。📖
+- **三种 md 文件的定位（模块自我认知的本体论）** — 模块的三种 md 资产各管一种"主体视角"，不混职责：`README.md` = **外部主体对模块的认知**（暴露面——内部暴露给外部的信息源，如 API/用法；认知面——外部看待内部的信息源，如依赖/架构）；`agent.md` = **内部主体的自我认知**（元认知体系 + 文档作用地图，进模块先读）；`SKILL`（方法论，可为单文件 `SKILL.md` 或 skills 目录，如 `.agents/skills/`）= **改变外部世界的方法论**（生产实践：怎么做，供执行方加载）。主体视角冲突时（同一内容内外表述不同）按读者拆分，不塞进一份。**来源**：computer-use 模块 2026-08-05 实践（马克思认识论三重实践模型：生产/社会政治/科学实验）——实践出处为旧 mypi 的 `mcp_service/mcp_tools/computer-use/`（参考源 = MYPI_REF），本项目仅继承方法论表述。📖
+- **确定性工程 × Agent 混合驱动** — 系统每个环节二选一且必须明确归属：**不能出错的环节 → 确定性工程**（工程逻辑/代码/规则，必须能指出具体机制——模板/规则匹配/独立模块，可预期可调试可测试）；**动态决策的环节 → Agent**（模糊/上下文相关判断，必须说明为何需要动态决策）。**不允许模糊地带**（不能空说"用确定性方法"或"交给 Agent 智能处理"）。分层而非替代：确定性工程是底座（保下限），Agent 是上层（负责弹性）。mypi 落地：确定性信号（content_changed/no_progress/errHits）、工具面白名单、状态机、trace 落盘 + 小脑语义判断、workflow 阶段决策。**来源**：open-code-review 核心设计理念（alibaba/open-code-review README）+ 术语表 `project_develop_docs/specs/project/terminology.md`（"确定性工程/混合驱动"词条）。📖
+
+## 硬规则
+
+规范分两层：**🔒 check 程序强制**（`npm run check` 拦截，见 `built-in-cli/check/`）与 **📖 AI 自觉**（文档约束，靠 agent 遵守）。
+
+| 硬规则 | 层 | 程序化执行 |
+|--------|----|-----------|
+| 根目录白名单（目录即信息） | 🔒 | `root-directory-whitelist` |
+| 每个模块必须有 types.ts（开发时先写 types.ts 再写实现） | 🔒 | `module-structure` |
+| 模块依赖红线（见下） | 🔒 | `module-boundaries` |
+| 工具命名规范（CLI Harness 标准） | 🔒 | `tool-naming` |
+| 文档头部 创建日期+场景 | 🔒 | `doc-completeness` |
+| spec→design→plan 配套与时序 | 🔒 | `workflow-completeness`（时序错误：已登记的存量 → warning，新违规 → error） |
+| hook 目录结构（hook.md + 程序） | 🔒 | `hooks-structure` |
+| 结构树路径必须真实存在（树是导航） | 🔒 | `tree-consistency` |
+| 配置式规则引擎（目录 README/命名/TODO 残留） | 🔒 | `rules` |
+| 已完成 plan 引用的路径必须真实存在 | 🔒 | `plan-status-consistency` |
+| 平铺 spec/design/plan 时序（spec ≤ design ≤ plan） | 🔒 | `doc-order` |
+| markdown 链接锚点有对应标题 | 🔒 | `link-anchor` |
+| 术语用词一致性（受控词表翻译，术语表见 `project_develop_docs/specs/project/terminology.md`，随项目规范声明） | 🔒 | `term-consistency` |
+| 文档引用真实存在（路径/命令/诊断码新鲜度） | 🔒 | `doc-reference-freshness` |
+| 代码枚举值必须被文档说明覆盖 | 🔒 | `enum-doc-coverage` |
+| 有流程描述必有 mermaid 图（warning+hint） | 🔒 | `doc-flow-diagram` |
+| 已删除符号必须保持删除（防复活残留） | 🔒 | `removed-symbols` |
+| 项目必须由 git 管理（变更可追踪/可回退） | 🔒 | `git-versioned` |
+| 错误码 ERR_XXX | 📖 | —（无法静态检查） |
+| 避免硬编码路径（文档 + 代码：盘符/git bash 盘符/UNC/用户主目录） | 🔒 | `no-user-path`（error 级；存量违规登记 baseline 降级 warning） |
+| 测试用例 + 闭环验证 | 📖 | —（`npm test` 执行，不检查覆盖） |
+| 代码审查（新增/修改代码后自主 code review，加载 code-review skill） | 📖 | —（无法静态检查，靠 agent 自觉，流程见 develop-workflow skill） |
+| 工具选型三方案 / 10k+★ | 📖 | —（决策纪律） |
+| 对话纪律（grill-me/读文档） | 📖 | —（交互纪律） |
+| 坑记录必须有"预防"且标注分流去向（🔒 check / 📖 agent.md / 案例） | 🔒 | `pitfall-prevention-split` |
+
+> 加新规则时先问"能不能进 check"：能则标 🔒（实现写进 `built-in-cli/check/`），不能才标 📖。
+
+### 关于工具选型
+
+- 优先 GitHub 10k+★ 的成熟工具。不造轮子。 📖
+- 优先"打包"的工具——一个 CLI 完成写 + 预览 + 验证，不拼三个。 📖
+- 评估三个方案后再决定：太重的是什么、太轻的是什么、刚刚好的那个是什么。 📖
+
+### 关于代码
+
+- 避免硬编码路径。用环境变量 + 平台自适应回退。 📖
+- 错误处理必须有明确的错误码（ERR_XXX）。 📖
+- **模块依赖红线** 🔒 `module-boundaries`（谁不得 import 谁，违反 `npm run check` 直接 error）。具体规则以 `project_develop_docs/specs/project/check.config.json` 的 `moduleBoundaries.rules` 为单一事实源，明细见 check README，新增红线只改配置一处。
+
+### 关于验证
+
+- 代码写完必须有测试用例。 📖
+- 有对外产出的功能（如课件页面），必须有自测试命令（如 `npm run verify`）。 📖
+- 自测试命令必须检查所有原始目标，不是只检查最后做的那一个。 📖
+- 验证不通过 → 停止提交，修好再继续。 📖
+- **验证/验收 = 确定性工程 × Agent 混合驱动**（术语表"确定性工程" + research/2026-08-04-0218，非二选一）：**确定性工程负责"不能出错"的环节**（用户观测面渲染验收用 CDP DOM 断言精确读文本、判成功用退出码/DOM/事件字段、流程约束用程序强制），**Agent 负责"动态决策"环节**（OCR 文本含义理解、报错语义判断、临场排查方向）。**用户观测面渲染验收必须用 CDP DOM 断言（确定性工程），不用 OCR 猜**——OCR 概率性长文本读不全会误判"截断"；OCR 只在 Agent 需要"理解内容"时才用（补充诊断，非验收判据）。 📖
+
+### 关于对话
+
+- 用户说"讨论方案"时，先用 `/grill-me` 拷问方案，再写 plan。
+- 复杂决策先读 `project_develop_docs/` 下的相关设计文档，再找代码。
+
+## 热点文件（高频读写，先读/先引用）
+
+| 文件 | 用途 |
+|------|------|
+| `project_develop_docs/specs/project/terminology.md` | **术语表**（受控词表，term-consistency 单一事实源）——写作/审查以规范用词为准，命中禁用词报违规 |
+| `project_develop_docs/specs/project/check.config.json` | **项目规范声明**（check 规则单一事实源：白名单/moduleBoundaries/baseline 等） |
+| `AGENTS.md` | 本文件（项目工作指南 + 结构树） |
+
+## 项目结构
+
+```
+my_tiny_agent/
+├── .agents/skills/         ← 项目级 skill（按需加载的规范知识，从 mypi 迁移 2026-08-08）
+│   ├── develop-workflow/   开发流程规范（spec→design→plan→review→verify、CLI 标准、Hook 开发规范）
+│   ├── mypi-hooks/         Hook 定义文件（每个子目录一个独立 Hook，observe-only：trace/compliance-self-check/overseer）
+│   ├── agent-profiles/     Agent Profile 路由
+│   ├── check/              规范检查用法（docs/structure/workflow 子 skill；引擎在 built-in-cli/check/）
+│   ├── code-review/        代码审查（父容器：slop/ + test/）
+│   ├── research/           研究报告写作规范
+│   └── skill-solidify/     skill 固化（skill → code）
+├── project_develop_docs/   ← 项目文档（从 mypi 迁移 2026-08-08；历史文档路径指向旧实现，标注参考）
+│   ├── README.md            总控入口（子目录职责 + 写入时机）
+│   ├── 复利工程方法论.md   开发哲学
+│   ├── 模块开发规范.md     开发流程
+│   ├── 维护流程/           文档维护（质量检查 + 整理）
+│   ├── specs/             Spec 文件（project/ = 项目级规范声明：check.config.json + terminology.md；模板见同目录 template.md）
+│   ├── designs/           设计文档（模板见同目录 template.md）
+│   ├── plans/             Plan 文件（模板见同目录 template.md；Plan 推进 = ticket 机制，见 plans/README.md）
+│   ├── research/          技术调研（外部项目研究）
+│   ├── audits/            代码审查与质量审计
+│   ├── dev-workflows/     开发工作流定义
+│   └── devlogs/           开发踩坑记录
+├── built-in-cli/           ← 内置 CLI 工具集（CLI Harness 标准）
+│   └── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
+│       ├── package.json       独立包（@mypi/check）
+│       ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
+│       ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
+│       └── src/               types / config / runner / checkers / formats
+├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
+│   ├── index.ts            装配/入口（memory 恢复 → createTools(注入) → Agent → TUI → hooks）
+│   ├── agent.ts            Agent React Loop
+│   ├── llm.ts              LLM 客户端（流式 SSE + 非流式）
+│   ├── parser.ts           输出解析
+│   ├── config.ts           配置系统
+│   ├── session.ts          SessionManager（wire.jsonl 会话持久化）
+│   ├── types.ts            共享类型
+│   ├── tools/              ToolRegistry + 12 内置工具（state/memory 工具工厂注入句柄）
+│   ├── hooks/              observe-only 事件订阅（仅装配层 import）
+│   ├── memory/             AgentStore（{root}/.mypi/agents）+ EngramStore（engram.md）
+│   ├── tui/                AppTUI（纯展示层，零业务依赖）
+│   ├── subagent-runtime/   executeSubagent（临时 Agent 实例）
+│   ├── agent-profiles/     角色加载（src/profiles/roles/*.yaml）
+│   ├── compaction/         上下文压缩（Full-Replace）
+│   ├── cli-harness/        CLI 扩展标准类型/扫描
+│   ├── bin/                tsx ?raw loader（register-raw-text-loader.mjs）
+│   ├── profiles/           角色定义 YAML（内移，根目录白名单不允许平级）
+│   ├── test/               核心测试 + run-all 聚合器
+│   ├── tsconfig.json       构建配置（内移）
+│   └── env.d.ts            ?raw 模块类型声明（内移）
+├── AGENTS.md               ← 本文件（项目工作指南）
+├── README.md               ← 项目介绍（外部主体认知）
+├── package.json            ← npm run check / verify（跑 built-in-cli/check 引擎 + 项目规范声明）
+└── .gitignore
+```
+
+> **cli-harness 标准**：CLI 扩展标准（ToolCLI 接口 + scanner）规范见 `.agents/skills/develop-workflow/cli-harness-spec.md`；旧 mypi 有实现参考（参考源，见下节）。
+
+## 参考源约定（旧 mypi）
+
+> **本项目 = 从旧 mypi 迁移的 tiny agent**：先迁移知识资产（AGENTS.md / skills / project_develop_docs / check 引擎），2026-08-08 起按用户拍板**复制实现 + scope 原语解耦改造**移植 agent 核心接口（src/）。旧 mypi 项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。
+> - **引用方式**：以环境变量 `MYPI_REF` 标注参考源路径（路径值由用户环境提供）；**文档/代码不硬编码参考源路径**（no-user-path 硬规则）。需要对照旧实现时，按 `MYPI_REF` 环境变量定位。
+> - **文档标注**：`project_develop_docs/` 中迁移的历史文档（plans/designs/archive/devlogs/research）内路径指向旧实现——标注「历史参考（参考源 = MYPI_REF）」不逐条改。
+> - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定），外设接口（openhand_service / mcp_service）不移植，computer-use 工具保持未注册。
+
+## 机制设计哲学（CLI / skill / hook / MCP / cron 实用性区分）
+
+> 五种机制怎么选，**按官方实用性口径**（对齐 kimi code 官方文档 `docs/en/customization/`：skills/hooks/mcp/plugins/agents）：每个机制 = "本质 + 触发 + 典型场景 + LLM/程序各干什么"。cron 官方无独立文档（内置工具面），按研究报告 `research/2026-08-06-2207-kimi-cron-vs-mcp.md` 补。
+
+### 表一：机制一览（本质/触发/作用/典型场景）
+
+| 机制 | 本质 | 触发方式 | 对 LLM 作用 | **典型场景（用在哪）** |
+|------|------|---------|------------|----------------------|
+| **skill** | 轻量知识文档（YAML：type/whenToUse），扩展模型能力 | 按需加载（slash 命令 / 模型 whenToUse 自动调用 / disableModelInvocation 可禁） | 给 LLM 知识/规范（弱——LLM 决定用不用） | **告诉 LLM 怎么做**：代码风格规范、PR 审查流程、commit 格式、开发流程（LLM 需要领域知识/规范时） |
+| **CLI** | 可执行程序（CLI Harness 标准），确定性检查/产出 | 命令驱动（agent/CI 自觉调用，help --json 契约） | 返回退出码/JSON（强约束——结果可程序化消费） | **确定性检查/产出**：规范检查、自测试、可移植工具（要"随时可查 + 失败可阻断"时） |
+| **MCP** | 开放协议：模型安全调用外部进程/服务暴露的工具 | 请求-响应（agent 在 `run()` 内 callTool，session 内动态） | 工具面约束（强——模型只能调注册工具；但 agent 空闲时不可达） | **agent 会话内动态调能力**：读 GitHub issue、查数据库、操作文件系统（LLM 在 `run()` 内按需用） |
+| **hook** | 自动触发脚本：预先声明"每当 X 发生，跑这个脚本" | 事件触发（event + matcher + command） | 可阻断（**退出码 0=放行 2=阻断**，fail-open）；注入事件 JSON 给脚本 | **某事件发生时自动反应**：安全拦截（rm -rf 前阻断）、后台任务完成通知、自动检查（事件驱动，不依赖 LLM 自觉） |
+| **check** | 规范检查 CLI（执行引擎可移植；规范声明 = 项目主体所有，在 `project_develop_docs/specs/project/`） | 命令驱动（agent 整理自身时自觉跑 npm run check） | 规范违规判定（强——error 必须修） | **agent 改完自己验证规范**：结构/文档/工作流检查（LLM 改完代码后自觉跑） |
+| **cron** | 宿主定时调度（kimi 内置工具面 CronCreate/Delete） | **系统级 fire**（到点注入 `<cron-fire>` 信封 → steer → 强制 LLM 响应） | **最强——空闲也强制唤醒**（唯一有唤醒权） | **agent 空闲时也要被定时叫醒**：监督/心跳/定期检查（唯一有唤醒权；被管会话无此能力需主 agent 代持） |
+
+**场景选择速记**（按"你要什么"反查）：
+- **要让 LLM 懂规矩** → skill（知识）
+- **要确定性地查/产出** → CLI（执行）
+- **要 LLM 会话内动态用能力** → MCP（工具）
+- **要事件发生时自动反应** → hook（脚本）
+- **要改完自己验证规范** → check（自检）
+- **要空闲也被定时叫醒** → cron（闹钟）
+
+### 表二：LLM / 程序各干什么（分工占比）
+
+> 从实际开发看，每个机制就是"程序"和"LLM"怎么分工——谁干得多，机制就往谁那边偏。
+
+| 机制 | **LLM 干什么** | **程序干什么** | 谁干得多 |
+|------|--------------|--------------|---------|
+| **skill** | 读知识、理解、按 whenToUse 决定要不要用 | 只是存文档、加载时注入（几乎不干活） | **LLM 干绝大部分**（程序是装知识的盒子） |
+| **CLI** | 选命令、传参数、读结果 | 真正执行命令逻辑、算检查结果、返回退出码 | **程序干绝大部分**（LLM 只点按钮） |
+| **MCP** | 选工具、填参数、消费返回 | 工具逻辑实现（读 DB/操作文件）、schema 校验 | **程序干绝大部分**（LLM 只调接口） |
+| **hook** | **完全不参与**（LLM 甚至不知道被触发） | 事件订阅、跑脚本、判定退出码 | **纯程序**（100% 程序） |
+| **check** | 改完代码后自觉跑一下 | 规则引擎检查、报违规清单 | **纯程序**（100% 程序） |
+| **cron** | **不参与执行**（只在 fire 后被唤醒） | 定时器、到点注入信封、强制开一轮 LLM | **纯程序**（100% 程序） |
+
+**分工谱系**（从 LLM 多到程序多）：
+```
+skill：LLM 读知识干活（程序只是盒子）
+CLI/MCP：程序执行干活，LLM 点按钮/填参数
+hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
+```
+
+**关键结论**：
+1. **cron 是唯一有"系统级 fire 唤醒权"的原语**——agent 空闲时只有 cron 能叫醒它（fire → steer → 强制 LLM 响应）。MCP 无此能力（agent 空闲无 `run()`，工具不会被调用）；hook 无此能力（事件触发不注入 LLM）。
+2. **MCP 是唯一"agent 生命周期内动态"的工具面**——agent 在 `run()` 内按需调用，频率/参数由 agent 动态决定。hook 静态注册做不到动态。
+3. **cron 的生命周期归 agent**（subagent/被管会话无 CronManager）——**"谁要有定时唤醒能力，谁就必须是主 agent 或有宿主支持"**。被管会话（壳内大脑/小脑）想要系统级 fire，kimi 不给，需壳层支持或主 agent 代持。
+4. **skill 与 CLI 都是 LLM 主导，区分在"知识 vs 执行"**：skill = 知识文档（给 LLM 看，无跨主体沟通）；CLI = 执行程序（**调用主体 ≠ 实现主体**，借外部系统实现——如 bash CLI 由 git bash shell 实现，故需 `help --json`/JSON-out 契约协调）。"程序强制"是 CI 用法（check 被 CI 调、看退出码），不是 CLI 本体。
+5. **"动态控制 + 系统级 fire"的组合 = 只有 cron**——用户闹钟类比（设闹钟/改时间/开关 = CronCreate/CronDelete 动态；到点强制叫醒 = 系统级 fire）。MCP/hook 都给不了这个组合，这是平台能力边界，不是实现问题。
+6. **hook 可阻断性（官方）**：退出码 2=block（如拦截危险 shell 命令）；但 fail-open（脚本失败不中断工作）——适合警报/轻量拦截，**不适合作为唯一安全屏障**（高风险操作靠 permission 审批）。
+
+**为什么需要 CLI（相对 skill/hook 的优势）**：
+- **vs skill**：skill 靠 AI 自觉执行，CLI 同样靠自觉调用（无主体性，agent 不调就沉默）——**区别在"知识 vs 执行"**：CLI 借外部系统实现（bash/shell 等），调用方与实现方需用 `help --json`/JSON-out 通用契约协调（skill 无此问题——知识就是给 agent 看的，无跨主体沟通）；CLI 有确定性 JSON 契约（`help --json`/JSON-out）可被程序化消费（CI 场景），skill 没有输出契约
+- **vs hook**：hook 是**事件驱动**——只在声明的 event 发生时触发，事件不发生就永远沉默。CLI 是**命令驱动**——提供"被主动调用的入口"（调用方 agent/CI 自觉发起），调用方每次调用拿到"成功/失败"信号（退出码：0 成功、非 0 失败），看到失败就能停下。检查/产出类需求要"随时可查 + 失败可阻断"，hook 给不了——**不是给不了"强制力"（CLI 也没有，靠调用方自觉），而是给不了"可被主动查询的入口"（触发模型决定它只能被动等事件）**（退出码机制原理见 `built-in-cli/check/README.md`"设计原理"节）
+- **三者可组合**：CLI 产出检查结果 → hook 记录运行行为 → skill 提供执行规范
+
+**硬规则**：凡是"检查/产出"类需求一律做成 CLI（进 `built-in-cli/`），不要塞进 skill 文档或 hook 事件里。
+
+## 模块生命周期 Scope 分类（原语，明细见 `designs/module-lifecycle.md`）
+
+> 第一性原理：**Scope = 拥有状态的 identity + lifetime**。设计任何持状态模块/组件时先判定归属，防"状态泄漏"反模式。📖（无法静态检查，靠设计时自觉）
+
+| Scope | 状态身份（keyed by） | 生命周期 |
+|-------|---------------------|---------|
+| `App` | 无（全局单例） | 进程 |
+| `Workspace` | workspaceId | 工作区 |
+| `Session` | sessionId | 一次会话 |
+| `Agent` | agentId | 一个 agent |
+
+**自检句**：*"当此 scope 被销毁时，这份状态应该随之消失吗？"* — 是 → scope 正确；必须存活于 scope 之外 → 太短上移一层；本应每单元一份却被共享 → 太长下移一层。
+
+**核心反模式**：App 级 Service 里 `Map<sessionId,…>` 存 per-session 状态 = 泄漏（无人清理 + 丢类型安全）。
+
+**Multi-Scope 拆分**：一个域同时在多个 lifetime 拥有状态 → 按 lifetime 边界拆成"全局 registry（App）/ factory" + "per-instance"（例：`createOpenHandsClient` = App 级 factory，OpenHandsClient = Session 实例）。
+
+**依赖方向**：基础层不得依赖上层（reuse 反转 = 环）。
+
+**MCP 工具三态分类（2026-08-08 审查定）**：MCP 协议面无状态（tools/list + tools/call 请求-响应，无隐式会话身份），但工具按语义分三类——
+① **纯命令/查询工具**（act/click/type/hotkey/scroll/window_title/windows_list/screen_size）= 无状态；
+② **感知工具**（screen_perceive 的 `content_changed`/`no_progress`）= 跨调用指纹状态（引擎 progressState，**"相对上次"语义必需**，属实现细节，非 Scope owned state）；
+③ **会话控制工具**（cu_*/e2e_*）= 业务级有状态（被管会话 + 事件游标），**状态身份必须显式 keyed by target/conversation**——禁止 App 级隐式持有（如模块级 `let brainClient` 复用最近会话 = 反模式边缘，见 e2e-mcp:130）。
+进程内实现细节（截图缓存/OCR 模型/指纹）不构成 Scope owned state；App 常驻 = 进程部署形态（service 管理），与协议面无状态不矛盾。
+
+## 按需加载的规范知识（skill 路由）
+
+以下规范在对应场景自动加载，不常驻本文件：
+- 开发流程（spec→design→plan→**review**→verify、文档写作与整理纪律、CLI Harness 标准、Hook 开发规范、工具选型、闭环验证）→ `develop-workflow` skill
+- Agent Profile 路由 → `agent-profiles` skill
+- 研究报告写作（primary sources/引用/画图软约束）→ `research` skill
+- 代码审查 lens（slop/test）→ `code-review` skill
+- 项目规范检查（check CLI 用法/检查项/输出解析）→ `check` skill（自包含：用法不依赖本文件，见 `.agents/skills/check/`）
+
+## Hooks 必载约束
+
+mypi-hooks 是 **observe-only 程序化事件订阅**：内部 hook（含 `handler.mjs`）由宿主 agent 引擎（kimi-code 或 mypi compat 层）订阅 `AgentEvent` 自动执行，AI 不需要手动执行检查。读取本文件时，了解 `.agents/skills/mypi-hooks/` 下各 hook 的声明（`hook.md`）即可；约束 AI 自身行为的规范（推理自检）见 `develop-workflow` skill 的 "AI 输出行为约束" 节。hook 开发规范见 `develop-workflow` skill 的 "Hook 系统规范" 节，系统规格见 `project_develop_docs/specs/modules/hooks.md`（旧 mypi 的代码实现 bridge 作参考源，参考源 = MYPI_REF）。
+

@@ -1,0 +1,82 @@
+// =============================================================================
+// 测试：my_tiny_agent 核心测试（agent 核心接口移植自 mypi-agent-core，参考源 = MYPI_REF）
+// 运行：npx tsx --import ./src/bin/register-raw-text-loader.mjs src/test/run-all.ts
+// =============================================================================
+
+async function runAll() {
+  const start = Date.now();
+
+  console.log(`\n\x1b[34m========================================`);
+  console.log(`  my_tiny_agent 测试套件（核心）`);
+  console.log(`========================================\x1b[0m`);
+
+  // 核心测试（src/test/ 内，与源码同树）
+  await import("./config.test.ts");
+  const tools = await import("./tools.test.ts");
+  await tools.run();
+  const comp = await import("./compaction.test.ts");
+  await comp.run();
+  await import("./parser.test.ts");
+  await import("./agent.test.ts");
+  const memoryIntTest = await import("./memory-integration.test.ts");
+  await memoryIntTest.run();
+  const stateUpdateTest = await import("./state-update.test.ts");
+  await stateUpdateTest.run();
+
+  // src/ 内测试（相对本文件 src/test/ 上溯）
+  const mcpTest = await import("../tools/builtins/mcp/mcp-client.test.ts");
+  await mcpTest.runMcpClientTests();
+  const harnessTest = await import("../cli-harness/types.test.ts");
+  await harnessTest.run();
+  const hooksTest = await import("../hooks/hooks.test.ts");
+  await hooksTest.run();
+  const profileTest = await import("../agent-profiles/agent-profiles.test.ts");
+  await profileTest.run();
+  const runtimeTest = await import("../subagent-runtime/subagent-runtime.test.ts");
+  await runtimeTest.run();
+  const computerUseToolTest = await import("../tools/builtins/computer-use/computer-use.test.ts");
+  await computerUseToolTest.run();
+  const agentStoreTest = await import("../memory/agent-store.test.ts");
+  await agentStoreTest.run();
+  const engramTest = await import("../memory/engram-store.test.ts");
+  await engramTest.run();
+  const slashTest = await import("../slash-commands.test.ts");
+  await slashTest.run();
+
+  // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
+  const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
+  await treeTest.run();
+  const drfTest = await import("../../built-in-cli/check/src/checkers/doc-reference-freshness.test.ts");
+  await drfTest.run();
+  const rulesTest = await import("../../built-in-cli/check/src/checkers/rules.test.ts");
+  await rulesTest.run();
+  const pscTest = await import("../../built-in-cli/check/src/checkers/plan-status-consistency.test.ts");
+  await pscTest.run();
+  const docOrderTest = await import("../../built-in-cli/check/src/checkers/doc-order.test.ts");
+  await docOrderTest.run();
+  const linkAnchorTest = await import("../../built-in-cli/check/src/checkers/link-anchor.test.ts");
+  await linkAnchorTest.run();
+  const termTest = await import("../../built-in-cli/check/src/checkers/term-consistency.test.ts");
+  await termTest.run();
+  const enumDocTest = await import("../../built-in-cli/check/src/checkers/enum-doc-coverage.test.ts");
+  await enumDocTest.run();
+  const flowDiagramTest = await import("../../built-in-cli/check/src/checkers/doc-flow-diagram.test.ts");
+  await flowDiagramTest.run();
+  const removedSymbolsTest = await import("../../built-in-cli/check/src/checkers/removed-symbols.test.ts");
+  await removedSymbolsTest.run();
+  const gitVersionedTest = await import("../../built-in-cli/check/src/checkers/git-versioned.test.ts");
+  await gitVersionedTest.run();
+  const computerUseHintTest = await import("../../built-in-cli/check/src/checkers/computer-use-hint.test.ts");
+  await computerUseHintTest.run();
+  const noUserPathTest = await import("../../built-in-cli/check/src/checkers/no-user-path.test.ts");
+  await noUserPathTest.run();
+  const formatsTest = await import("../../built-in-cli/check/src/formats/formats.test.ts");
+  await formatsTest.run();
+
+  const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+  console.log(`\x1b[34m========================================`);
+  console.log(`  核心完成 (${elapsed}s)`);
+  console.log(`========================================\x1b[0m`);
+}
+
+runAll();

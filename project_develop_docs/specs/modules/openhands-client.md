@@ -1,73 +1,105 @@
-# Spec: openhands-client（mypi 侧消费 OpenHands 接口的消费层）
+# Spec: openhands-client（OpenHands 消费层核心骨架）
 
-> 创建日期: 2026-08-04 07:30
-> 场景: computer-use 新架构（壳 = OpenHands + 小脑 = kimi acp）落地——mypi 侧需要一层"消费 OpenHands 接口"的模块。架构决策（层模型/状态机/升级机制/两阶段路线）见 `specs/computer-use/architecture.md`（本文为其模块落点，不复制其正文）。
+> 创建日期: 2026-08-08 02:45
+> 场景: 01-agent-core-port 完成后，用户拍板移植 OpenHands 消费层（参考源约定原为"不移植外设"，本次改）。范围确认为**仅核心可测骨架**——OpenHandsClient 核心（8 命令 + 状态机 + 读写模型 + 审批 + 可插拔 Transport）+ 测试；serve/CLI/cu_*/e2e_*/screen 工具服务本次不做。
+> 迁移标注（2026-08-08）：本文由旧 mypi `specs/modules/openhands-client.md` 更新（参考源 = MYPI_REF）。旧文描述全量模块（含 screen 工具服务 / serve / computer_use 工具）——保留为历史参考；本次范围 = 核心骨架，后续阶段按需扩展。
 
 ## 模块定位
 
-**openhands-client = 消费 OpenHands 接口的层**（对齐 OpenHands 术语：RemoteConversation / consumer / client）——封装 OpenHands 接口（SDK/openhands-acp-agent-server）+ ACP 事件解析层（解析壳转发的 ACP 事件，不发起 ACP 调用）+ 业务逻辑（workflow 注入 / 事件消费 / 大脑通道 / 审批决策）。
+**openhands-client = 消费 OpenHands 接口的层**（对齐 OpenHands 术语：RemoteConversation / consumer / client）——封装 OpenHands 接口（openhands-acp-agent-server）+ ACP 事件解析层（解析壳转发的 ACP 事件，不发起 ACP 调用）+ 业务逻辑（workflow 注入 / 事件消费 / 审批决策）。
 
 - **不是 LLM agent**（程序模块）
 - **不是壳**（壳 = OpenHands，管理被管会话）
 - **不是小脑**（小脑 = kimi agent runtime，被管 agent）
 
-## 范围
+## 功能范围（本次 = 核心可测骨架）
 
-**范围内**（MVP 骨架，2026-08-04 落地）：
-- 读写模型（五原语 + 双轨持久化 + 相位机）——design §5.4
-- 8 态状态机 + 控制面命令（run/resume/pause/interrupt/confirm/abort/finish/cleanup/status）
-- 事件流（engine.* 事件 + Signal）+ 审批决策器
-- Transport 接口（可插拔后端，InMemory 骨架实现）
-- screen 工具服务（`tools/`，2026-08-04 落地）——小脑唯一 MCP 面 + nuphus 内部封装
+### 什么要做
 
-**范围外**（受开放问题阻塞，后续阶段）：
-- 真实 openhands-acp-agent-server 集成（REST/WS，Windows 依赖 litellm 无 wheel 阻塞，design §3.5.5 L4 生产任务）
-- 真实 kimi ACP 连接（`@agentclientprotocol/sdk`，configOptions/permission 策略未验证——kimi acp 冒烟已过，见 `scripts/smoke-kimi-acp.mjs`）
+- **8 态状态机**（idle/running/paused/waiting_for_confirmation/finished/error/stuck/deleting）+ `validateTransition` 强制转换表
+- **控制面命令**（OpenHandsClient）：run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status + goalStart/goalStop/goalResume/list/result
+- **读写模型**：StateStore（`engine.state` 快照 autosave）+ FactLog（`engine.facts.jsonl`，seq 续接）+ PhaseGuard（resuming→live 双相位）
+- **事件流**：EventBus（engine.* 事件 + Signal 双通道，订阅者异常隔离）
+- **审批决策器**：ApprovalPolicy（白名单前缀 → approve_always / reject / escalate）
+- **可插拔 Transport**：ITransport 抽象 + InMemoryTransport 骨架（测试用）+ OpenHandsTransport（真实壳 REST/WS 连接，端点取证照抄）
+- **门面**：`createOpenHandsClient({dir, workflowRef?, transport?})`——dir 注入（不硬编码路径）；审批入口 = 消费方 `ToolStateTrackerOptions.allowPrefixes`（判定权在消费方，2026-08-08）
 
-## 术语对齐
+### 什么不做（Out of Scope，本次明确不做）
 
-壳 = OpenHands；小脑 = kimi agent runtime；ACP = 壳 ↔ 小脑交互协议；openhands-client = 本模块。术语表见 `project_develop_docs/specs/project/terminology.md` computer-use 组。
+- serve.ts（大脑介入 HTTP 通道，:17892）
+- cli.ts / cli-main.ts（控制面 CLI）
+- brain-control.ts（cu_* 工具面）/ e2e-mcp.ts + http-mcp.ts（e2e_* 工具面）
+- tools/ 全部（screen 工具服务：screen-bridge/dispatch/digest/server/throttle/timeout/mcp-client/layout/entry）
+- trace-recorder.ts / review.ts / mcp-config.ts / tool-service.ts
 
-## screen 工具服务（tools/，2026-08-04）
+## 约束
 
-**定位**：小脑唯一 MCP 面（MCP stdio server），nuphus 内部封装——**不走两次 MCP**（MVP 是小脑 → engine MCP → nuphus MCP 两层；本服务只暴露一层 screen_*，nuphus 的 desktop_* 调用封装在 `NuphusBridge` 内部）。来源：engine.ts 冻结参考提取（design §10 清单）。
+- **Scope 原语**：状态归属 = Session 级（stateDir 注入，随会话生命周期）；Transport 连接 = 运行时资源（私有字段）；无 App 级隐式持有（无模块级可变 let 存"最近会话"）
+- **依赖方向**：基础层不得依赖上层——门面 index.ts 只 re-export 核心（无 cli/serve 反向引用，ESM 环消除）
+- **单一事实源**：types.ts 为核心类型唯一来源；快照 + Fact 日志双轨持久化（恢复读快照不重放）
+- **命令纪律**：Command 不持有可折叠状态（状态在 StateStore）；PhaseGuard 恢复期禁 Effect/Command/Signal（响声不是静默）
+- **本项目硬规则**：no-user-path（代码无盘符/用户主目录硬编码）、每模块 types.ts
 
-**关键设计**：
+## 核心决策（必填，防决策走偏）
 
-| 项 | 内容 |
-|----|------|
-| 工具面 | 12 个 `screen_*` 工具（`types.ts` SCREEN_TOOLS，tools/list 断言无 desktop_* 外露） |
-| nuphus 桥 | `nuphus.ts` NuphusBridge——spawn nuphus-mcp.exe（Rust 无 Node API 的硬约束）+ McpClient 调用；`NUPHUS_BIN` 环境变量覆盖路径，避免硬编码 |
-| 确定性信号 | `digest.ts` 指纹跟踪（content_changed / no_progress≥3 / region 50px 网格归一化 / Map 上限 64）+ `throttle.ts` 鼠标节流（MOUSE_MIN_INTERVAL_MS=120，坑 21）+ `layout.ts` window-title（复用 built-in-cli/window-facts CLI）+ win32-place 布局原语 |
-| 超时预算 | 每个工具调用 5s（`server.ts` withTimeout，对齐一步 ≤5s 验收标准） |
-| 协议 | MCP over stdio（JSON-RPC 2.0，每行一个 JSON；stdout 只走协议，日志走 stderr），对齐 engine MCP server 模式 |
+| 决策 | 内容 | 理由（用户原话 / 决策过程） | 落点 |
+|------|------|--------------------------|------|
+| 模块定位 | **纯适配层**（复用 OpenHands SDK 状态机，为消费方提供统一命令面） | "openhand核心定位是agent server…用户与agent_runtime直接接一个适配层…openhand的状态端点是用户的可观测性端点" | §模块定位 |
+| 判定权 | no_progress→STUCK / 审批 / escalate 解析全部上移消费方 | "适配层薄、业务层厚、判定权在消费方" | §判定边界 |
+| 小脑语义 | **一次性执行器（call 级）**：每次 run 干净推理，会话不跨 run 复用 | "A"（用户选，排除 session-reuse） | §会话管理 |
+| 工具状态归属 | 工具使用状态在**工具自身持久化文件**（Agent 级分区，模式 = goal_memory/pitfalls），不在 session | "小脑工具状态在于工具本身的持久化文件 而不是session 和大脑的agent持久化踩坑文件类似" | §工具状态 |
+| 移植范围 | 核心骨架（02 已落地）+ 定位修正（本 spec 更新） | 用户拍板 | §功能范围 |
 
-**传递方式**（design D-T-3）：openhands-client 起本服务（MCP stdio server）随会话启停，经壳 `session/new` 的 `mcpServers` 转发给小脑（kimi）。
+## 测试接缝（Seam）
 
-## 大脑介入通道（serve HTTP，2026-08-04）
+- 主接缝 = **`src/openhands-client/openhands-client.test.ts`**（状态机矩阵 / 相位机 / Fact seq / 命令流全链路 / 审批三路 / 事件流）+ **`transport-openhands.test.ts`**（REST 端点映射 fetch mock + WS 事件解析 + 集成 run 全链路）
+- 门面可用性冒烟：`createOpenHandsClient({dir}).status()` 返回快照
+- 全量验收 = **`npm run verify`**
 
-**定位**：design §4 控制面 API 形态之一（serve HTTP 常驻）+ §8.5 介入时序的通道——主 agent（大脑）经 HTTP 与 computer-use 会话异步解耦（`src/openhands-client/serve.ts`）。
+## 决策过程（wayfinder 内化）
 
-| 端点 | 语义 |
-|------|------|
-| `GET /api/status` | 快照（无副作用） |
-| `GET /api/events?after=<seq>&timeout=<ms>` | 事件长轮询（进程内缓冲，engine.* 事件增量；serve 常驻场景主 agent 命令也走 serve → 事件同进程） |
-| `POST /api/command {name, args}` | design §8.4 决策矩阵命令（run/resume/pause/interrupt/abort/confirm/finish/cleanup/status） |
+| # | 决策点 | 选项 | 选择 | 为什么（含排除理由） |
+|---|--------|------|------|----------------------|
+| 1 | 移植范围 | 核心+cu_/e2e_ / 全部含 screen 工具服务 / 仅核心可测骨架 | 仅核心可测骨架 | 用户拍板最小可测——serve/CLI/cu_*/e2e_* 依赖壳/外设运行时，screen 工具服务还依赖 screen-mcp 引擎（mcp_service 外设）；先立核心骨架 + 测试，后续阶段按需扩展 |
+| 2 | 依赖引入 | 引入 SDK+zod / 不引入 e2e 后续 | 引入 SDK+zod | 用户拍板——为后续 e2e/http-mcp 预留（与原 mypi 根依赖一致）；本次核心骨架不 import（避免死依赖误用） |
+| 3 | 门面 | 保留 cli/serve re-export / 只保留核心 | 只保留核心 | ESM 环（index↔cli、index↔serve、tools→index）违反"基础层不得依赖上层"；本次无消费者，瘦身最干净 |
+| 4 | 模块定位 | 业务引擎（含判定）/ 纯适配层 | 纯适配层 | OpenHands 核心 = agent server（适配层 + 可观测性端点）；工具判定（STUCK/审批/escalate）属消费方业务（决策依据见 research/2026-08-08-0310 + 本次讨论） |
+| 5 | 小脑语义 | session 级复用（session-reuse）/ call 级一次性执行器 | call 级 | 用户拍板"小脑 = 一次性执行器"——每次 run 干净推理，会话不跨 run 复用（决策树当场确认） |
+| 6 | 工具状态归属 | session / 工具自身持久化文件（Agent 级分区） | 工具自身文件 | 小脑 call 级 → 状态存 session 随会话销毁丢失；模式 = 大脑 goal_memory/pitfalls（决策树当场确认） |
+| 7 | client scope | 模块级单例 / App 工厂+Session 实例 / App 工厂+call 级实例 | App 工厂 + call 级实例 | 单例 = 反模式；Session 实例（keyed by goalId）隐含跨调用会话状态，与小脑 call 级矛盾；client 是薄壳，状态机靠 engine.state 文件恢复，用完即弃（决策树当场确认） |
+| 8 | 适配层↔消费方通信 | direct call / event | event（透传） | 消费方多个且未知，判定策略各异；适配层宣布事实、消费方关心才订阅（决策树当场确认） |
+| 9 | 命令面形态 | 类方法 / Command 接口+注册表 | 类方法 | 消费方都是模块内部（非第三方扩展点）；命令返回 StateSnapshot（direct call 语义）；OpenHands 依据：控制命令类方法、能力扩展才注册表（决策树当场确认） |
+| 10 | client 调用方式 | 每次新建 client（含重建 transport）/ **transport App 级复用 + client call 级** | transport 复用 + client call 级 | 每次新建重建连接 = 低效；transport 无状态可 App 复用，client 每次只付状态读取代价（Multi-Scope 拆分） |
+| 11 | 工具错误源 | 单一 status 字段 / **显式 errorSource 标注** | errorSource 标注 | 调用层错误（transport throw）vs 返回内容错误（tool_call_terminal）必须区分，否则踩坑记录/重试策略错乱 |
 
-- 与 CLI 壳共享状态目录（engine.state / engine.facts.jsonl）——serve 常驻，CLI 临时，可共存
-- 主 agent 决策逻辑（8.4 矩阵）是 LLM 行为，靠 workflow/skill 引导，不写死代码
+## 接口定义
 
-## 主 agent 内置工具（computer_use，2026-08-04）
+```typescript
+// index.ts 门面
+export interface CreateOpenHandsClientOptions {
+  dir: string;                 // 状态/Fact 落盘目录（call 级注入：每次工具调用新建 client，状态机从 engine.state 文件恢复）
+  workflowRef?: string;        // 默认 workflow 引用
+  transport?: ITransport;      // 默认 InMemoryTransport
+}
+export function createOpenHandsClient(options: CreateOpenHandsClientOptions): OpenHandsClient;
 
-`src/tools/builtins/computer-use/computer-use.ts`——主 agent（大脑）经内置工具消费大脑介入通道（serve HTTP）：
+// OpenHandsClient（commands.ts）
+run() / resume() / pause() / interrupt() / confirm() / abort() / finish() / fork() / navigate() / cleanup() / status()
+goalStart() / goalStop() / goalResume() / list() / result()
+onEngine(handler) / onSignal(handler) → 退订函数
 
-- actions：run/status/resume/pause/abort/confirm/finish/cleanup/events（对齐 design §8.4 决策矩阵）
-- `events` 长轮询取事件（`after` 游标）——主 agent 检测 `engine.upgrade`（escalate→WAITING）后按矩阵决策
-- 前置：serve 已起（`OPENHANDS_SERVE_URL`，默认 `127.0.0.1:17892`）
-- 工具描述：`src/tools/docs/computer-use.md`
+// 支撑类型（types.ts 单一事实源）
+ExecutionStatus（8 态）/ StateSnapshot / Fact / StoredFact / EngineEvent / SignalEvent / ITransport
+```
 
-## 关联
+## 成功标准
 
-- 架构 spec：`specs/computer-use/architecture.md`（D1-D5 + §3 状态机）
-- 模块 design：`designs/openhands-client.md`（HOW）+ `designs/computer-use/openhands-shell.md`（壳集成总览）
-- 实施 plan：`plans/computer-use-openhands-client-core.md` + `plans/computer-use-screen-tools.md` + `plans/computer-use-cli-shell.md` + `plans/computer-use-brain-channel.md`
+- [ ] `npm run typecheck` 通过（tsc --noEmit 零错误）
+- [ ] `npm run test` 通过（含 openhands-client + transport-openhands 测试全绿）
+- [ ] `npm run check` 通过（no-user-path 零违规；moduleBoundaries 不误伤）
+- [ ] ESM 环消除：index.ts 无 cli/serve/tool-service import（grep 可验证）
+- [ ] `npm run verify` 通过
+
+## 待办/开放问题
+
+- 后续阶段（本次不做）：serve HTTP 通道、控制面 CLI、cu_*/e2e_* 工具面、screen 工具服务（tools/）、trace-recorder——按需走 spec→design→plan

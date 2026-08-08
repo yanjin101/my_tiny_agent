@@ -4,18 +4,24 @@
   "type": "module",
   "private": true,
   "description": "从零重写的 tiny agent 项目（规范驱动：AGENTS.md + skills + project_develop_docs + check 引擎）",
+  "bin": {
+    "mytiny": "./src/bin/cli.js"
+  },
   "scripts": {
+    "setup": "npm install && npm link",
     "dev": "npx tsx --import ./src/bin/register-raw-text-loader.mjs src/index.ts",
     "typecheck": "tsc --noEmit -p src/tsconfig.json",
     "test": "npx tsx --import ./src/bin/register-raw-text-loader.mjs src/test/run-all.ts",
     "check": "npx tsx built-in-cli/check/bin/check.js --config project_develop_docs/specs/project/check.config.json",
     "verify": "npm run typecheck && npm run test && npm run check && npm run verify:decouple && npm run verify:store",
     "verify:decouple": "bash -c \"! grep -rnE 'new (AgentStore|SessionManager)\\\\(' src/tools/builtins/data/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*[*/]' && echo '✅ 解耦断言通过（工具零自探测）'\"",
-    "verify:store": "bash -c \"! grep -n 'homedir' src/memory/agent-store.ts && echo '✅ 存储位置断言通过（项目内 .mypi/agents）'\""
+    "verify:store": "bash -c \"! grep -n 'homedir' src/memory/agent-store.ts && echo '✅ 存储位置断言通过（当前目录 .mypi/agents）'\""
   },
   "dependencies": {
     "@earendil-works/pi-tui": "^0.81.1",
-    "tsx": "^4.0.0"
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "tsx": "^4.0.0",
+    "zod": "^3.23.0"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",

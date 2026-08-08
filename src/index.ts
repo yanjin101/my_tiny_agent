@@ -9,7 +9,6 @@ import type { Message } from "./types.ts";
 import { AppTUI } from "./tui/index.ts";
 import { SessionManager, type WireRecord } from "./session.ts";
 import { collectGitContext, formatGitContext } from "./tools/helpers/git-context.ts";
-import { getProjectRoot } from "./helpers/project.ts";
 import { AgentStore, EngramStore, migrateLegacyEngram, defaultAgentsDir, isValidAgentId } from "./memory/index.ts";
 import { loadHooks, HookRegistry, createHookBridge } from "./hooks/index.ts";
 import { createCompatDispatcher } from "./hooks/compat.ts";
@@ -90,12 +89,12 @@ async function main() {
   // =====================================================================
   // 记忆恢复入口（agent 主键架构）
   // 恢复目标：最近活跃 agent（updatedAt 最新），isPrimary 兜底；无则新建
-  // workspace 匹配键 = 项目根（getProjectRoot 向上找 AGENTS.md），
-  // 子目录启动也能恢复同一项目的 agent（2026-08-08 存储位置改造）
+  // workspace 匹配键 = 当前工作目录（cwd，用户拍板：不向上找项目根，
+  // 从哪启动就存哪，目录下无 .mypi 则新建）
   // =====================================================================
   const agentsDir = defaultAgentsDir();
   const agentStore = new AgentStore(agentsDir);
-  const cwd = getProjectRoot() ?? process.cwd();
+  const cwd = process.cwd();
   const resumed = agentStore.findResumeTarget(cwd);
   const agentEntry = resumed ?? agentStore.createAgent({ workspacePath: cwd });
   agentStore.touch(agentEntry.agentId);

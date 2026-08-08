@@ -9,7 +9,6 @@
 import { join } from "node:path";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { getProjectRoot } from "../helpers/project.ts";
 import type { AgentEntry, AgentMeta, IAgentStore } from "./types.ts";
 
 const META_FILE = "meta.json";
@@ -23,12 +22,12 @@ export function isValidAgentId(agentId: string): boolean {
 }
 
 /**
- * 默认 agents 目录：{projectRoot}/.mypi/agents/（项目内，用户拍板）
- * 项目根 = 向上找含 AGENTS.md 的目录（getProjectRoot），找不到退回 cwd。
- * 项目自包含：换项目即换 agent 记忆空间，不污染用户主目录。
+ * 默认 agents 目录：{cwd}/.mypi/agents/（当前工作目录，用户拍板）
+ * 不向上找项目根（AGENTS.md）——从哪启动就存哪，目录下无 .mypi 则新建。
+ * 项目自包含：换目录即换 agent 记忆空间，不污染用户主目录。
  */
 export function defaultAgentsDir(): string {
-  return join(getProjectRoot() ?? process.cwd(), ".mypi", "agents");
+  return join(process.cwd(), ".mypi", "agents");
 }
 
 export class AgentStore implements IAgentStore {

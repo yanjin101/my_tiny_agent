@@ -8,7 +8,7 @@
 
 新项目 `src/` 是一个**可运行的最小 agent 核心**：Agent React Loop + 类型安全工具系统 + 会话持久化（wire.jsonl）+ 分层记忆（engram/agent 目录）+ observe-only hooks + 纯展示 TUI + 子 agent 运行时。所有状态归属按 Scope 原语判定，无"App 级隐式持有"反模式；工具不再自探测运行时上下文，状态句柄由装配层注入。
 
-存储位置 = 项目内 `{projectRoot}/.mypi/agents/`（用户拍板）；resume = 启动自动恢复 + /resume 手动切换，workspace 匹配键 = 项目根。
+存储位置 = 当前目录 `{cwd}/.mypi/agents/`（用户拍板，不向上找项目根）；resume = 启动自动恢复 + /resume 手动切换，workspace 匹配键 = 当前目录（cwd）。
 
 ## 架构
 
@@ -37,7 +37,7 @@
 ┌────────────────────────────────────────────────────────────┐
 │ Layer 2 (状态存储)  session.ts + memory/ + hooks/            │
 │   SessionManager (Session: wire.jsonl + state)              │
-│   AgentStore (App registry: {root}/.mypi/agents/)           │
+│   AgentStore (App registry: {cwd}/.mypi/agents/)           │
 │   EngramStore (Agent: engram.md)                            │
 │   hooks/ (observe-only 订阅，仅装配层 import)                │
 └────────────────────────────────────────────────────────────┘
@@ -59,14 +59,14 @@ graph TD
     Reg --> Files[filesystem tools]
     Session --> Wire[(wire.jsonl<br/>含 state_update)]
     Engram --> EngramFile[(engram.md)]
-    AgentStore --> AgentsDir[({root}/.mypi/agents/)]
+    AgentStore --> AgentsDir[({cwd}/.mypi/agents/)]
 ```
 
 ## Scope 归属表（原语判定：Scope = identity + lifetime of owned state）
 
 | 模块 | 拥有状态 | 状态身份 | Scope | lifetime |
 |------|---------|---------|-------|----------|
-| `AgentStore` | agents 目录注册表（meta.json） | 无（全局唯一，keyed by agentId 条目） | **App**（全局 registry） | 进程（agentsDir 由项目根派生，项目即进程边界） |
+| `AgentStore` | agents 目录注册表（meta.json） | 无（全局唯一，keyed by agentId 条目） | **App**（全局 registry） | 进程（agentsDir 由当前目录派生，项目即进程边界） |
 | `SessionManager` | wire.jsonl + state 元数据 | sessionId（wire 落 agent 目录） | **Session**（一次会话记录） | 会话（init→log 持续；wire 保留供重放） |
 | `AgentState`（工作记忆） | wire 中 `state_update` 记录 | sessionId（派生，非独立存储） | **Session** | 会话（wire 重放恢复） |
 | `EngramStore` | engram.md 记忆痕 | agentId | **Agent**（跨会话记忆） | agent 生命周期（目录即 agent） |
@@ -122,7 +122,7 @@ export function createMemoryAppendTool(
 ): Tool<MemoryAppendArgs, string>;
 
 // memory/agent-store.ts（改造：项目内存储）
-export function defaultAgentsDir(): string; // join(getProjectRoot() ?? process.cwd(), ".mypi", "agents")
+export function defaultAgentsDir(): string; // join(process.cwd(), ".mypi", "agents")——当前目录，不向上找
 
 // session.ts（不变，Session scope）
 export class SessionManager {
@@ -169,7 +169,7 @@ sequenceDiagram
     participant AgentC as Agent
 
     User->>Main: npm run dev（cwd 任意子目录）
-    Main->>Main: root = getProjectRoot() ?? cwd
+    Main->>Main: cwd = process.cwd()（不向上找）
     Main->>Store: findResumeTarget(root)
     alt 有匹配 agent（updatedAt 最新 / isPrimary 兜底）
         Store-->>Main: agentEntry（已恢复）

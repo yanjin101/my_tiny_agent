@@ -43,6 +43,14 @@ async function runAll() {
   const slashTest = await import("../slash-commands.test.ts");
   await slashTest.run();
 
+  // openhands-client 核心测试（OpenHands 消费层，02 移植）
+  const openhandsTest = await import("../openhands-client/openhands-client.test.ts");
+  await openhandsTest.run();
+  const openhandsTransportTest = await import("../openhands-client/transport-openhands.test.ts");
+  await openhandsTransportTest.run();
+  const toolStateTrackerTest = await import("../openhands-client/tool-state-tracker.test.ts");
+  await toolStateTrackerTest.run();
+
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
   await treeTest.run();

@@ -2,7 +2,7 @@
 
 > 创建日期: 2026-08-08 22:50
 > 场景: 端到端测试发现壳会话堆积 50 个 + 执行者每轮失忆。实现角色级固定会话（大脑/小脑各一个固定会话 id 跨轮复用）——StateStore 加 resetTaskState()（保留 id 重置任务状态），改造 cu_run/e2e_spawn 复用逻辑。
-> 状态：待实施
+> 状态：已废弃（2026-08-08 归档）——被 03-openhands-locator-fix 定位修正取代：小脑语义改 call 级（每次 run 新建会话），角色级固定会话（session-reuse）设计推翻，保留留档
 > 关联 spec: project_develop_docs/specs/computer-use/session-reuse.md
 > 关联 design: project_develop_docs/designs/computer-use/session-reuse.md
 > Blocked by: 无——可立即开工（spec/design 已确认）

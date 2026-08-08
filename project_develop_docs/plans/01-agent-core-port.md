@@ -19,7 +19,7 @@
 
 **修改（解耦改造 + 本项目硬规则适配）**：
 
-- `src/memory/agent-store.ts` —— `defaultAgentsDir()` 改项目内 `{projectRoot}/.mypi/agents`（用户拍板）；resume 匹配键 `getProjectRoot() ?? process.cwd()`
+- `src/memory/agent-store.ts` —— `defaultAgentsDir()` 改当前目录 `{cwd}/.mypi/agents`（用户拍板）；resume 匹配键 `process.cwd()`
 - `src/tools/builtins/data/state-update.ts` —— 工厂注入 `createStateUpdateTool(() => session)`（getter 活引用），删自探测，修 process.cwd bug
 - `src/tools/builtins/data/memory-append.ts` —— 工厂注入 `createMemoryAppendTool(engramStore, agentId)`，删自探测
 - `src/index.ts` —— `createTools(deps)` 注入；hooks 目录 `.agents/skills/mypi-hooks`；错误提示路径清理
@@ -82,11 +82,11 @@
 
 ### 步骤 3.5：存储位置改造（用户拍板：项目内 `.mypi/agents`）
 
-- `agent-store.ts`：`defaultAgentsDir()` 改 `join(getProjectRoot() ?? process.cwd(), ".mypi", "agents")`；MemoryStore 默认参数同步
-- `index.ts` 装配：agentsDir 用 defaultAgentsDir()；cwd 判定用 getProjectRoot() ?? process.cwd()；session 目录 = join(agentsDir, agentId)
-- resume 适配：findResumeTarget/createAgent 的 workspacePath 匹配键用项目根
+- `agent-store.ts`：`defaultAgentsDir()` 改 `join(process.cwd(), ".mypi", "agents")`（当前目录，不向上找，无则新建）；MemoryStore 默认参数同步
+- `index.ts` 装配：agentsDir 用 defaultAgentsDir()；cwd 判定用 process.cwd()；session 目录 = join(agentsDir, agentId)
+- resume 适配：findResumeTarget/createAgent 的 workspacePath 匹配键用当前目录（从哪启动存哪/恢复哪）
 - state-update/memory-append 注入句柄由装配层用项目内 agentsDir 构造
-- 验证：typecheck 通过；冒烟后 `{root}/.mypi/agents/` 有 agent 目录；二次启动"已自动恢复"
+- 验证：typecheck 通过；冒烟后 `{cwd}/.mypi/agents/` 有 agent 目录；二次启动"已自动恢复"
 - 回滚：`git checkout -- src/memory/agent-store.ts src/index.ts src/tools/builtins/data`
 
 ### 步骤 4：硬编码路径清理（no-user-path 合规）

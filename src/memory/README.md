@@ -4,7 +4,7 @@ agent 主键的记忆架构——engram（经历概况）+ wire 流水线记忆�
 
 ## 是什么
 
-每个 agent 拥有独立的记忆存储于 `~/.mypi/agents/{agentId}/`：`engram.md`（记忆痕，run 级注入 system prompt）+ `wire.jsonl`（流水线记忆：全量事件日志，恢复靠 wire 重放）。agent 是主键（目录即 agent），workspace 是 meta 字段（恢复匹配）。
+每个 agent 拥有独立的记忆存储于 `{cwd}/.mypi/agents/{agentId}/`（当前工作目录，不向上找；2026-08-08 用户拍板）：`engram.md`（记忆痕，run 级注入 system prompt）+ `wire.jsonl`（流水线记忆：全量事件日志，恢复靠 wire 重放）。agent 是主键（目录即 agent），workspace 是 meta 字段（恢复匹配，匹配键 = cwd）。
 
 sqlite 结构化增强层（FTS 搜索/聚合）设计见 `designs/memory/architecture.md` Roadmap「记忆增强」——类似做梦机制定时从 wire 凝合，不做实时双写。
 

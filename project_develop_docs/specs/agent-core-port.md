@@ -17,8 +17,8 @@
 - 按 Scope 原语解耦改造：
   - `state-update` / `memory-append` 工具：内部 `new AgentStore()` + `findResumeTarget(cwd)` 自探测（App 级隐式持有反模式）→ **工厂注入**（per-Session/per-Agent 句柄）
   - 修复 `state-update.ts` 的 `process.cwd()` bug（应用注入的 cwd）
-- 存储位置改造（用户拍板）：`~/.mypi/agents`（用户主目录）→ `{projectRoot}/.mypi/agents`（项目内）
-- resume 适配：workspace 匹配键用 `getProjectRoot()`，保证子目录启动可恢复
+- 存储位置改造（用户拍板）：`~/.mypi/agents`（用户主目录）→ `{cwd}/.mypi/agents`（当前目录，不向上找，无则新建）
+- resume 适配：workspace 匹配键用 `process.cwd()`（从哪启动就存哪/恢复哪）
 - 硬编码路径清理（本项目 `no-user-path` 硬规则）：config.toml 路径、bash.exe 路径、错误提示文本
 - module-boundaries 红线迁移（`*`→`hooks`、`tui`→`*`）进 check.config.json
 - 闭环自测命令 `npm run verify`（typecheck + test + check + 解耦断言）
@@ -45,7 +45,7 @@
 |------|------|--------------------------|------|
 | 移植范围 | 仅 agent 核心接口（Agent/Session/LLM/Tools/Hooks/Memory/TUI/Subagent） | 用户确认"仅 agent 核心接口"，外设后续再做 | §功能范围 |
 | 复制策略 | 复制实现 + 解耦改造（非从零重写） | 用户确认"尽量复制原项目资产"优先于 AGENTS.md"从零重写"旧约 | §功能范围 |
-| 存储位置 | `{projectRoot}/.mypi/agents`（项目内） | 用户拍板（排除了用户主目录 `~/.mypi/agents` 与默认 `session_<uuid>` 模式） | §存储与 resume 设计 |
+| 存储位置 | `{cwd}/.mypi/agents`（当前目录） | 用户拍板（排除了用户主目录 `~/.mypi/agents` 与默认 `session_<uuid>` 模式）；后续再拍板"不向上找项目根，从哪启动存哪，无则新建" | §存储与 resume 设计 |
 | 解耦方式 | state-update / memory-append 改工厂注入（句柄注入），非上下文扩展 | ToolCallContext 已带 `source` 字段可扩展，但工具状态归属应按 Session/Agent 实例注入，不靠运行时自探测 | §解耦改造 |
 | memory 形态 | 无 sqlite：AgentState 是 wire.jsonl 中的 `state_update` 记录，重放派生 | 原项目无 sqlite 依赖（代码取证）；"session.db state 表"是设计残留注释 | §存储与 resume 设计 |
 | resume 机制 | 启动自动恢复（findResumeTarget）+ /resume 手动切换（wire 重放窗口/状态/engram 注入） | 原项目已验证机制，保留；workspace 匹配键改项目根 | §存储与 resume 设计 |
@@ -65,7 +65,7 @@
 | 2 | 复制策略 | 复制实现+改造 / 只复制签名重写 / 仅骨架 | 复制实现+解耦改造 | 用户选"复制实现+解耦改造"——原实现已通过测试验证，重写会丢失已验证逻辑；AGENTS.md"从零重写"是旧项目语境，本次以用户明示为准 |
 | 3 | session 存储位置 | 用户主目录 ~/.mypi/agents / 项目内 .mypi/agents / 项目内 session_<uuid> | 项目内 .mypi/agents | 用户拍板项目内——换项目即换 agent 记忆空间，项目自包含；排除主目录（跨项目共享会串上下文）；排除 session_<uuid> 模式（agent 身份连续性强于会话级） |
 | 4 | AgentState 存储 | sqlite / wire.jsonl 记录 | wire.jsonl `state_update` 记录 | 原项目无 sqlite 依赖，"session.db"注释是 roadmap 残留；wire 重放派生符合单一事实源，避免双写 |
-| 5 | resume 匹配键 | process.cwd() / getProjectRoot() | getProjectRoot() ?? process.cwd() | 原代码用 process.cwd()——子目录启动会匹配失败；项目根一致即同一项目，保证任意子目录启动可恢复 |
+| 5 | resume 匹配键 | process.cwd() / getProjectRoot() | process.cwd() | 用户拍板"不向上走，只找当前目录，没有就新建"——存储定位不依赖 AGENTS.md 上溯，从哪启动就存哪/恢复哪 |
 | 6 | 工具状态注入方式 | 工厂注入（createXxxTool(session)）/ ToolCallContext 扩展 | 工厂注入 | 工具实例在装配层构造，闭包持有 per-Session/per-Agent 句柄，最贴近"状态身份 keyed by sessionId/agentId"；ToolCallContext 扩展会把句柄塞进每次调用的参数面，耦合更重 |
 | 7 | 启动壳/角色文件位置 | 根级 bin/、profiles/ / src/ 内移 | src/bin/、src/profiles/ | 根目录白名单不允许 bin/、profiles/ 平级（AGENTS.md 硬规则），内移 src/ 且同步调整 loader 相对路径 |
 
@@ -89,7 +89,7 @@
 - [ ] `npm run test` 通过（迁移核心测试全绿）
 - [ ] `npm run check` 通过（no-user-path 零违规；moduleBoundaries 红线生效）
 - [ ] 解耦断言：`grep -rn "new AgentStore\|new SessionManager" src/tools/builtins/data/` 零命中
-- [ ] 存储位置：`defaultAgentsDir()` 返回项目内路径；冒烟后 `{projectRoot}/.mypi/agents/` 有 agent 目录
+- [ ] 存储位置：`defaultAgentsDir()` 返回当前目录路径；冒烟后 `{cwd}/.mypi/agents/` 有 agent 目录
 - [ ] resume：二次启动自动恢复同一 agent（"已自动恢复"日志）
 - [ ] `npm run verify` 一次通过（闭环验证所有原始目标）
 

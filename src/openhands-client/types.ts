@@ -1,0 +1,301 @@
+// =============================================================================
+// openhand_service/types.ts — openhands-client 核心类型
+// 定位：mypi 侧消费 OpenHands 接口的对接层（壳 = OpenHands，小脑 = kimi acp）。
+// 依据：designs/computer-use/openhands-shell.md §5.4 读写模型 + §7 事件流 + §9.1 审批。
+//   8 状态字符串值对齐 OpenHands ConversationExecutionStatus（state.py），零映射。
+// =============================================================================
+
+// ---------------------------------------------------------------------------
+// 8 状态枚举（对齐 OpenHands 字符串值，spec §3）
+// ---------------------------------------------------------------------------
+
+export const EXECUTION_STATUSES = [
+  "idle",
+  "running",
+  "paused",
+  "waiting_for_confirmation",
+  "finished",
+  "error",
+  "stuck",
+  "deleting",
+] as const;
+
+export type ExecutionStatus = (typeof EXECUTION_STATUSES)[number];
+
+/** 大写别名（文档/事件/命令用，语义对齐 spec §3——`waiting_for_confirmation` 简写 `WAITING`） */
+export const Status = {
+  IDLE: "idle",
+  RUNNING: "running",
+  PAUSED: "paused",
+  WAITING: "waiting_for_confirmation",
+  FINISHED: "finished",
+  ERROR: "error",
+  STUCK: "stuck",
+  DELETING: "deleting",
+} as const satisfies Record<string, ExecutionStatus>;
+
+export const isExecutionStatus = (v: unknown): v is ExecutionStatus =>
+  typeof v === "string" && (EXECUTION_STATUSES as readonly string[]).includes(v);
+
+// ---------------------------------------------------------------------------
+// Fact（已发生、可回放的事实；design §5.4.1——kimi rw-model 术语）
+// ---------------------------------------------------------------------------
+
+export type Fact =
+  | { type: "state.transition"; from: ExecutionStatus; to: ExecutionStatus; at: string }
+  | {
+      type: "escalate";
+      level: 1 | 2 | 3;
+      state: "WAITING" | "STUCK";
+      reason: string;
+      stage?: string;
+      context?: string;
+      at: string;
+    }
+  | { type: "stage_report"; stage: string; result: string; detail?: string; next?: string; at: string }
+  | {
+      type: "tool_call";
+      tool_call_id: string;
+      tool_name: string;
+      status: string;
+      raw_input?: string;
+      /** 大载荷截断/offload 后引用（design §5.4.2 blobs 语义）；原文可能存于 offload 路径 */
+      raw_output?: string;
+      at: string;
+    }
+  | { type: "output"; status: "done" | "blocked"; detail?: string; at: string }
+  | { type: "resume.instructed"; instruction: string; at: string }
+  | { type: "goal.start"; objective: string; maxIterations?: number; at: string }
+  | { type: "goal.stop"; at: string }
+  | { type: "goal.resume"; at: string };
+
+/** 落盘形态：seq 由 FactLog 分配（进程内单调递增，design §5.4.2） */
+export type StoredFact = Fact & { seq: number };
+
+// ---------------------------------------------------------------------------
+// 控制面命令参数（design §4）
+// ---------------------------------------------------------------------------
+
+export interface RunOptions {
+  workflowRef?: string;
+  instruction?: string;
+  /** 小脑模型（快模型 id，卡点 2.5b 拍板——默认推理模型分钟级不适用小脑；默认 deepseek-v4-flash 级） */
+  model?: string;
+  /** 小脑 session mode（卡点 2.5b 拍板：yolo = 工具自动批准 + 可提问；默认 yolo） */
+  sessionMode?: string;
+  /** 小脑工作目录（AGENTS.md 角色注入目录，卡点 2.5a 拍板——kimi acp spawn cwd = 此目录，原生加载 AGENTS.md） */
+  workDir?: string;
+  /** MCP server 配置（screen 工具服务转发，D-T-3——壳 agent_settings.mcp_config） */
+  mcpServers?: Record<string, unknown>;
+}
+
+export interface ResumeOptions {
+  /** 大脑指令（WAITING 恢复续跑必带；STUCK 重试可选） */
+  instruction?: string;
+}
+
+/** goal 循环参数（官方 POST /api/conversations/{id}/goal，StartGoalRequest——2026-08-07 取证） */
+export interface GoalStartOptions {
+  /** goal 目标（loop 内审计的 objective） */
+  objective: string;
+  /** 最大迭代轮数（官方默认 10；e2e 监督可收紧） */
+  maxIterations?: number;
+}
+
+/** 会话摘要（控制面 list 投影——官方 ConversationPage.items 关键字段） */
+export interface ConversationSummary {
+  sessionId: string;
+  /** 官方 execution_status（对齐 8 态字符串值） */
+  executionStatus: string;
+  title: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  /** forked 来源（平行宇宙识别） */
+  forkedFrom?: string | null;
+}
+
+/** 最终结论（官方 GET /api/conversations/{id}/agent_final_response → AgentResponseResult） */
+export interface AgentFinalResponse {
+  /** 最后一条 agent finish 消息文本（无则为空串） */
+  response: string;
+}
+
+// ---------------------------------------------------------------------------
+// engine.* 事件（design §7——Fact commit 后投影发大脑；Signal 只发不落盘）
+// ---------------------------------------------------------------------------
+
+export type EngineEvent =
+  | { type: "engine.state"; from: ExecutionStatus; to: ExecutionStatus; at: string }
+  | {
+      type: "engine.upgrade";
+      level: 1 | 2 | 3;
+      state: "WAITING" | "STUCK";
+      reason: string;
+      stage?: string;
+      context?: string;
+      at: string;
+    }
+  | {
+      type: "engine.tool_call";
+      tool_call_id: string;
+      tool_name: string;
+      status: string;
+      raw_input?: string;
+      raw_output?: string;
+      /** 确定性信号透传（2026-08-08）：no_progress 由适配层透传，判定在消费方 ToolStateTracker */
+      no_progress?: boolean;
+      /** 错误源标注（2026-08-08 定位修正）：transport（调用层失败）/ tool（返回内容含错） */
+      errorSource?: "transport" | "tool";
+      /** transport 层错误的 message（errorSource=transport 时） */
+      errorMessage?: string;
+    }
+  /** 小脑回复文本（透传，2026-08-08 定位修正——escalate 解析上移消费方） */
+  | { type: "engine.agent_message"; text: string }
+  /** 工具审批请求（透传，2026-08-08 定位修正——审批决策上移消费方 ToolStateTracker） */
+  | { type: "engine.request_permission"; tool_call_id: string; tool_name: string; raw_input?: string }
+  | { type: "engine.stage_report"; stage: string; result: string; detail?: string; next?: string }
+  | { type: "engine.output"; status: "done" | "blocked"; detail?: string };
+
+/** Signal（易失事件，不落盘；design §5.4.1） */
+export type SignalEvent =
+  | { type: "signal.tool_progress"; tool_call_id: string; raw_output?: string }
+  | { type: "signal.usage"; inputTokens: number; outputTokens: number }
+  | { type: "signal.activity" };
+
+// ---------------------------------------------------------------------------
+// 审批决策（design §9.1 工具面闸门）
+// ---------------------------------------------------------------------------
+
+export type ApprovalDecision =
+  | { kind: "approve_always"; reason: string }
+  | { kind: "approve_once"; reason: string }
+  | { kind: "reject"; reason: string }
+  | { kind: "escalate"; reason: string };
+
+// ---------------------------------------------------------------------------
+// Transport（可插拔后端；design §5.4.1 运行时资源 + telemetry 可插拔模式）
+// 真实实现：openhands-acp-agent-server（REST/WS）/ kimi ACP（@agentclientprotocol/sdk）——
+// 集成形态确认后实现（design §11 开放问题），当前提供 InMemoryTransport（transport.ts）。
+// ---------------------------------------------------------------------------
+
+export type TransportEvent =
+  | {
+      kind: "tool_call_start";
+      tool_call_id: string;
+      tool_name: string;
+      raw_input?: string;
+    }
+  | { kind: "tool_call_progress"; tool_call_id: string; raw_output?: string }
+  | {
+      kind: "tool_call_terminal";
+      tool_call_id: string;
+      tool_name: string;
+      status: string;
+      raw_output?: string;
+      /** 工具服务算好的确定性信号（design D-读写-3）：连续感知内容相同 → no_progress。openhands-client 消费该判定结果做 STUCK 检测（Effect），不自己重算 */
+      no_progress?: boolean;
+      /** 错误源标注（2026-08-08 定位修正）：transport（调用层失败）/ tool（返回内容含错）/ 缺省 = 正常 */
+      errorSource?: "transport" | "tool";
+      /** transport 层错误的 message（errorSource=transport 时） */
+      errorMessage?: string;
+    }
+  | { kind: "agent_message_chunk"; text: string }
+  | {
+      kind: "observation";
+      tool_name: string;
+      text: string;
+    }
+  | { kind: "usage"; inputTokens: number; outputTokens: number }
+  | {
+      kind: "request_permission";
+      tool_call_id: string;
+      tool_name: string;
+      raw_input?: string;
+    }
+  | {
+      /** agent-server 会话状态更新（D-T-4 状态同步）：engine.state 镜像的增量输入（对齐 OpenHands ConversationStateUpdateEvent） */
+      kind: "state_update";
+      status: string;
+      at?: string;
+    };
+
+export interface SessionInfo {
+  sessionId: string;
+}
+
+export interface ITransport {
+  readonly kind: string;
+  /** session/new：创建会话（mcpServers 传 screen 工具服务；agent = 小脑配置：快模型 + session mode） */
+  sessionNew(opts: {
+    cwd?: string;
+    mcpServers?: Record<string, unknown>;
+    agent?: { model?: string; sessionMode?: string };
+  }): Promise<SessionInfo>;
+  /** session/prompt：注入 workflow / 指令 */
+  sessionPrompt(opts: { sessionId: string; content: string }): Promise<{ ok: boolean }>;
+  /** session/cancel：打断当前一轮 */
+  sessionCancel(opts: { sessionId: string }): Promise<{ ok: boolean }>;
+  /** session/resume：续接（跳过历史回放） */
+  sessionResume(opts: { sessionId: string }): Promise<{ ok: boolean }>;
+  /** session/fork：复制会话到新 id（平行宇宙，卡点 2.4 拍板提前）——fromEventId 省略 = 整拷贝 */
+  sessionFork(opts: { sessionId: string; fromEventId?: string }): Promise<SessionInfo>;
+  /** session/navigate：就地 re-root HEAD 到指定事件（STUCK 第三张牌：回退换分支，卡点 2.4 拍板） */
+  sessionNavigate(opts: { sessionId: string; eventId: string }): Promise<{ ok: boolean }>;
+  /** session/list：枚举磁盘会话 */
+  sessionList(): Promise<SessionInfo[]>;
+  /** 会话列表（官方 GET /api/conversations/search——带状态/标题，控制面投影） */
+  sessionListFull(): Promise<ConversationSummary[]>;
+  /** goal 循环启动（官方 POST /{id}/goal——objective + max_iterations；后台自治循环） */
+  sessionGoalStart(opts: { sessionId: string; objective: string; maxIterations?: number }): Promise<{ ok: boolean }>;
+  /** goal 循环停止（官方 POST /{id}/goal/stop——只停 loop，不删会话，可 resume） */
+  sessionGoalStop(opts: { sessionId: string }): Promise<{ ok: boolean }>;
+  /** goal 循环恢复（官方 POST /{id}/goal/resume——续跑被 stop 的 loop） */
+  sessionGoalResume(opts: { sessionId: string }): Promise<{ ok: boolean }>;
+  /** 最终结论（官方 GET /{id}/agent_final_response——最后 agent finish 文本） */
+  sessionFinalResponse(opts: { sessionId: string }): Promise<AgentFinalResponse>;
+  /** 审批响应（request_permission 反向 RPC 的应答） */
+  approvePermission(opts: {
+    toolCallId: string;
+    decision: "approve_always" | "approve_once" | "reject";
+  }): Promise<{ ok: boolean }>;
+  /** 订阅被管 agent 事件（ACP session/update 反向推送） */
+  onEvent(handler: (event: TransportEvent) => void): void;
+  /** 关闭连接 + 清理（design §4 cleanup） */
+  close(): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// 状态快照（design §5.2 / §5.4.2 轨 1——对齐 OpenHands base_state.json）
+// ---------------------------------------------------------------------------
+
+export interface StateSnapshot {
+  version: 1;
+  execution_status: ExecutionStatus;
+  session_id: string | null;
+  workflow_ref: string | null;
+  stage: string | null;
+  checkpoint: { stage: string; result: string; detail?: string } | null;
+  escalation: {
+    level: 1 | 2 | 3;
+    state: "WAITING" | "STUCK";
+    reason: string;
+    stage?: string;
+    context?: string;
+    /** 审批升级场景的工具调用 ID（confirm 放行时回传给 approvePermission）；文本声明升级无此字段 */
+    toolCallId?: string;
+  } | null;
+  updated_at: string;
+}
+
+export function initialSnapshot(): StateSnapshot {
+  return {
+    version: 1,
+    execution_status: Status.IDLE,
+    session_id: null,
+    workflow_ref: null,
+    stage: null,
+    checkpoint: null,
+    escalation: null,
+    updated_at: new Date().toISOString(),
+  };
+}

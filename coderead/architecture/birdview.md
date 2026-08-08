@@ -97,81 +97,13 @@ graph TD
 
 ---
 
-## 🔄 数据流 1：agent 核心 React Loop（一次 run）
+## 🔄 数据流（按模块分开，见各模块 dataflow.md）
 
-```mermaid
-sequenceDiagram
-    participant U as 用户输入
-    participant R as Agent.run()<br/>agent.ts:61
-    participant C as shouldCompact/compactHistory<br/>agent.ts:89-92
-    participant L as callLLM()<br/>llm.ts:25
-    participant P as parseLLMResponse()<br/>agent.ts:133
-    participant T as ToolRegistry.execute()<br/>registry.ts:41
-    participant E as emit() 事件广播<br/>agent.ts:47
-
-    U->>R: userInput (string)
-    R->>R: buildSystemPrompt() :217
-    R->>C: messages[] 压缩检查
-    C-->>R: 压缩后 messages[]
-    R->>L: {messages, tools, onToken}
-    L-->>R: 流式 token
-    R->>P: LLM response
-    P-->>R: {toolCalls[], content}
-    alt 有 toolCalls
-        R->>T: execute(name, argsObj) :178
-        T-->>R: ToolResult{data, isError}
-        R->>R: buildToolResultMessage() :181
-        R->>E: tool_execution_start/end
-    else 无 toolCalls
-        R->>E: turn_end + agent_end
-    end
-```
-
-**数据载体**：`Message[]`（this.messages，循环中 ✏️ 增长）→ `LLMResponse`（🔒 只读）→ `ParsedResponse{toolCalls[], content}` → `ToolResult{data, isError}`（进 messages 前字符串化）。
-
-**状态/事件流**：`agent_start → turn_start → message_stream* → tool_execution_start/end* → turn_end → agent_end`（observe-only，hooks 订阅）。
-
----
-
-## 🔄 数据流 2：openhands 消费链（cu_run → 壳）
-
-```mermaid
-sequenceDiagram
-    participant K as kimi 主 agent
-    participant B as BrainControlServer.call()<br/>brain-control.ts
-    participant C as OpenHandsClient.run()<br/>commands.ts:84
-    participant T as OpenHandsTransport
-    participant S as 壳 agent-server
-
-    K->>B: cu_run {workflow: 文件路径}
-    B->>B: 必填校验 + rmSync engine.facts
-    B->>B: readFileSync(workflow) + header 注入
-    B->>C: client.run({instruction})
-    C->>C: 状态机校验（IDLE→RUNNING）
-    C->>T: sessionNew + prompt
-    T->>S: POST /api/conversations + /events
-    S-->>T: StateSnapshot(RUNNING)
-    T-->>C: snapshot
-    C-->>B: snapshot
-    B-->>K: MCP result（text JSON）
-```
-
-**数据载体**：`args{workflow路径}` → `instruction`（readFileSync + header 拼装，✏️）→ `RunOptions{instruction}` → `StateSnapshot{execution_status, session_id, ...}`。
-
-**状态机**（openhands-client 8 态，本次 run 关键跃迁）：
-
-```mermaid
-stateDiagram-v2
-    [*] --> IDLE
-    IDLE --> RUNNING: run()（sessionNew）
-    RUNNING --> PAUSED: pause/interrupt
-    RUNNING --> WAITING: escalate（审批）
-    PAUSED --> RUNNING: resume
-    WAITING --> RUNNING: confirm（放行）
-    RUNNING --> FINISHED: finish
-    RUNNING --> IDLE: abort/cleanup
-    FINISHED --> [*]
-```
+| 模块 | 文档 | 内容 |
+|------|------|------|
+| agent 核心 | `coderead/agent-core/dataflow.md` | React Loop 函数级调用链（run → compact → callLLM → parse → tools.execute） |
+| openhands-client | `coderead/openhands-client/dataflow.md` | run() 调用链（校验 → sessionNew/prompt → 状态提交 → 事件广播）+ 8 态状态机 |
+| check 引擎 | `coderead/check/dataflow.md` | 配置加载 → 24 checker → 输出格式化流水线 |
 
 ---
 

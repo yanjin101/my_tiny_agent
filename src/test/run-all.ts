@@ -91,6 +91,8 @@ async function runAll() {
   await ptcTest.run();
   const ccTest = await import("../../built-in-cli/check/src/checkers/cli-contract.test.ts");
   await ccTest.run();
+  const pncTest = await import("../../built-in-cli/check/src/checkers/project-name-consistency.test.ts");
+  await pncTest.run();
   const docOrderTest = await import("../../built-in-cli/check/src/checkers/doc-order.test.ts");
   await docOrderTest.run();
   const linkAnchorTest = await import("../../built-in-cli/check/src/checkers/link-anchor.test.ts");

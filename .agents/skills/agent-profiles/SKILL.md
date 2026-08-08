@@ -1,6 +1,6 @@
 ---
 name: agent-profiles
-description: mypi Agent Profile 路由 — 角色选择（researcher/spec-writer/designer/implementer/verifier）和 Capability 模式。当启动子 agent、选择角色、处理跨角色任务时使用。
+description: Agent Profile 路由 — 角色选择（researcher/spec-writer/designer/implementer/verifier）和 Capability 模式。当启动子 agent、选择角色、处理跨角色任务时使用。
 type: prompt
 whenToUse: 启动子 agent、选择业务角色、决定 Capability 权限、处理跨角色复杂任务时。
 ---

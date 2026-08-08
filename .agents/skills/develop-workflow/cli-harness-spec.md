@@ -2,7 +2,7 @@
 
 > 本文件是 `develop-workflow` skill 的支撑文件，随 skill 一起分发，可移植。
 
-mypi 通过 CLI Harness 标准扩展工具。任何遵循此标准的 CLI 都可以被 Agent 自动发现和调用。
+本项目通过 CLI Harness 标准扩展工具。任何遵循此标准的 CLI 都可以被 Agent 自动发现和调用。
 
 ## 合规要求（4 条硬规则）
 

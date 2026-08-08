@@ -1,8 +1,8 @@
-# mypi Agent 工作指南
+# my_tiny_agent Agent 工作指南
 
 ## 本文件书写原则
 
-本文件是 mypi 仓库的**工作指南**（给 coding agent 和人），不是 README——项目介绍看 `README.md`，模块规格看 `project_develop_docs/`。
+本文件是 my_tiny_agent 仓库的**工作指南**（给 coding agent 和人），不是 README——项目介绍看 `README.md`，模块规格看 `project_develop_docs/`。
 
 1. **hot-path 原则** — 只放高频热路径规则（核心原则、硬规则、项目地图、加载机制）；细节下沉到 skill / `project_develop_docs/` / 模块 README，不在本文件展开。
 2. **可机检优先** — 规则先问"能不能进 check"：能则标 🔒（`npm run check` 强制）并把实现写进 `built-in-cli/check/`；不能才标 📖 靠自觉。本文件不写无法验证的空规则。
@@ -26,7 +26,7 @@
 - **踩坑闭环 = 预防分流，不是记录堆积** — 坑记录（pitfalls/archive）是事后案例（append 无妨，仅追溯）；**坑的"预防"必须分流到可执行处**：能代码化 → check（🔒 程序强制，不靠 agent 记得）；不能但高频 → 模块 agent.md 自我约束（热路径规则，≤15 条防膨胀）；低频 → 案例留档。防"靠记得"约束（坑 44）。📖
 - **记忆语义命名（目录即信息的延伸）** — agent/系统的**持久记忆/状态目录**用认知语义命名（`goal_memory`/`archive`），不用泛化"doc"；按域/主体隔离（goal/主 agent/大脑/overseer）；有生命周期：创建（空记忆初始化）→ 活跃（闭环读写）→ 封存（提炼分流：高价值 → check/agent.md/SKILL，低价值 → 归档仅追溯）→ 遗忘（做梦机制，未来）。**文档资产（spec/design/plan 契约）不属于记忆体系**，维持各自 check 规范。📖
 - **三种 md 文件的定位（模块自我认知的本体论）** — 模块的三种 md 资产各管一种"主体视角"，不混职责：`README.md` = **外部主体对模块的认知**（暴露面——内部暴露给外部的信息源，如 API/用法；认知面——外部看待内部的信息源，如依赖/架构）；`agent.md` = **内部主体的自我认知**（元认知体系 + 文档作用地图，进模块先读）；`SKILL`（方法论，可为单文件 `SKILL.md` 或 skills 目录，如 `.agents/skills/`）= **改变外部世界的方法论**（生产实践：怎么做，供执行方加载）。主体视角冲突时（同一内容内外表述不同）按读者拆分，不塞进一份。**来源**：computer-use 模块 2026-08-05 实践（马克思认识论三重实践模型：生产/社会政治/科学实验）——实践出处为旧 mypi 的 `mcp_service/mcp_tools/computer-use/`（参考源 = MYPI_REF），本项目仅继承方法论表述。📖
-- **确定性工程 × Agent 混合驱动** — 系统每个环节二选一且必须明确归属：**不能出错的环节 → 确定性工程**（工程逻辑/代码/规则，必须能指出具体机制——模板/规则匹配/独立模块，可预期可调试可测试）；**动态决策的环节 → Agent**（模糊/上下文相关判断，必须说明为何需要动态决策）。**不允许模糊地带**（不能空说"用确定性方法"或"交给 Agent 智能处理"）。分层而非替代：确定性工程是底座（保下限），Agent 是上层（负责弹性）。mypi 落地：确定性信号（content_changed/no_progress/errHits）、工具面白名单、状态机、trace 落盘 + 小脑语义判断、workflow 阶段决策。**来源**：open-code-review 核心设计理念（alibaba/open-code-review README）+ 术语表 `project_develop_docs/specs/project/terminology.md`（"确定性工程/混合驱动"词条）。📖
+- **确定性工程 × Agent 混合驱动** — 系统每个环节二选一且必须明确归属：**不能出错的环节 → 确定性工程**（工程逻辑/代码/规则，必须能指出具体机制——模板/规则匹配/独立模块，可预期可调试可测试）；**动态决策的环节 → Agent**（模糊/上下文相关判断，必须说明为何需要动态决策）。**不允许模糊地带**（不能空说"用确定性方法"或"交给 Agent 智能处理"）。分层而非替代：确定性工程是底座（保下限），Agent 是上层（负责弹性）。本项目落地：确定性信号（content_changed/no_progress/errHits）、工具面白名单、状态机、trace 落盘 + 小脑语义判断、workflow 阶段决策。**来源**：open-code-review 核心设计理念（alibaba/open-code-review README）+ 术语表 `project_develop_docs/specs/project/terminology.md`（"确定性工程/混合驱动"词条）。📖
 
 ## 硬规则
 
@@ -165,7 +165,7 @@ my_tiny_agent/
 
 ## 参考源约定（旧 mypi）
 
-> **本项目 = 从旧 mypi 迁移的 tiny agent**：先迁移知识资产（AGENTS.md / skills / project_develop_docs / check 引擎），2026-08-08 起按用户拍板**复制实现 + scope 原语解耦改造**移植 agent 核心接口（src/）。旧 mypi 项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。
+> **本项目 = 从旧 mypi 迁移的 tiny agent**：先迁移知识资产（AGENTS.md / skills / project_develop_docs / check 引擎），2026-08-08 起按用户拍板**复制实现 + scope 原语解耦改造**移植 agent 核心接口（src/）。旧 本项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。
 > - **引用方式**：以环境变量 `MYPI_REF` 标注参考源路径（路径值由用户环境提供）；**文档/代码不硬编码参考源路径**（no-user-path 硬规则）。需要对照旧实现时，按 `MYPI_REF` 环境变量定位。
 > - **文档标注**：`project_develop_docs/` 中迁移的历史文档（plans/designs/archive/devlogs/research）内路径指向旧实现——标注「历史参考（参考源 = MYPI_REF）」不逐条改。
 > - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定）。外设移植节奏（2026-08-08 用户拍板）：agent 核心（src/）→ OpenHands 消费层核心骨架（src/openhands-client/）→ 控制面 CLI（src/openhands-cli/，04 已移植）→ 大脑介入通道 serve（src/openhands-serve/，05 已移植）→ cu_*/e2e_* 工具面（src/openhands-tools/，06 已移植，不注册——computer-use 未注册拍板）→ OCR 感知引擎（src/ocr/，07 已移植，独立零依赖不注册）已移植；screen 工具服务（openhand_service 其余 + mcp_service）按需后续阶段移植，computer-use 工具保持未注册。

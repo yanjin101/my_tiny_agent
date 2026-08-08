@@ -335,6 +335,34 @@
     "analysisPending": {
       "enabled": true,
       "files": []
+    },
+    "projectNameConsistency": {
+      "enabled": true,
+      "expectedName": "my_tiny_agent",
+      "legacyName": "mypi",
+      "files": [
+        "AGENTS.md",
+        "README.md",
+        ".agents/skills",
+        ".agents/agents"
+      ],
+      "ignorePatterns": [
+        "MYPI_REF",
+        "@mypi/check",
+        "\\.mypi",
+        "mypi-hooks",
+        "参考源",
+        "mypi-agent-core",
+        "从 mypi 迁移",
+        "mypi 端",
+        "引用 mypi",
+        "mypi 在别的路径",
+        "<mypi路径>",
+        "mypi 加载器",
+        "mypi 运行时",
+        "mypi："
+      ],
+      "severity": "warning"
     }
   },
   "baseline": {}

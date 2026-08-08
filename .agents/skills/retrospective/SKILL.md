@@ -1,6 +1,6 @@
 ---
 name: retrospective
-description: mypi 阶段性复盘规范 — agent 完成一个开发阶段（模块/plan/功能）后的系统性复盘：过程合规、审查报错根因、决策同步、坑预防分流，产出 postmortem。当用户要求"复盘""事后复盘""阶段复盘"，或 agent 完成模块/plan 准备进入下一阶段时使用。
+description: 阶段性复盘规范 — agent 完成一个开发阶段（模块/plan/功能）后的系统性复盘：过程合规、审查报错根因、决策同步、坑预防分流，产出 postmortem。当用户要求"复盘""事后复盘""阶段复盘"，或 agent 完成模块/plan 准备进入下一阶段时使用。
 type: prompt
 whenToUse: 用户要求复盘/事后复盘/阶段复盘；或 agent 刚完成一个模块/plan（审查处置完、提交前），准备进入下一阶段时。
 ---
@@ -9,7 +9,7 @@ whenToUse: 用户要求复盘/事后复盘/阶段复盘；或 agent 刚完成一
 
 ---
 
-# mypi 阶段性复盘规范
+# 阶段性复盘规范
 
 ## 复盘时机（何时做）
 

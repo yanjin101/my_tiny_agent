@@ -1,15 +1,15 @@
 ---
 name: develop-workflow
-description: mypi 开发流程规范 — 复利工程方法论 + 模块开发规范。定义如何开发新功能（spec→design→plan→verify）、文档写作与整理纪律、工具选型、闭环验证。当开始开发新功能、修改代码、写 spec/design/plan、整理/移动/归档文档、选择工作流或工具时使用。
+description: 开发流程规范 — 复利工程方法论 + 模块开发规范。定义如何开发新功能（spec→design→plan→verify）、文档写作与整理纪律、工具选型、闭环验证。当开始开发新功能、修改代码、写 spec/design/plan、整理/移动/归档文档、选择工作流或工具时使用。
 type: prompt
 whenToUse: 开始开发新功能、修改代码、写 spec/design/plan、整理/移动/归档文档、选择工具或工作流、需要闭环验证时。
 ---
 
-用户要求开发或修改 mypi 项目的功能。
+用户要求开发或修改 本项目的功能。
 
 ---
 
-# mypi 开发流程规范
+# 开发流程规范
 
 ## 核心流程
 
@@ -137,7 +137,7 @@ Spec → Design → Plan → Implement → Review → Verify
 
 ## CLI Harness 标准（写 CLI 时）
 
-mypi 通过 CLI Harness 标准扩展工具。**合规的 CLI 必须**：
+本项目通过 CLI Harness 标准扩展工具。**合规的 CLI 必须**：
 
 1. `help --json` → 输出命令列表和参数 Schema
 2. 子命令支持 `--json` 参数输入（如 `teach start --json '{"course":"x"}'`）
@@ -148,7 +148,7 @@ mypi 通过 CLI Harness 标准扩展工具。**合规的 CLI 必须**：
 
 ## Hook 系统规范（写 hook 时）
 
-mypi 的 Hook 系统是 **observe-only 事件订阅**：hook 绑定一个 `AgentEvent`，事件触发时执行程序（`handler.mjs`），只观察、只记录副作用，**不拦截、不阻断、不注入**。
+本项目的 Hook 系统是 **observe-only 事件订阅**：hook 绑定一个 `AgentEvent`，事件触发时执行程序（`handler.mjs`），只观察、只记录副作用，**不拦截、不阻断、不注入**。
 
 **三条语义**：① observe-only ② 程序化（没有 handler.mjs 的 `.hook.md` 是 skill，不是 hook）③ 零侵入（经 `Agent.subscribe()` 接线，agent loop 零改动）。
 

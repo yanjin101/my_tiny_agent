@@ -1,6 +1,6 @@
 ---
 name: test
-description: mypi 测试编写与审查规则。契约测试（test the contract, not the implementation）+ CCCR 质量门。当编写测试、修改测试、审查测试质量、或回答如何写好单个测试时使用。
+description: 测试编写与审查规则。契约测试（test the contract, not the implementation）+ CCCR 质量门。当编写测试、修改测试、审查测试质量、或回答如何写好单个测试时使用。
 type: prompt
 whenToUse: 编写或修改测试、审查现有测试质量、被问到如何写好一个测试时。
 ---

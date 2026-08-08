@@ -48,6 +48,7 @@ help --json              # CLI Harness 自描述
 | git-versioned | 项目必须由 git 管理（变更可追踪/可回退）；检测工作区未提交变更（info 提示） | `checks.gitVersioned` |
 | no-user-path | 文档与代码不硬编码用户/机器路径（盘符/git bash 盘符/UNC/用户主目录），error 级；存量违规登记 baseline 降级 warning | `checks.noUserPath` |
 | computer-use-hint | 文档含渲染内容（mermaid 图等）时提示可用 computer_use 验证（**info 概率性提示，默认关闭，可忽略；仅近 freshWindowHours 内改动**） | `checks.computerUseHint` |
+| project-name-consistency | 当前文档自称用 mypi（原项目名）提示——本项目是 my_tiny_agent，mypi 仅参考源标注；豁免参考源/迁移/双端对照 | `checks.projectNameConsistency` |
 
 ### 诊断等级（severity）
 

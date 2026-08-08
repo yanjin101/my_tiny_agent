@@ -7,7 +7,7 @@
 tool_execution_end
 
 ## Observe
-Overseer 是一个 mypi 内部自监督钩子（observe-only），观察工具调用密度，
+Overseer 是一个 本项目内部自监督钩子（observe-only），观察工具调用密度，
 用于长期学习和改进。不阻断工作流程。
 
 检测链路（纯本地规则，无 LLM 依赖）：

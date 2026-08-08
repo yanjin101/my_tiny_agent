@@ -59,6 +59,18 @@ export interface CheckConfig {
       /** 待外部主体分析登记文件（相对 root）——含 🔲 待分析 → info hint */
       files: string[];
     };
+    projectNameConsistency: {
+      enabled: boolean;
+      /** 期望的项目名（提示用，如 my_tiny_agent） */
+      expectedName: string;
+      /** legacy 名（原项目名，如 mypi——大小写不敏感匹配） */
+      legacyName: string;
+      /** 扫描目标（相对 root）：目录递归 .md / 文件直收 */
+      files: string[];
+      /** 行级豁免模式（正则）：含则跳过该行（参考源标注/包名/目录名/参考源上下文） */
+      ignorePatterns: string[];
+      severity: "error" | "warning";
+    };
     workflowCompleteness: {
       enabled: boolean;
       skipModules: string[];

@@ -44,6 +44,14 @@
       "enabled": false,
       "files": []
     },
+    "projectNameConsistency": {
+      "enabled": false,
+      "expectedName": "本项目",
+      "legacyName": "mypi",
+      "files": [],
+      "ignorePatterns": [],
+      "severity": "warning"
+    },
     "workflowCompleteness": {
       "enabled": false,
       "skipModules": [],

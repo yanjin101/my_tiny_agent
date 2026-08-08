@@ -3,7 +3,7 @@
 > 本文件是 `develop-workflow` skill 的支撑文件，随 skill 一起分发，可移植。
 > 语义 v3 依据 `project_develop_docs/specs/modules/hooks.md`。
 
-mypi 的程序化事件订阅系统。每个 Hook 绑定 `AgentEvent`（或 kimi-code 兼容事件），事件触发时执行 observe-only 处理器。
+本项目的程序化事件订阅系统。每个 Hook 绑定 `AgentEvent`（或 kimi-code 兼容事件），事件触发时执行 observe-only 处理器。
 
 ## 核心语义（三条，不可违背）
 
@@ -21,7 +21,7 @@ mypi 的程序化事件订阅系统。每个 Hook 绑定 `AgentEvent`（或 kimi
 └── README.md
 ```
 
-**判别规则**：目录含 `handler.mjs` → 按 On 节事件判别——AgentEvent → mypi 内部 hook（`src/hooks` bridge 驱动）；兼容事件 → 双端兼容 hook（`compat.ts` 驱动）。目录含 `install.mjs` → kimi-code 外部 hook（mypi 加载器跳过）；两者皆无 → 纯文档目录，不是 hook。
+**判别规则**：目录含 `handler.mjs` → 按 On 节事件判别——AgentEvent → 本项目内部 hook（`src/hooks` bridge 驱动）；兼容事件 → 双端兼容 hook（`compat.ts` 驱动）。目录含 `install.mjs` → kimi-code 外部 hook（mypi 加载器跳过）；两者皆无 → 纯文档目录，不是 hook。
 
 ## 文件格式（hook.md）
 
@@ -67,7 +67,7 @@ handler.mjs 的副作用说明（写哪个文件、存哪个存储、调用哪�
 
 ## handler.mjs 格式
 
-**单模式（mypi 内部 hook）：**
+**单模式（本项目内部 hook）：**
 
 ```javascript
 /** @param {{id: string, ts: number, event: import("/src/types.ts").AgentEvent, ctx: {sessionId: string}}} hookEvent */

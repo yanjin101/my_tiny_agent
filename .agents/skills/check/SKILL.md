@@ -25,7 +25,7 @@ argument-hint: "[--json] [--strict] [--root <path>] [--checks <n1,n2>]"
 按顺序找：
 
 ```bash
-# 1. 目标项目内自带（如果目标项目就是 mypi 或其子项目）
+# 1. 目标项目内自带（如果目标项目就是本项目 或其子项目）
 npx tsx built-in-cli/check/bin/check.js
 
 # 2. 其他项目：引用 mypi 的实现（若 mypi 在别的路径，用实际路径替换）
@@ -54,7 +54,7 @@ npx tsx built-in-cli/check/bin/check.js --strict
 npx tsx built-in-cli/check/bin/check.js --config <配置文件路径>
 ```
 
-> 注：check CLI 可移植——在任意项目根运行即检查该项目；mypi 内的 `npm run check` 等价于 `npx tsx built-in-cli/check/bin/check.js`。
+> 注：check CLI 可移植——在任意项目根运行即检查该项目；本项目内的 `npm run check` 等价于 `npx tsx built-in-cli/check/bin/check.js`。
 
 ## 输出解析
 
@@ -124,7 +124,7 @@ npx tsx built-in-cli/check/bin/check.js --config <配置文件路径>
 }
 ```
 
-没有配置文件时使用 `built-in-cli/check/default-config.json` 的引擎默认（全部 disabled 兜底，可移植）。**mypi 规范是项目主体声明**（`project_develop_docs/specs/project/check.config.json`），`npm run check` 已带 `--config` 指向；在 mypi 内直接跑 `npm run check` 即可，不要裸跑 `built-in-cli/check/bin/check.js`（会落到全 disabled 默认、空跑）。
+没有配置文件时使用 `built-in-cli/check/default-config.json` 的引擎默认（全部 disabled 兜底，可移植）。**本项目规范是项目主体声明**（`project_develop_docs/specs/project/check.config.json`），`npm run check` 已带 `--config` 指向；在本项目内直接跑 `npm run check` 即可，不要裸跑 `built-in-cli/check/bin/check.js`（会落到全 disabled 默认、空跑）。
 
 ## 执行纪律
 

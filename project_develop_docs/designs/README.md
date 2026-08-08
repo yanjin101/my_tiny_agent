@@ -70,6 +70,7 @@ project_develop_docs/      → (文档目录，非源码架构)
 | OpenHands 消费层（02/03） | `openhands-client.md` | 已完成（2026-08-08 定位修正：适配层薄 + 小脑 call 级 + 工具状态文件化） | `src/openhands-client/` |
 | OpenHands 控制面 CLI（04） | `openhands-cli.md` | 已完成（2026-08-08 首个消费方：注册表分发 + --flag/--json 双输入） | `src/openhands-cli/` |
 | 大脑介入通道 serve（05） | `openhands-serve.md` | 已完成（2026-08-08 第二个消费方：status/events 长轮询/command 注册表） | `src/openhands-serve/` |
+| cu_*/e2e_* 工具面（06） | `openhands-tools.md` | 已完成（2026-08-09 第三个消费方：MCP server 形态，cu_* 控制小脑 + e2e_* 观测闭环，不注册） | `src/openhands-tools/` |
 | computer-use（屏幕操作引擎） | `computer-use/`（`engine.md` + `openhands-shell.md` + `brain-dashboard.md`） | 当前（进行中，D8 大脑走 ACP 解耦目标架构版，见 plans/） | `built-in-cli/computer-use/` + `src/openhands-client/` |
 | 项目规范检查 | `check.md` | 已完成 | `built-in-cli/check/` |
 | 可移植 check | `portable-check.md` | 已完成 | `built-in-cli/check/` |

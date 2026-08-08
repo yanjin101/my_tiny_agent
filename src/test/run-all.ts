@@ -66,6 +66,12 @@ async function runAll() {
   const openhandsServeTest = await import("../openhands-serve/serve.test.ts");
   await openhandsServeTest.run();
 
+  // openhands-tools 工具面测试（第三个消费方，06 移植）
+  const brainControlTest = await import("../openhands-tools/brain-control.test.ts");
+  await brainControlTest.run();
+  const e2eMcpTest = await import("../openhands-tools/e2e-mcp.test.ts");
+  await e2eMcpTest.run();
+
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
   await treeTest.run();

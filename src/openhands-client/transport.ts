@@ -1,0 +1,127 @@
+// =============================================================================
+// openhand_service/transport.ts — Transport（可插拔后端）
+// ITransport 定义见 types.ts。InMemoryTransport 为骨架/测试用：
+//   - 记录全部调用（calls[]）供断言
+//   - 预置失败（failSessionNew 等）模拟后端错误
+//   - emit() 手动推事件，模拟小脑（kimi acp）的 session/update 反向推送
+// 真实后端（openhands-acp-agent-server / kimi ACP）待集成形态确认后实现（design §11 开放问题）。
+// =============================================================================
+
+import type { AgentFinalResponse, ConversationSummary, ITransport, SessionInfo, TransportEvent } from "./types.ts";
+
+export interface InMemoryTransportOptions {
+  failSessionNew?: boolean;
+  failPrompt?: boolean;
+  failCancel?: boolean;
+  failResume?: boolean;
+  /** 预置的磁盘会话（sessionList 返回） */
+  preloadedSessions?: string[];
+}
+
+export class InMemoryTransport implements ITransport {
+  readonly kind = "in-memory";
+  readonly calls: string[] = [];
+  private handlers: Array<(event: TransportEvent) => void> = [];
+  private nextId = 1;
+  private sessions: Set<string>;
+  private readonly options: InMemoryTransportOptions;
+
+  constructor(options: InMemoryTransportOptions = {}) {
+    this.options = options;
+    this.sessions = new Set(options.preloadedSessions ?? []);
+  }
+
+  async sessionNew(opts: { cwd?: string; mcpServers?: Record<string, unknown> }): Promise<SessionInfo> {
+    this.calls.push(`sessionNew:${JSON.stringify(opts)}`);
+    if (this.options.failSessionNew) throw new Error("in-memory sessionNew failed");
+    const sessionId = `mem-${this.nextId++}`;
+    this.sessions.add(sessionId);
+    return { sessionId };
+  }
+
+  async sessionPrompt(opts: { sessionId: string; content: string }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionPrompt:${JSON.stringify(opts)}`);
+    if (this.options.failPrompt) throw new Error("in-memory sessionPrompt failed");
+    return { ok: true };
+  }
+
+  async sessionCancel(opts: { sessionId: string }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionCancel:${JSON.stringify(opts)}`);
+    if (this.options.failCancel) throw new Error("in-memory sessionCancel failed");
+    return { ok: true };
+  }
+
+  async sessionResume(opts: { sessionId: string }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionResume:${JSON.stringify(opts)}`);
+    if (this.options.failResume) throw new Error("in-memory sessionResume failed");
+    return { ok: true };
+  }
+
+  async sessionFork(opts: { sessionId: string; fromEventId?: string }): Promise<SessionInfo> {
+    this.calls.push(`sessionFork:${JSON.stringify(opts)}`);
+    const sessionId = `mem-fork-${this.nextId++}`;
+    this.sessions.add(sessionId);
+    return { sessionId };
+  }
+
+  async sessionNavigate(opts: { sessionId: string; eventId: string }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionNavigate:${JSON.stringify(opts)}`);
+    return { ok: true };
+  }
+
+  async sessionList(): Promise<SessionInfo[]> {
+    this.calls.push("sessionList");
+    return [...this.sessions].map((sessionId) => ({ sessionId }));
+  }
+
+  async sessionListFull(): Promise<ConversationSummary[]> {
+    this.calls.push("sessionListFull");
+    return [...this.sessions].map((sessionId) => ({
+      sessionId,
+      executionStatus: "idle",
+      title: null,
+    }));
+  }
+
+  async sessionGoalStart(opts: { sessionId: string; objective: string; maxIterations?: number }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionGoalStart:${JSON.stringify(opts)}`);
+    return { ok: true };
+  }
+
+  async sessionGoalStop(opts: { sessionId: string }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionGoalStop:${JSON.stringify(opts)}`);
+    return { ok: true };
+  }
+
+  async sessionGoalResume(opts: { sessionId: string }): Promise<{ ok: boolean }> {
+    this.calls.push(`sessionGoalResume:${JSON.stringify(opts)}`);
+    return { ok: true };
+  }
+
+  async sessionFinalResponse(opts: { sessionId: string }): Promise<AgentFinalResponse> {
+    this.calls.push(`sessionFinalResponse:${JSON.stringify(opts)}`);
+    return { response: "" };
+  }
+
+  async approvePermission(opts: {
+    toolCallId: string;
+    decision: "approve_always" | "approve_once" | "reject";
+  }): Promise<{ ok: boolean }> {
+    this.calls.push(`approvePermission:${JSON.stringify(opts)}`);
+    return { ok: true };
+  }
+
+  onEvent(handler: (event: TransportEvent) => void): void {
+    this.handlers.push(handler);
+  }
+
+  async close(): Promise<void> {
+    this.calls.push("close");
+    this.sessions.clear();
+  }
+
+  /** 测试/骨架用：模拟被管 agent 推送事件（ACP session/update 反向推送） */
+  emit(event: TransportEvent): void {
+    for (const h of [...this.handlers]) h(event);
+  }
+}

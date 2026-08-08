@@ -64,6 +64,8 @@ async function runAll() {
   await rulesTest.run();
   const pscTest = await import("../../built-in-cli/check/src/checkers/plan-status-consistency.test.ts");
   await pscTest.run();
+  const ptcTest = await import("../../built-in-cli/check/src/checkers/plan-ticket-closure.test.ts");
+  await ptcTest.run();
   const docOrderTest = await import("../../built-in-cli/check/src/checkers/doc-order.test.ts");
   await docOrderTest.run();
   const linkAnchorTest = await import("../../built-in-cli/check/src/checkers/link-anchor.test.ts");

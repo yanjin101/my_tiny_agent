@@ -105,6 +105,12 @@ export interface CheckConfig {
       ignorePatterns: string[];
       severity: "error" | "warning";
     };
+    planTicketClosure: {
+      enabled: boolean;
+      plansDir: string;
+      ignorePatterns: string[];
+      severity: "error" | "warning";
+    };
     docOrder: {
       enabled: boolean;
       specsDir: string;

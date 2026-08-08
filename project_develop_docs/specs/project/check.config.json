@@ -196,6 +196,14 @@
       ],
       "severity": "error"
     },
+    "planTicketClosure": {
+      "enabled": true,
+      "plansDir": "project_develop_docs/plans",
+      "ignorePatterns": [
+        "template.md"
+      ],
+      "severity": "error"
+    },
     "docOrder": {
       "enabled": true,
       "specsDir": "project_develop_docs/specs",

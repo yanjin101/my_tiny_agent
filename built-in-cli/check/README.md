@@ -37,6 +37,7 @@ help --json              # CLI Harness 自描述
 | doc-reference-freshness | 文档引用的路径/命令/诊断码必须真实存在 | `checks.docReferenceFreshness` |
 | rules | 配置式规则引擎（目录 README/命名/TODO/头部） | `checks.rules` |
 | plan-status-consistency | 已完成 plan 引用的路径必须真实存在 | `checks.planStatusConsistency` |
+| plan-ticket-closure | plan ticket 闭环：状态"已完成"的 plan 验收标准必须全部打勾 | `checks.planTicketClosure` |
 | doc-order | 平铺 spec/design/plan 时序（spec ≤ design ≤ plan） | `checks.docOrder` |
 | link-anchor | markdown 链接 #锚点 在目标文档有对应标题 | `checks.linkAnchor` |
 | term-consistency | 术语用词一致性（受控词表翻译，见下节） | `checks.termConsistency` |
@@ -276,6 +277,17 @@ flowchart TD
 mypi 默认启用 `dir-readme`（project_develop_docs 子目录）、`file-naming`（research 命名 `YYYY-MM-DD-HHMM-slug`）、`no-todo`、`skill-name`（`.agents/skills/` + `built-in-cli/computer-use/skills/`）；`doc-header` 已实现但默认不启用（doc-completeness 已覆盖 project_develop_docs 头部，避免重复）。
 
 > **skill-name 由来**：kimi code 的 skill 目录规范——`name` 字段仅小写字母/数字/连字符，且必须匹配所在文件夹名（VSCode 自动校验）。mypi 把这条外部规范程序化为 check 规则（2026-08-05），防止再犯 `computer_use_screen_operator` 下划线名/名文件夹不一致的错。
+
+### plan-ticket-closure 检查项流程
+
+语义：状态"已完成"的 plan 是"已兑现的承诺"——**验收标准必须全部打勾**（plans/README §完成：验收标准全部满足 → 状态行改"已完成" → 跑 check → 提交）。03/04 开发反复踩"验收未勾 + 状态已改已完成"（🔴 阻塞级），2026-08-09 程序化（本检查项）。
+
+规则：
+- **已完成 + 验收标准节存在 `- [ ]` 未勾 → error**（`PLAN_TICKET_UNCLOSED`）——完成即闭环
+- **进行中 + 验收标准全勾 → warning**（`PLAN_TICKET_READY_DONE`）——干完没改状态
+- 待实施 → 不查（未开工）；`archive/` 不扫描（只读 plansDir 根目录文件）；`template.md` 跳过（状态行是三词占位示例）
+
+边界：只统计 `## 验收标准` 节内 checkbox（到下一个 `##` 标题截止）；前置条件/分步执行的 checkbox 不算。配置 `checks.planTicketClosure`（enabled/plansDir/ignorePatterns/severity）。
 
 ### plan-status-consistency 检查项流程
 

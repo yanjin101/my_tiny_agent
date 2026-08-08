@@ -38,15 +38,15 @@
 
 ## 验收标准（可验证）
 
-- [ ] 文档三件套落盘：`specs/agent-core-port.md` + `designs/agent-core-port.md` + `plans/01-agent-core-port.md`（design 含 mermaid + scope 归属表）
-- [ ] `npm run typecheck` 通过（tsc --noEmit 零错误）
-- [ ] `npm run test` 通过（迁移核心测试全绿：config/tools/compaction/parser/agent/memory-integration/state-update + src 内 9 个）
-- [ ] `npm run check` 通过（no-user-path 零违规；moduleBoundaries 红线生效）
-- [ ] 解耦验证：`grep -rn "new AgentStore\|new SessionManager" src/tools/builtins/data/` 零命中；state/memory 工具经注入句柄工作
-- [ ] 存储位置验证（用户拍板）：`defaultAgentsDir()` 返回项目内路径；冒烟后 `{projectRoot}/.mypi/agents/` 出现 agent 目录 + wire.jsonl（不在用户主目录）
-- [ ] resume 机制验证：二次启动 `npm run dev` 自动恢复同一 agent（"已自动恢复"日志）；wire 重放窗口/状态/engram 注入生效
-- [ ] `npm run verify` 通过（闭环：typecheck + test + check + 解耦断言一次跑完）
-- [ ] 冒烟启动：`npm run dev` 能进入 TUI 且完成 agent 恢复/创建
+- [x] 文档三件套落盘：`specs/agent-core-port.md` + `designs/agent-core-port.md` + `plans/01-agent-core-port.md`（design 含 mermaid + scope 归属表）
+- [x] `npm run typecheck` 通过（tsc --noEmit 零错误）
+- [x] `npm run test` 通过（迁移核心测试全绿：config/tools/compaction/parser/agent/memory-integration/state-update + src 内 9 个）
+- [x] `npm run check` 通过（no-user-path 零违规；moduleBoundaries 红线生效）
+- [x] 解耦验证：`grep -rn "new AgentStore\|new SessionManager" src/tools/builtins/data/` 零命中；state/memory 工具经注入句柄工作
+- [x] 存储位置验证（用户拍板）：`defaultAgentsDir()` 返回项目内路径；冒烟后 `{projectRoot}/.mypi/agents/` 出现 agent 目录 + wire.jsonl（不在用户主目录）
+- [x] resume 机制验证：二次启动 `npm run dev` 自动恢复同一 agent（"已自动恢复"日志）；wire 重放窗口/状态/engram 注入生效
+- [x] `npm run verify` 通过（闭环：typecheck + test + check + 解耦断言一次跑完）
+- [x] 冒烟启动：`npm run dev` 能进入 TUI 且完成 agent 恢复/创建
 
 ## 前置条件
 

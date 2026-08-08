@@ -43,6 +43,7 @@
 | 结构树路径必须真实存在（树是导航） | 🔒 | `tree-consistency` |
 | 配置式规则引擎（目录 README/命名/TODO 残留） | 🔒 | `rules` |
 | 已完成 plan 引用的路径必须真实存在 | 🔒 | `plan-status-consistency` |
+| plan ticket 闭环（已完成必须验收全勾；进行中全勾提醒） | 🔒 | `plan-ticket-closure` |
 | 平铺 spec/design/plan 时序（spec ≤ design ≤ plan） | 🔒 | `doc-order` |
 | markdown 链接锚点有对应标题 | 🔒 | `link-anchor` |
 | 术语用词一致性（受控词表翻译，术语表见 `project_develop_docs/specs/project/terminology.md`，随项目规范声明） | 🔒 | `term-consistency` |

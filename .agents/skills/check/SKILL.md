@@ -110,6 +110,20 @@ npx tsx built-in-cli/check/bin/check.js --config <配置文件路径>
 | analysis-pending | 待外部主体分析登记文件含 🔲 待分析 → info hint |
 | computer-use-hint | 文档含渲染内容（mermaid 图等）时提示可用 computer_use 验证（info 概率性提示，默认关闭） |
 
+## 新增检查项流程（给开发者的指引）
+
+新增一个 check 项 = 5 步，缺一不可（`7a816e2` 复盘教训：无流程文档时易漏步）：
+
+1. **写 checker**：`built-in-cli/check/src/checkers/{name}.ts`，导出 `{name}Checker: Checker`（name/description/check 三件套）；诊断 code 用稳定机器码（如 `LEGACY_NAME_SELF_REFERENCE`）
+2. **注册**：`built-in-cli/check/src/runner.ts` 加入 checker 列表 + `built-in-cli/check/src/config.ts` 加 `CheckConfig` 类型 + `default-config.json` 默认配置（可移植兜底，全 disabled）
+3. **项目声明**：`project_develop_docs/specs/project/check.config.json` 的 `checks.{camelName}` 启用（本项目规范单一事实源）
+4. **测试**：`built-in-cli/check/src/checkers/{name}.test.ts` 覆盖（**断言用精确值，不用范围断言**——`assert.equal(n, 3)` 不用 `n >= 2`，防止"名义覆盖、实际没验证"）+ 注册进 `src/test/run-all.ts`
+5. **登记清单**：`built-in-cli/check/README.md` 检查项表格 + 明细节
+
+完成标准：`npm run verify` 全绿（typecheck + 测试 + check 23 项 0 错 0 警）。
+
+> 涉及命名/自称类规则时，决策先同步 `project_develop_docs/specs/project/terminology.md`（受控词表）再写 checker——决策改了没更新 spec = 文档腐化。
+
 ## 配置文件
 
 目标项目通过 `check.config.json`（或 `.checkrc.json`）覆盖默认规则：

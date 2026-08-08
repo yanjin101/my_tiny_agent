@@ -21,8 +21,8 @@ export async function run() {
 
   console.log("\n📦 project-name-consistency");
 
-  /** 构造临时项目（写入测试文档）+ 最小 config */
-  function makeProject(files: Record<string, string>) {
+  /** 构造临时项目（写入测试文档）+ 最小 config；filesConfig 可注入扫描目标（默认 = 全部 .md 文件路径） */
+  function makeProject(files: Record<string, string>, filesConfig?: string[]) {
     const dir = mkdtempSync(join(tmpdir(), "pnc-"));
     for (const [rel, content] of Object.entries(files)) {
       const full = join(dir, rel);
@@ -36,7 +36,7 @@ export async function run() {
           enabled: true,
           expectedName: "my_tiny_agent",
           legacyName: "mypi",
-          files: Object.keys(files).filter((f) => f.endsWith(".md")),
+          files: filesConfig ?? Object.keys(files).filter((f) => f.endsWith(".md")),
           ignorePatterns: ["MYPI_REF", "@mypi/check", "\\.mypi", "mypi-hooks", "参考源", "从 mypi 迁移", "mypi 端", "mypi 加载器"],
           severity: "warning",
         },
@@ -72,16 +72,23 @@ export async function run() {
   });
 
   test("目录递归：子目录 .md 也扫描；archive 目录跳过", async () => {
-    const { dir, config, cleanup } = makeProject({
-      "doc.md": "mypi 自称\n",
-      "sub/inner.md": "mypi 自称\n",
-      "archive/old.md": "mypi 自称（历史）\n",
-    });
+    // files 指向 root 目录（递归）——root/archive/old.md 必须被跳过（历史归档不查）
+    const { dir, config, cleanup } = makeProject(
+      {
+        "root/doc.md": "mypi 自称\n",
+        "root/sub/inner.md": "mypi 自称\n",
+        "root/archive/old.md": "mypi 自称（历史）\n",
+      },
+      ["root"],
+    );
     try {
       const r = await projectNameConsistencyChecker.check(dir, config);
-      // config.files 指向 doc.md + sub（目录）——archive 不在 files 但目录递归会进？files 只列 doc.md/sub
-      // 这里只验证子目录递归生效
-      assert.ok(r.diagnostics.length >= 2, "doc + sub/inner 均命中");
+      // 精确断言：doc.md + sub/inner.md 命中，archive/old.md 因归档目录跳过
+      assert.equal(r.diagnostics.length, 2, "doc + sub/inner 命中，archive 目录跳过");
+      assert.ok(
+        r.diagnostics.every((d) => !d.sourcePath.includes("archive")),
+        "archive 目录内文件不报",
+      );
     } finally {
       cleanup();
     }

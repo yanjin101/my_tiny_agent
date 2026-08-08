@@ -14,8 +14,7 @@
     "typecheck": "tsc --noEmit -p src/tsconfig.json",
     "test": "npx tsx --import ./src/bin/register-raw-text-loader.mjs src/test/run-all.ts",
     "check": "npx tsx built-in-cli/check/bin/check.js --config project_develop_docs/specs/project/check.config.json",
-    "verify": "npm run typecheck && npm run test && npm run check && npm run verify:cli && npm run verify:decouple && npm run verify:store",
-    "verify:cli": "node built-in-cli/verify-cli/verify-cli.mjs tsx src/openhands-cli/main.ts",
+    "verify": "npm run typecheck && npm run test && npm run check && npm run verify:decouple && npm run verify:store",
     "verify:decouple": "bash -c \"! grep -rnE 'new (AgentStore|SessionManager)\\\\(' src/tools/builtins/data/*.ts | grep -vE '^[^:]+:[0-9]+:[[:space:]]*[*/]' && echo '✅ 解耦断言通过（工具零自探测）'\"",
     "verify:store": "bash -c \"! grep -n 'homedir' src/memory/agent-store.ts && echo '✅ 存储位置断言通过（当前目录 .mypi/agents）'\""
   },

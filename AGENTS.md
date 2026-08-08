@@ -44,6 +44,7 @@
 | 配置式规则引擎（目录 README/命名/TODO 残留） | 🔒 | `rules` |
 | 已完成 plan 引用的路径必须真实存在 | 🔒 | `plan-status-consistency` |
 | plan ticket 闭环（已完成必须验收全勾；进行中全勾提醒） | 🔒 | `plan-ticket-closure` |
+| 注册 CLI 的 help --json 必须满足 CLIHelpResponse 契约（scanner 直接消费） | 🔒 | `cli-contract` |
 | 平铺 spec/design/plan 时序（spec ≤ design ≤ plan） | 🔒 | `doc-order` |
 | markdown 链接锚点有对应标题 | 🔒 | `link-anchor` |
 | 术语用词一致性（受控词表翻译，术语表见 `project_develop_docs/specs/project/terminology.md`，随项目规范声明） | 🔒 | `term-consistency` |
@@ -121,12 +122,11 @@ my_tiny_agent/
 │   ├── dev-workflows/     开发工作流定义
 │   └── devlogs/           开发踩坑记录
 ├── built-in-cli/           ← 内置 CLI 工具集（CLI Harness 标准）
-│   ├── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
-│   │   ├── package.json       独立包（@mypi/check）
-│   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
-│   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
-│   │   └── src/               types / config / runner / checkers / formats
-│   └── verify-cli/         ← 可移植 CLI help --json 契约校验器（零依赖，2026-08-09 新增；verify:cli 步骤）
+│   └── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
+│       ├── package.json       独立包（@mypi/check）
+│       ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
+│       ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
+│       └── src/               types / config / runner / checkers / formats
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
 │   ├── index.ts            装配/入口（memory 恢复 → createTools(注入) → Agent → TUI → hooks）
 │   ├── agent.ts            Agent React Loop

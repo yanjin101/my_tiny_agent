@@ -38,6 +38,7 @@ help --json              # CLI Harness 自描述
 | rules | 配置式规则引擎（目录 README/命名/TODO/头部） | `checks.rules` |
 | plan-status-consistency | 已完成 plan 引用的路径必须真实存在 | `checks.planStatusConsistency` |
 | plan-ticket-closure | plan ticket 闭环：状态"已完成"的 plan 验收标准必须全部打勾 | `checks.planTicketClosure` |
+| cli-contract | 注册 CLI 的 help --json 必须满足 CLIHelpResponse 契约（scanner 直接消费） | `checks.cliContract` |
 | doc-order | 平铺 spec/design/plan 时序（spec ≤ design ≤ plan） | `checks.docOrder` |
 | link-anchor | markdown 链接 #锚点 在目标文档有对应标题 | `checks.linkAnchor` |
 | term-consistency | 术语用词一致性（受控词表翻译，见下节） | `checks.termConsistency` |
@@ -277,6 +278,14 @@ flowchart TD
 mypi 默认启用 `dir-readme`（project_develop_docs 子目录）、`file-naming`（research 命名 `YYYY-MM-DD-HHMM-slug`）、`no-todo`、`skill-name`（`.agents/skills/` + `built-in-cli/computer-use/skills/`）；`doc-header` 已实现但默认不启用（doc-completeness 已覆盖 project_develop_docs 头部，避免重复）。
 
 > **skill-name 由来**：kimi code 的 skill 目录规范——`name` 字段仅小写字母/数字/连字符，且必须匹配所在文件夹名（VSCode 自动校验）。mypi 把这条外部规范程序化为 check 规则（2026-08-05），防止再犯 `computer_use_screen_operator` 下划线名/名文件夹不一致的错。
+
+### cli-contract 检查项流程
+
+语义：`scanner.ts` 顶层 `JSON.parse(stdout) as CLIHelpResponse` 直接消费——合规 CLI 的 `help --json` 必须**顶层输出**（无 `ok()` 包裹）+ `version/cli/description/base_dir` 必填 + `commands` 数组 + `params.properties` 键无 `--` 前缀。契约错 = scanner 拿到空字段，工具无法发现。
+
+起源：04-openhands-cli 三审 🔴-1——help 被 `ok()` 包裹，单测按包裹断言固化了错误实现；2026-08-09 并入 check 统一入口（取代独立 verify-cli 工具）。
+
+配置 `checks.cliContract.clis = [{ exe, args? }]`：对每个 CLI spawn `exe args help --json`（cwd = rootDir，30s 超时）→ 断言契约；未配置 clis → 跳过（可移植：其他项目用 check 引擎可做纯静态检查）。违规 → error（`CLI_CONTRACT_VIOLATION`）。未来 serve/cu_\*/e2e_\* CLI 注册进 `clis` 即自动被校验。
 
 ### plan-ticket-closure 检查项流程
 

@@ -204,6 +204,18 @@
       ],
       "severity": "error"
     },
+    "cliContract": {
+      "enabled": true,
+      "clis": [
+        {
+          "exe": "tsx",
+          "args": [
+            "src/openhands-cli/main.ts"
+          ]
+        }
+      ],
+      "severity": "error"
+    },
     "docOrder": {
       "enabled": true,
       "specsDir": "project_develop_docs/specs",

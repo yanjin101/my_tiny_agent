@@ -17,6 +17,7 @@ import { docReferenceFreshnessChecker } from "./checkers/doc-reference-freshness
 import { rulesChecker } from "./checkers/rules.ts";
 import { planStatusConsistencyChecker } from "./checkers/plan-status-consistency.ts";
 import { planTicketClosureChecker } from "./checkers/plan-ticket-closure.ts";
+import { cliContractChecker } from "./checkers/cli-contract.ts";
 import { docOrderChecker } from "./checkers/doc-order.ts";
 import { linkAnchorChecker } from "./checkers/link-anchor.ts";
 import { termConsistencyChecker } from "./checkers/term-consistency.ts";
@@ -45,6 +46,7 @@ const CHECKERS: Array<{ name: string; check(rootDir: string, config: CheckConfig
   rulesChecker,
   planStatusConsistencyChecker,
   planTicketClosureChecker,
+  cliContractChecker,
   docOrderChecker,
   linkAnchorChecker,
   termConsistencyChecker,
@@ -125,6 +127,7 @@ function isCheckEnabled(config: CheckConfig, checkerName: string): boolean {
     "rules": "rules",
     "plan-status-consistency": "planStatusConsistency",
     "plan-ticket-closure": "planTicketClosure",
+    "cli-contract": "cliContract",
     "doc-order": "docOrder",
     "link-anchor": "linkAnchor",
     "term-consistency": "termConsistency",

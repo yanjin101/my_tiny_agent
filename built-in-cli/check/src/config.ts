@@ -111,6 +111,11 @@ export interface CheckConfig {
       ignorePatterns: string[];
       severity: "error" | "warning";
     };
+    cliContract: {
+      enabled: boolean;
+      clis: Array<{ exe: string; args?: string[] }>;
+      severity: "error" | "warning";
+    };
     docOrder: {
       enabled: boolean;
       specsDir: string;

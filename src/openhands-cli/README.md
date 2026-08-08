@@ -66,4 +66,4 @@ src/openhands-cli/
 
 **历史审查实例（可追溯，就近记录）**：
 - `agent-6`（2026-08-08，04-openhands-cli 流程/文档审查，resume 自 03 实例）
-- `agent-7`（2026-08-08，04-openhands-cli 代码/spec 对照审查，resume 自 03 实例）——同模块连续开发可 `resume`；跨会话失效则用 `openhandscli-reviewer` / `openhandscli-doc-reviewer` 类型新建（方法论在 agent 文件，发现已固化"已知坑"节）
+- `agent-7`（2026-08-08，04-openhands-cli 代码/spec 对照审查，resume 自 03 实例）——**审查一律 new 实例**（读 `openhandscli-reviewer` / `openhandscli-doc-reviewer` 注入知识，不 resume——resume 实例带"审过"预设对抗衰减，2026-08-09 拍板）；实例 id 仅供追溯，发现已固化在 reviewer 文件"已知坑"节

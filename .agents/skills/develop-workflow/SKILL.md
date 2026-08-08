@@ -100,12 +100,12 @@ Spec → Design → Plan → Implement → Review → Verify
 **实施完成后（验收前），开后台对抗审查子 agent 复核本次开发过程。** 代码审查查"代码对不对"，对抗审查查"流程合不合规 + 决策与实现是否一致"——主 agent 有认知盲区（改了 A 忘同步 B、中途拍板没登记 plan、design 承诺没落地），独立视角才能发现。
 
 - **触发时机**：Implement + 文档三件套完成后、验收（verify）之前；大任务（多文件/跨文档/长会话）必做
-- **开法**：后台 `Agent(run_in_background=true, subagent_type=explore)`，prompt 明确"对抗式审查、只读、以文件系统+git 为证据"
+- **开法（每次 new，不 resume）**：后台 `Agent(run_in_background=true, subagent_type=explore)`，prompt 先让它读模块级 reviewer 文件（`.agents/agents/{模块}-reviewer.md` / `{模块}-doc-reviewer.md`）拿模块知识（spec 决策表/已知坑），再明确"对抗式审查、只读、以文件系统+git 为证据"。**审查一律新实例**——resume 实例带"上次审过"预设，对抗强度衰减（2026-08-09 04-openhands-cli 二轮实证：resume 的 agent-7 漏检 help required，第一轮就该看到）；新实例零预设，按 spec 逐条重新对
 - **维度**（大任务可拆两个子 agent 分工）：
   - **流程与文档**：plan ticket 状态/认领/归档、baseline 只减不增、文档规范（design 无过程残留/spec 决策登记/doc-completeness/no-user-path）、模块 README 同步、git 提交边界、devlogs/audits 完整性
   - **代码与 spec 对照**：spec 决策表逐条 vs 实现、事件透传彻底性、scope 原语自洽、死代码/残留、测试覆盖、决策改了没更新 spec
 - **结果处置**：🔴 必须修（验收前）；🟡/💭 落盘 audits/ 追踪；审查结论写入 03 式审查报告（audits/）
-- **依据**：2026-08-08 03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中
+- **依据**：2026-08-08 03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中；2026-08-09 04-openhands-cli 两轮重审实证——resume 实例二轮对抗衰减（漏 help required），**重审/每轮审查改 new 实例**（用户拍板 2026-08-09）
 
 ### Agent 职责路由（模块级审查专家）
 
@@ -114,13 +114,12 @@ Spec → Design → Plan → Implement → Review → Verify
 - **代码审查** → `{模块}-reviewer`（如 `openhandsclient-reviewer`，已建）；对照该模块 spec 决策表逐条验证
 - **文档/流程审查** → `{模块}-doc-reviewer`（如 `openhandsclient-doc-reviewer`，已建）；审 plan ticket/baseline/文档规范/git 治理
 - **新模块开发** → 建新模块级 reviewer 文件（复制现有模块模板，改模块上下文：spec 决策表 + 已知坑）；通用审查方法论各文件重复抄（磁盘成本忽略，换来自包含）
-- **实例记忆** → 同一模块连续开发可 resume 上次审查实例（记忆连续）；不写进 agent 文件（实例 id 会话级会失效）
-- **历史实例追溯** → 模块 README「审查」节记录"上次审查实例 + 时点"（就近原则：src/{模块}/README.md）；失效则用模块级 agent 类型新建（方法论在 agent 文件，发现已固化"已知坑"节）
-- **resume 操作步骤（零上下文可执行）**：
-  1. 查模块 README「审查」节 → 上次实例 id（如 `agent-7`）+ 时点
-  2. 确认实例存活：`ls <session>/agents/` 目录有该 id（无则已失效 → 用模块 agent 类型新建）
-  3. 调用：`Agent(resume="<id>", prompt="...")`——**resume 与 subagent_type 互斥**（不传 subagent_type；resume 保留原类型如 explore）
-  4. resume 后 prompt 说明新任务 + 提示"复用你上次审查的模块上下文，对照增量"
+- **实例开法（每次 new，不 resume）** → 审查一律新实例：`Agent(run_in_background=true, subagent_type=explore, prompt=...)`，prompt 先让它读模块 reviewer 文件注入知识；**不 resume 审查实例**（resume 官方语义 = "continue the same task"，重审诉求是"换个视角重新对"，两者冲突——resume 仅限同一批未完成工作的继续，非审查场景）
+- **历史实例追溯** → 模块 README「审查」节记录"上次审查实例 + 时点 + 发现要点"（就近原则：src/{模块}/README.md）——仅供追溯（谁审的/发现了什么），**新建不用实例 id**（知识在 reviewer 文件，已固化"已知坑"节）
+- **审查实例开法步骤（零上下文可执行）**：
+  1. 选 reviewer：代码/spec → `{模块}-reviewer`；文档/流程 → `{模块}-doc-reviewer`（`.agents/agents/`，新模块先建文件——复制模板改模块上下文：spec 决策表 + 已知坑）
+  2. 开新实例：`Agent(run_in_background=true, subagent_type=explore, prompt=...)`——prompt 含：a) 先读对应 reviewer 文件拿模块知识；b) 审查维度；c) "对抗式审查、只读、以文件系统+git 为证据"；d) 输出分级清单（🔴/🟡/💭 + 结论）
+  3. 处置：🔴 修（验收前）；🟡/💭 落盘 audits/；审查结论写审查报告（audits/）
 - **workflow 只承载规则**（何时选/建哪个 agent），**不承载映射**（哪模块用哪个 agent id——模块在演进，映射动态决定）
 
 ## 闭环验证（最重要）

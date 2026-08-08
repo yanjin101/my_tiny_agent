@@ -68,4 +68,4 @@ src/openhands-client/
 - 文档/流程 → `openhandsclient-doc-reviewer`
 
 **历史审查实例（可追溯，就近记录）**：
-- `agent-7`（2026-08-08，03-openhands-locator-fix 代码/spec 对照审查）——同模块连续开发可 `resume`；跨会话失效则用 `openhandsclient-reviewer` 类型新建（方法论仍在，03 发现已固化在 agent 文件"已知坑"节）
+- `agent-7`（2026-08-08，03-openhands-locator-fix 代码/spec 对照审查）——**审查一律 new 实例**（读 `openhandsclient-reviewer` 注入知识，不 resume——resume 实例带"审过"预设对抗衰减，2026-08-09 拍板）；实例 id 仅供追溯，03 发现已固化在 agent 文件"已知坑"节

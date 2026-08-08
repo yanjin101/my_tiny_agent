@@ -31,11 +31,12 @@ whenToUse: 审查 mypi 代码、编写或修改测试、评估代码抽象层次
 
 ## Spec 对照审查（第 6 维度，独立报告）
 
-审查代码时**对照本次开发对应的 spec**（`specs/{模块}.md`），查三件事（来源：mattpocock code-review 两轴）：
+审查代码时**对照本次开发对应的 spec**（`specs/{模块}.md`），查四件事（来源：mattpocock code-review 两轴 + 04 三审 🔴-1 实证）：
 
 1. **spec 要求但缺失/部分实现** — spec 的核心决策登记/成功标准要求了，代码没做或只做一半（如决策登记"状态机对齐 8 状态"，代码只做 6 个）
 2. **scope creep** — 代码做了 spec 没要求的，尤其越界做了 spec"什么不做（Out of Scope）"里的东西
 3. **实现与决策冲突** — 代码实现方式违反 spec 登记的核心决策（决策改了没更新 spec 也算）
+4. **契约消费方核验** — spec 声称"被 X 消费"的契约（如"对齐 scanner 契约"/"scanner 直接消费"），必须**打开 X 的消费代码核对形态**（如 scanner.ts 顶层 `JSON.parse as CLIHelpResponse` 无剥壳）。**04 三审 🔴-1 教训**：spec 决策 #7 明写"scanner 直接消费"，审查却没看 scanner.ts 顶层解析，单测按 `ok()` 包裹断言固化了错误实现——"对齐 X" 不能只看 spec 文字，要核对 X 怎么读
 
 **每个发现引用 spec 原文行**（对照"核心决策登记"表）；没有对应 spec 时跳过，报告注明"无 spec 可对照"。
 

@@ -115,6 +115,7 @@ Spec → Design → Plan → Implement → Review → Verify
 - **文档/流程审查** → `{模块}-doc-reviewer`（如 `openhandsclient-doc-reviewer`，已建）；审 plan ticket/baseline/文档规范/git 治理
 - **新模块开发** → 建新模块级 reviewer 文件（复制现有模块模板，改模块上下文：spec 决策表 + 已知坑）；通用审查方法论各文件重复抄（磁盘成本忽略，换来自包含）
 - **实例记忆** → 同一模块连续开发可 resume 上次审查实例（记忆连续）；不写进 agent 文件（实例 id 会话级会失效）
+- **历史实例追溯** → 模块 README「审查」节记录"上次审查实例 + 时点"（就近原则：src/{模块}/README.md）；失效则用模块级 agent 类型新建（方法论在 agent 文件，发现已固化"已知坑"节）
 - **workflow 只承载规则**（何时选/建哪个 agent），**不承载映射**（哪模块用哪个 agent id——模块在演进，映射动态决定）
 
 ## 闭环验证（最重要）

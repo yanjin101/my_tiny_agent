@@ -60,3 +60,12 @@ src/openhands-client/
 - 实施：`project_develop_docs/plans/03-openhands-locator-fix.md`
 - 前序骨架：`project_develop_docs/plans/archive/openhands-client/02-openhands-client-core.md`（02 已归档）
 - 全量模块（serve/CLI/cu_*/e2e_*/screen 工具服务）：参考源 = MYPI_REF，后续阶段按需移植
+
+## 审查
+
+**审查专家（模块级，`.agents/agents/`）**：
+- 代码/spec 对照 → `openhandsclient-reviewer`（whenToUse 自动选）
+- 文档/流程 → `openhandsclient-doc-reviewer`
+
+**历史审查实例（可追溯，就近记录）**：
+- `agent-7`（2026-08-08，03-openhands-locator-fix 代码/spec 对照审查）——同模块连续开发可 `resume`；跨会话失效则用 `openhandsclient-reviewer` 类型新建（方法论仍在，03 发现已固化在 agent 文件"已知坑"节）

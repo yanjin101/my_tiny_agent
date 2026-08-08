@@ -21,6 +21,7 @@
 - **根目录白名单** — 根目录只保留以下标准文件，其他文件必须放在对应子目录中：
   `package.json` / `package-lock.json` / `README.md` / `AGENTS.md` / `.gitignore`
   （规范声明 `check.config.json` 在 `project_develop_docs/specs/project/`）
+  例外：`coderead/`（coderead 架构/数据流分析产物目录，2026-08-09 用户拍板登记白名单，`root-directory-whitelist` allowedDirs 已加）
   创建新文件时，先确认它属于哪个已有目录；不属于任何目录的，先创建目录再放文件，不要放根目录。
 - **踩坑闭环 = 预防分流，不是记录堆积** — 坑记录（pitfalls/archive）是事后案例（append 无妨，仅追溯）；**坑的"预防"必须分流到可执行处**：能代码化 → check（🔒 程序强制，不靠 agent 记得）；不能但高频 → 模块 agent.md 自我约束（热路径规则，≤15 条防膨胀）；低频 → 案例留档。防"靠记得"约束（坑 44）。📖
 - **记忆语义命名（目录即信息的延伸）** — agent/系统的**持久记忆/状态目录**用认知语义命名（`goal_memory`/`archive`），不用泛化"doc"；按域/主体隔离（goal/主 agent/大脑/overseer）；有生命周期：创建（空记忆初始化）→ 活跃（闭环读写）→ 封存（提炼分流：高价值 → check/agent.md/SKILL，低价值 → 归档仅追溯）→ 遗忘（做梦机制，未来）。**文档资产（spec/design/plan 契约）不属于记忆体系**，维持各自 check 规范。📖

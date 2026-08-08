@@ -23,7 +23,8 @@
         "node_modules",
         ".git",
         ".agents",
-        ".mypi"
+        ".mypi",
+        "coderead"
       ]
     },
     "moduleStructure": {

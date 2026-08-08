@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Checker, CheckResult, Diagnostic } from "../types.ts";
 import type { CheckConfig } from "../config.ts";
 
-/** 日期正则：文件名以日期开头（如 2026-07-31-xxx.md） */
+/** 日期正则：文件名以日期开头（如 YYYY-MM-DD-xxx.md） */
 const DATE_IN_FILENAME = /^\d{4}-\d{2}-\d{2}/;
 
 /** 合法日期+时间格式（YYYY-MM-DD HH:MM） */
@@ -18,7 +18,7 @@ const DATE_FORMAT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 /**
  * 检查单个文档的头部（创建日期 + 场景）。
  * 共享函数：doc-completeness 与 rules 的 doc-header 规则类型共用。
- * 文件名含日期（如 2026-07-31-xxx.md）可豁免创建日期行。
+ * 文件名含日期（如 YYYY-MM-DD-xxx.md）可豁免创建日期行。
  */
 export function checkDocHeader(
   fileName: string,

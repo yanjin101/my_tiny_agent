@@ -4,7 +4,7 @@
 //   = openhands-acp-agent-server 的 REST/WS client（发起 HTTP 请求 + 订阅 WS 事件流）
 // 接口边界（§1.3）：openhands-client 对外只消费 agent-server REST/WS 方法，
 //   ACP / ACPAgent 是壳内部实现不外露——本文件不发起任何 ACP 调用。
-// 端点取证（openhands-agent-server 源码，2026-08-04 实查）：
+// 端点取证（openhands-agent-server 源码，实查）：
 //   - sessionNew    → POST /api/conversations（conversation_router.start_conversation）
 //   - sessionPrompt → POST /api/conversations/{id}/events（event_router.send_message，SendMessageRequest{role,content,run}）
 //   - sessionResume → POST /api/conversations/{id}/run（conversation_router.run_conversation，空 body）
@@ -12,7 +12,7 @@
 //   - sessionList   → GET /api/conversations/search（conversation_router.search_conversations，分页）
 //   - sessionListFull → GET /api/conversations/search（同上，投影 execution_status/title/created_at/updated_at）
 //   - sessionGoalStart → POST /api/conversations/{id}/goal（conversation_router.start_goal_in_conversation，
-//     StartGoalRequest{objective, max_iterations}——后台自治 goal 循环，2026-08-07 取证）
+//     StartGoalRequest{objective, max_iterations}——后台自治 goal 循环，取证）
 //   - sessionGoalStop → POST /api/conversations/{id}/goal/stop（只停 loop 不删会话，可 resume）
 //   - sessionGoalResume → POST /api/conversations/{id}/goal/resume（续跑被 stop 的 loop）
 //   - sessionFinalResponse → GET /api/conversations/{id}/agent_final_response
@@ -268,7 +268,7 @@ export class OpenHandsTransport implements ITransport {
     this.handlers.push(handler);
   }
 
-  /** close → 只关连接（App 级无状态，2026-08-08 scope 修正：会话删除由 sessionCancel 负责，不依赖 activeSessionId） */
+  /** close → 只关连接（App 级无状态，scope 修正：会话删除由 sessionCancel 负责，不依赖 activeSessionId） */
   async close(): Promise<void> {
     if (this.ws !== null) {
       try {
@@ -335,7 +335,7 @@ export class OpenHandsTransport implements ITransport {
       case "ACPToolCallEvent": {
         // 源码取证（acp_agent.py _emit_tool_call_event）：ACPToolCallEvent 字段 =
         //   {tool_call_id, title(工具名!), status, tool_kind, raw_input, raw_output, content, is_error}
-        //   ——工具名在 title，不是 tool_name（2026-08-05 e2e 第 3 轮实测抓出）
+        //   ——工具名在 title，不是 tool_name（e2e 第 3 轮实测抓出）
         const id = String(ev.tool_call_id ?? ev.id ?? "");
         const name = String(ev.title ?? ev.tool_name ?? "");
         const status = String(ev.status ?? "");
@@ -349,7 +349,7 @@ export class OpenHandsTransport implements ITransport {
             tool_name: name,
             status,
             raw_output: typeof ev.raw_output === "string" ? ev.raw_output : undefined,
-            // 错误源标注（2026-08-08）：ACP 事件 status=error/failed = 工具返回内容错误（调用层失败走 throw，见 design §工具状态文件化）
+            // 错误源标注：ACP 事件 status=error/failed = 工具返回内容错误（调用层失败走 throw，见 design §工具状态文件化）
             ...(status === "error" || status === "failed" ? { errorSource: "tool" as const } : {}),
           };
         }
@@ -398,7 +398,7 @@ export class OpenHandsTransport implements ITransport {
         };
       case "observation":
       case "ObservationEvent": {
-        // 2026-08-05 e2e 闭环实测：kimi acp 的 finish 工具结果以 ObservationEvent 发出
+        // e2e 闭环实测：kimi acp 的 finish 工具结果以 ObservationEvent 发出
         //   （observation.content = [{type:"text",text}]，tool_name="finish"）——小脑的
         //   阶段汇报/最终结论都在这里，此前被"暂不投影"丢弃 → 大脑看不到结论（验收盲区）。
         //   投影为 observation 事件（text = observation.content 文本拼接）。

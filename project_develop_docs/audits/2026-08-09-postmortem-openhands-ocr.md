@@ -53,4 +53,4 @@
 
 - 审查报错 13 项全部可避免（无不可预防项）；根因 = 已知规则未在正确时机执行
 - 预防动作 5 条：4 条进流程（文档写完跑 check / 适配后 grep / checklist 核对 / 三件套对照），1 条已代码化（module-boundaries）
-- **下一步**：把"文档写完跑 check + 适配后 grep 残留 + checklist 实际核对"补进 develop-workflow skill（当前 skill 有"文档写作纪律"但未显式列这三个时机）
+- **下一步**：把"文档写完跑 check + 适配后 grep 残留 + checklist 实际核对"补进 develop-workflow skill（当前 skill 有"文档写作纪律"但未显式列这三个时机）——**✅ 已于 2026-08-09 落实**（skill「检查」节补"验证时机三连"）

@@ -1,7 +1,7 @@
 /**
  * MCP 协议最小类型集（MVP 子集：initialize / tools/list / tools/call）。
  *
- * 对齐 MCP 规范（2025-06-18 协议版本）——只声明 stdio 场景必需的部分，
+ * 对齐 MCP 规范（协议版本）——只声明 stdio 场景必需的部分，
  * 不引入 OAuth/流式/资源/提示等重件（生态成熟后再扩展）。
  */
 
@@ -96,5 +96,5 @@ export interface CallToolResult {
   structuredContent?: unknown;
 }
 
-/** MCP 协议版本（2025-06-18 稳定版） */
+/** MCP 协议版本（稳定版） */
 export const MCP_PROTOCOL_VERSION = "2025-06-18";

@@ -209,6 +209,22 @@ export interface CheckConfig {
       ignorePatterns: string[];
       severity: "error" | "warning";
     };
+    noProcessTimestamp: {
+      enabled: boolean;
+      /** 扫描目标（相对项目根）：目录递归 / 文件直收 */
+      files: string[];
+      /** 文件扩展名（含点）；命中这些扩展名的文件才检查（.md 文档 + 代码文件） */
+      extensions: string[];
+      /** 豁免文件（相对项目根，如介绍文件 README.md——其日期是版本/历史说明） */
+      ignoreFiles: string[];
+      /** 豁免目录（相对项目根前缀匹配） */
+      excludeDirs: string[];
+      /** 豁免行（行包含任一模式字符串则跳过，如参考源标注/文档头部创建日期） */
+      ignorePatterns: string[];
+      /** 时间戳正则（日期模式，如 \\d{4}-\\d{2}-\\d{2}） */
+      datePattern: string;
+      severity: "error" | "warning";
+    };
   };
   /**
    * Baseline（存量违规登记）— key = `<checker>/<code>/<类型>/<module>`，

@@ -6,7 +6,7 @@
 // 配置：checks.cliContract.clis = [{ exe, args?: string[] }]（spawn: exe args help --json，cwd=rootDir）
 //   未配置 clis → 跳过（可移植：其他项目可用 check 引擎做纯静态检查）。
 // 起源：04-openhands-cli 三审 🔴-1——help 被 ok() 包裹，单测按包裹断言固化了错误实现；
-//   契约校验并入 check 统一入口（2026-08-09 用户拍板，取代独立 verify-cli 工具）。
+//   契约校验并入 check 统一入口（用户拍板，取代独立 verify-cli 工具）。
 // =============================================================================
 
 import { spawnSync } from "node:child_process";

@@ -88,7 +88,7 @@ export class OpenHandsClient {
 
     const workflowRef = options.workflowRef ?? this.workflowRef;
     const content = workflowRef !== null ? `workflow:${workflowRef}` : options.instruction ?? "";
-    // call 级（2026-08-08 定位修正）：每次 run 新建会话（sessionNew），不复用既有 session_id。
+    // call 级（定位修正）：每次 run 新建会话（sessionNew），不复用既有 session_id。
     // 孤儿清理（sessionNew 成功后 prompt 失败 → sessionCancel）。
     let session: { sessionId: string } | null = null;
     try {
@@ -189,7 +189,7 @@ export class OpenHandsClient {
   }
 
   /**
-   * escalate：RUNNING → WAITING（升级到大脑）。判定上移消费方（2026-08-08）——
+   * escalate：RUNNING → WAITING（升级到大脑）。判定上移消费方——
    * 消费方 ToolStateTracker 解析小脑文本/事件判定"需要升级"后调用本命令驱动状态转换；
    * 适配层只执行状态机转换 + 落 Fact + 发事件，不做语义判定。
    */
@@ -231,7 +231,7 @@ export class OpenHandsClient {
   }
 
   /**
-   * notifyStuck：RUNNING → STUCK（程序化兜底）。判定上移消费方（2026-08-08）——
+   * notifyStuck：RUNNING → STUCK（程序化兜底）。判定上移消费方——
    * 消费方 ToolStateTracker 数 no_progress 连续 3 次后调用本命令；适配层只执行状态机转换 + 落 Fact + 发事件。
    */
   async notifyStuck(reason: string): Promise<StateSnapshot> {
@@ -406,13 +406,13 @@ export class OpenHandsClient {
   }
 
   // -------------------------------------------------------------------------
-  // 控制面扩展（design 方案 B：官方 goal/list/result 端点薄封装——2026-08-07）
+  // 控制面扩展（design 方案 B：官方 goal/list/result 端点薄封装——取证）
   // -------------------------------------------------------------------------
 
   /**
    * goal：IDLE → RUNNING；官方 goal 循环启动（后台自治 loop：objective + max_iterations 审计轮）。
    * 与 run 的区别：run = 单轮 prompt 注入；goal = 官方后台循环（start/stop/resume 三态官方管理）。
-   * call 级（2026-08-08 定位修正）：每次 goalStart 新建会话（sessionNew），不复用既有 session_id。
+   * call 级（定位修正）：每次 goalStart 新建会话（sessionNew），不复用既有 session_id。
    */
   async goalStart(options: GoalStartOptions & RunOptions): Promise<StateSnapshot> {
     const s = this.state.get();
@@ -556,14 +556,14 @@ export class OpenHandsClient {
         });
         break;
       case "agent_message_chunk":
-        // 透传（2026-08-08 定位修正）：升级声明解析（escalate）上移消费方，适配层原样 emit
+        // 透传（定位修正）：升级声明解析（escalate）上移消费方，适配层原样 emit
         this.events.emitEngine({
           type: "engine.agent_message",
           text: ev.text,
         });
         break;
       case "request_permission":
-        // 透传（2026-08-08 定位修正）：审批决策上移消费方（ToolStateTracker），适配层原样 emit
+        // 透传（定位修正）：审批决策上移消费方（ToolStateTracker），适配层原样 emit
         this.phase.assertCanCommit();
         this.events.emitEngine({
           type: "engine.request_permission",
@@ -573,7 +573,7 @@ export class OpenHandsClient {
         });
         break;
       case "observation":
-        // 透传（2026-08-08 定位修正）：observation（finish 工具结果载体）原样 emit，消费方判定
+        // 透传（定位修正）：observation（finish 工具结果载体）原样 emit，消费方判定
         this.phase.assertCanCommit();
         this.events.emitEngine({
           type: "engine.observation",
@@ -582,7 +582,7 @@ export class OpenHandsClient {
         });
         break;
       case "state_update":
-        // 透传（2026-08-08 定位修正）：壳会话状态同步（D-T-4）原样 emit，消费方镜像进 engine.state
+        // 透传（定位修正）：壳会话状态同步（D-T-4）原样 emit，消费方镜像进 engine.state
         this.phase.assertCanCommit();
         this.events.emitEngine({
           type: "engine.state_update",

@@ -3,12 +3,12 @@
 // 形态（参考源 = MYPI_REF openhand_service/tools/brain-control.ts）：消费层
 //   （openhands-client）包装成 MCP server 暴露给大脑——大脑经 cu_* 工具控制小脑。
 //   分层：cerebellum（小脑控制，10 工具）/ review（复盘沉淀，1 工具）。
-// 移植适配（2026-08-09）：
+// 移植适配：
 //   - 删残留 ApprovalPolicy import（未使用，无死代码）
 //   - 硬编码路径全 env 注入（ENV.stateDir / ENV.goalMemoryRoot，弃参考源 mcp_service 布局）
 //   - cu_run 注入 header 泛化（去 screen 工具限定——本项目 computer-use 未注册，小脑通用）
 //   - OH_CEREBELLUM_MCP_CONFIG 可配但默认不设（screen 工具服务未移植）
-// 协议：手写 stdio JSON-RPC 2.0（2024-11-05，零 SDK 依赖）；stdout 只走协议，日志走 stderr。
+// 协议：手写 stdio JSON-RPC 2.0（零 SDK 依赖）；stdout 只走协议，日志走 stderr。
 // 多会话：每 target 独立 OpenHandsClient 实例（独立 StateStore/EventBus），状态由壳统一管理。
 // =============================================================================
 

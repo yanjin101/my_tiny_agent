@@ -3,7 +3,7 @@
 // 职责：扫描/匹配/创建 agent 目录，meta.json 读写。
 //   agent 是主键（目录即 agent）；workspace 是绑定维度（meta.workspacePath）；
 //   恢复目标 = 最近活跃优先（updatedAt），isPrimary 兜底（首个创建）。
-//   存储位置 = 项目内 .mypi/agents（用户拍板，2026-08-08）。
+//   存储位置 = 项目内 .mypi/agents（用户拍板）。
 // =============================================================================
 
 import { join } from "node:path";

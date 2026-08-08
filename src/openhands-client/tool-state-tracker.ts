@@ -1,6 +1,6 @@
 // =============================================================================
 // src/openhands-client/tool-state-tracker.ts — 消费方判定层（ToolStateTracker）
-// 定位（2026-08-08 定位修正）：判定权在消费方——本模块订阅 OpenHandsClient 事件流，
+// 定位（定位修正）：判定权在消费方——本模块订阅 OpenHandsClient 事件流，
 // 做工具状态判定（no_progress 计数 / escalate 解析 / 审批决策 / 错误源分流），
 // 结果写工具状态文件（{root}/.mypi/tools/<tool>/，Agent 级分区，跨 session 存活）。
 // 适配层（openhands-client）只透传事件，不判定。
@@ -192,7 +192,7 @@ export class ToolStateTracker {
     if (ev.errorSource === "transport") {
       st.lastStatus = "transport_error";
       // 调用层失败不算工具踩坑（transport 故障），不 appendPitfall——记录状态即可
-      // 预留语义（2026-08-08）：真实 transport 调用层失败走命令 catch（throw），不进事件流；
+      // 预留语义：真实 transport 调用层失败走命令 catch（throw），不进事件流；
       // 本分支供未来"transport 把异常转 terminal 事件"的形态使用
       this.store.write(st);
       return;
@@ -214,7 +214,7 @@ export class ToolStateTracker {
       return;
     }
     st.lastStatus = "success";
-    // no_progress 判定（消费方，2026-08-08）：连续 N 次 no_progress → onStuck（消费方驱动 client.notifyStuck）
+    // no_progress 判定（消费方）：连续 N 次 no_progress → onStuck（消费方驱动 client.notifyStuck）
     if (ev.no_progress === true) {
       st.noProgressStreak += 1;
       if (st.noProgressStreak >= this.stuckThreshold) {

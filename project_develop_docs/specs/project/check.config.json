@@ -363,6 +363,40 @@
         "mypi："
       ],
       "severity": "warning"
+    },
+    "noProcessTimestamp": {
+      "enabled": true,
+      "files": [
+        "src",
+        "built-in-cli",
+        ".agents/skills"
+      ],
+      "extensions": [
+        ".ts",
+        ".tsx",
+        ".js",
+        ".mjs",
+        ".py",
+        ".pyw",
+        ".sh",
+        ".md"
+      ],
+      "ignoreFiles": [],
+      "excludeDirs": [
+        "built-in-cli/check/experimental"
+      ],
+      "ignorePatterns": [
+        "MYPI_REF",
+        "参考源",
+        "从 mypi 迁移",
+        "移植自参考源",
+        "参考源 =",
+        "> 创建日期",
+        "MCP_PROTOCOL_VERSION = \"2025-06-18\"",
+        "protocolVersion: \"2024-11-05\""
+      ],
+      "datePattern": "\\d{4}-\\d{2}-\\d{2}",
+      "severity": "warning"
     }
   },
   "baseline": {}

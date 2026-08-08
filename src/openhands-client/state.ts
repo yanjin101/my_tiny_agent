@@ -40,7 +40,7 @@ export class StateStore {
   }
 
   /**
-   * 重置任务状态（call 级，2026-08-08 定位修正）：execution_status→IDLE，session_id/workflow/stage/checkpoint/escalation→null。
+   * 重置任务状态（call 级，定位修正）：execution_status→IDLE，session_id/workflow/stage/checkpoint/escalation→null。
    * 小脑 = 一次性执行器——每次 run 总是 sessionNew（不复用会话），故 session_id 一并清空
    * （保留旧 session_id 无意义：run 不读它）。区别于 cleanup：resetTaskState 只清状态字段，
    * 不调 transport.close（连接复用，见 Multi-Scope 拆分）。

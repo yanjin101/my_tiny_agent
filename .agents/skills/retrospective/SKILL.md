@@ -76,7 +76,7 @@ whenToUse: 用户要求复盘/事后复盘/阶段复盘；或 agent 刚完成一
 
 ### postmortem（必须，audits/）
 
-命名：`YYYY-MM-DD-postmortem-{模块}.md`（对齐已有：`2026-08-09-postmortem-openhands-ocr.md`）
+命名：`YYYY-MM-DD-postmortem-{模块}.md`（对齐已有：`YYYY-MM-DD-postmortem-openhands-ocr.md`）
 
 结构：
 

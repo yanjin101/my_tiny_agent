@@ -1,7 +1,7 @@
 // src/ocr/merge.ts — 移植自参考源 screen-mcp/src/vision/merge.ts（参考源 = MYPI_REF），逻辑原样
 // =============================================================================
 // mcp_service/mcp_tools/screen-mcp/src/vision/merge.ts — 双通道合并（S9：IoU 区域择优；S10：置信度 + 白名单）
-// spec S9（2026-08-05 拍板）：win OCR 与 Paddle v6 全图并行，坐标 IoU 重叠块择优。
+// spec S9（拍板）：win OCR 与 Paddle v6 全图并行，坐标 IoU 重叠块择优。
 // 判据优先级（spec S9 → S10 升级）：置信度(conf) → 乱码率 → 完整性 → 长度。
 //   - 置信度（S10）：Paddle rec CTC 解码 top-1 概率均值；win 无信号 → 不参与置信比较
 //   - 乱码率：含替换字符 / 白名单外字符的比例（win 拆字/乱码 → Paddle 优）
@@ -87,7 +87,7 @@ function completeness(text: string): number {
 /** 文本质量评分（越高越好）——S9 判据 + S10 置信度第一判据。
  *  conf 仅 Paddle 侧提供（CTC top-1 均值）；win 侧不传 → 置信度维度中性（0）。
  *  S10 分界：conf=0.5 中性（0），>0.5 加成（最高 +100），<0.5 惩罚（最低 -100）。
- *  **S10 修正（2026-08-05 实证）**：conf 加成 × (1 - 乱码率) 衰减——v6 中文 conf 虚高
+ *  **S10 修正（实证）**：conf 加成 × (1 - 乱码率) 衰减——v6 中文 conf 虚高
  *   （`本文件写给` → `圩夜尕丏丮収夎` 且 conf 0.99），乱码率高时模型在瞎编，conf 不可信；
  *   乱码率白名单是可靠制衡，应压制虚高 conf（乱码率 0.9 → 加成衰减到 10%）。 */
 export function qualityScore(text: string, conf?: number): { score: number; reasons: string[] } {

@@ -30,6 +30,7 @@ import { noUserPathChecker } from "./checkers/no-user-path.ts";
 import { pitfallPreventionSplitChecker } from "./checkers/pitfall-prevention-split.ts";
 import { analysisPendingChecker } from "./checkers/analysis-pending.ts";
 import { projectNameConsistencyChecker } from "./checkers/project-name-consistency.ts";
+import { noProcessTimestampChecker } from "./checkers/no-process-timestamp.ts";
 import { formatText } from "./formats/text.ts";
 import { formatJson } from "./formats/json.ts";
 
@@ -60,6 +61,7 @@ const CHECKERS: Array<{ name: string; check(rootDir: string, config: CheckConfig
   pitfallPreventionSplitChecker,
   analysisPendingChecker,
   projectNameConsistencyChecker,
+  noProcessTimestampChecker,
 ];
 
 /**
@@ -142,6 +144,7 @@ function isCheckEnabled(config: CheckConfig, checkerName: string): boolean {
     "pitfall-prevention-split": "pitfallPreventionSplit",
     "analysis-pending": "analysisPending",
     "project-name-consistency": "projectNameConsistency",
+    "no-process-timestamp": "noProcessTimestamp",
   };
   const key = map[checkerName];
   if (!key) return true;

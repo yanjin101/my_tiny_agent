@@ -11,7 +11,7 @@ import type { Checker, CheckResult, Diagnostic, Severity } from "../types.ts";
 import type { CheckConfig } from "../config.ts";
 import { extractReferences } from "./doc-reference-freshness.ts";
 
-/** plan 状态行：> 状态：已完成（可带注释如（2026-08-01）） */
+/** plan 状态行：> 状态：已完成（可带注释如（YYYY-MM-DD）） */
 const STATUS_DONE_RE = /^>\s*状态[:：]\s*已完成/;
 /** 相对路径链接（[text](path) 或 [text](path#anchor)） */
 const MD_LINK_RE = /\]\(([^)]+)\)/g;

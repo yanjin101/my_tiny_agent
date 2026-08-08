@@ -83,7 +83,7 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
     if (eventBuffer.length > 200) eventBuffer.shift(); // 环形上限
     notify();
   };
-  // 订阅 + 保存退订句柄（close 时断开——client 与 serve 同生命周期时无害，防生命周期解耦后 handler/缓冲引用泄漏，2026-08-08 agent-9 💭-3）
+  // 订阅 + 保存退订句柄（close 时断开——client 与 serve 同生命周期时无害，防生命周期解耦后 handler/缓冲引用泄漏，agent-9 💭-3）
   const unsubscribe = [client.onEngine(recordEvent), client.onSignal(recordEvent)];
 
   const json = (res: ServerResponse, status: number, body: unknown) => {

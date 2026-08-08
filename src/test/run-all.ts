@@ -5,7 +5,7 @@
 
 async function runAll() {
   const start = Date.now();
-  // 全局超时兜底（2026-08-09 test-guard）：测试脚本若存在挂点（如 fetch 无超时/无限等待），
+  // 全局超时兜底（test-guard）：测试脚本若存在挂点（如 fetch 无超时/无限等待），
   // 120s 强制退出并报错，避免无限阻塞（阻塞式跑测试问题的代码层兜底）
   const watchdog = setTimeout(() => {
     console.error(`\n❌ 测试超时（>120s），疑似脚本挂点。请检查测试内是否有无限等待/无超时网络请求。`);
@@ -111,6 +111,8 @@ async function runAll() {
   await computerUseHintTest.run();
   const noUserPathTest = await import("../../built-in-cli/check/src/checkers/no-user-path.test.ts");
   await noUserPathTest.run();
+  const nptTest = await import("../../built-in-cli/check/src/checkers/no-process-timestamp.test.ts");
+  await nptTest.run();
   const formatsTest = await import("../../built-in-cli/check/src/formats/formats.test.ts");
   await formatsTest.run();
 

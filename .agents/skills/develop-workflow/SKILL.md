@@ -100,12 +100,12 @@ Spec → Design → Plan → Implement → Review → Verify
 **实施完成后（验收前），开后台对抗审查子 agent 复核本次开发过程。** 代码审查查"代码对不对"，对抗审查查"流程合不合规 + 决策与实现是否一致"——主 agent 有认知盲区（改了 A 忘同步 B、中途拍板没登记 plan、design 承诺没落地），独立视角才能发现。
 
 - **触发时机**：Implement + 文档三件套完成后、验收（verify）之前；大任务（多文件/跨文档/长会话）必做
-- **开法（每次 new，不 resume）**：后台 `Agent(run_in_background=true, subagent_type=explore)`，prompt 先让它读模块级 reviewer 文件（`.agents/agents/{模块}-reviewer.md` / `{模块}-doc-reviewer.md`）拿模块知识（spec 决策表/已知坑），再明确"对抗式审查、只读、以文件系统+git 为证据"。**审查一律新实例**——resume 实例带"上次审过"预设，对抗强度衰减（2026-08-09 04-openhands-cli 二轮实证：resume 的 agent-7 漏检 help required，第一轮就该看到）；新实例零预设，按 spec 逐条重新对
+- **开法（每次 new，不 resume）**：后台 `Agent(run_in_background=true, subagent_type=explore)`，prompt 先让它读模块级 reviewer 文件（`.agents/agents/{模块}-reviewer.md` / `{模块}-doc-reviewer.md`）拿模块知识（spec 决策表/已知坑），再明确"对抗式审查、只读、以文件系统+git 为证据"。**审查一律新实例**——resume 实例带"上次审过"预设，对抗强度衰减（04-openhands-cli 二轮实证：resume 的 agent-7 漏检 help required，第一轮就该看到）；新实例零预设，按 spec 逐条重新对
 - **维度**（大任务可拆两个子 agent 分工）：
   - **流程与文档**：plan ticket 状态/认领/归档、baseline 只减不增、文档规范（design 无过程残留/spec 决策登记/doc-completeness/no-user-path）、模块 README 同步、git 提交边界、devlogs/audits 完整性
   - **代码与 spec 对照**：spec 决策表逐条 vs 实现、事件透传彻底性、scope 原语自洽、死代码/残留、测试覆盖、决策改了没更新 spec
 - **结果处置**：🔴 必须修（验收前）；🟡/💭 落盘 audits/ 追踪；审查结论写入 03 式审查报告（audits/）
-- **依据**：2026-08-08 03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中；2026-08-09 04-openhands-cli 两轮重审实证——resume 实例二轮对抗衰减（漏 help required），**重审/每轮审查改 new 实例**（用户拍板 2026-08-09）
+- **依据**：03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中；04-openhands-cli 两轮重审实证——resume 实例二轮对抗衰减（漏 help required），**重审/每轮审查改 new 实例**（用户拍板）
 
 ### Agent 职责路由（模块级审查专家）
 
@@ -172,7 +172,14 @@ Spec → Design → Plan → Implement → Review → Verify
 
 ## 检查
 
-写完代码后运行 `npm run check` 验证项目结构规范。
+**验证时机三连**（07-openhands-ocr 审查 13 项全部可避免的根因——规则已知但时机没执行；这三条是高频热路径，违反 = 审查必报）：
+
+1. **写完文档立即跑 check**（不是"写完代码"）——spec/design/plan 每个文档写完就 `npm run check`：check 秒级，协议前缀误判盘符、文档名不一致、grep 措辞类 warning 全可自拦（文档拖到审查才跑 = 审查兜底，违背"闭环验证先行"）
+2. **适配/改名/删除后 grep 参考源特征词**——复制实现 + 适配（改 env 名/路径）后 `grep -rn "SCREEN_MCP\|NUPHUS\|APPDATA\|mcp_service\|openhand_service\|<参考源特征>" <新模块>/` 应零残留；改名/删除后全仓扫描引用（含 tests/，grep 模式要匹配跨目录相对路径）
+3. **checklist 勾选前逐项实际核对**——plan 收尾勾"已完成"前 git diff 对照验收标准（不是形式勾选）；"AGENTS 同步"勾前看 diff 实际改了哪些节
+4. **三件套对照代码写**——写接口定义/验收标准时先 grep 实际签名（types.ts）再写文档，不凭记忆（spec/design 接口段必须与 types.ts 一致）
+
+完整流程：写完代码后运行 `npm run check` 验证项目结构规范。
 
 ## 完整文档
 

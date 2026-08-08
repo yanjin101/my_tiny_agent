@@ -94,7 +94,7 @@ export interface ResumeOptions {
   instruction?: string;
 }
 
-/** goal 循环参数（官方 POST /api/conversations/{id}/goal，StartGoalRequest——2026-08-07 取证） */
+/** goal 循环参数（官方 POST /api/conversations/{id}/goal，StartGoalRequest——取证） */
 export interface GoalStartOptions {
   /** goal 目标（loop 内审计的 objective） */
   objective: string;
@@ -142,20 +142,20 @@ export type EngineEvent =
       status: string;
       raw_input?: string;
       raw_output?: string;
-      /** 确定性信号透传（2026-08-08）：no_progress 由适配层透传，判定在消费方 ToolStateTracker */
+      /** 确定性信号透传：no_progress 由适配层透传，判定在消费方 ToolStateTracker */
       no_progress?: boolean;
-      /** 错误源标注（2026-08-08 定位修正）：transport（调用层失败）/ tool（返回内容含错） */
+      /** 错误源标注（定位修正）：transport（调用层失败）/ tool（返回内容含错） */
       errorSource?: "transport" | "tool";
       /** transport 层错误的 message（errorSource=transport 时） */
       errorMessage?: string;
     }
-  /** 小脑回复文本（透传，2026-08-08 定位修正——escalate 解析上移消费方） */
+  /** 小脑回复文本（透传，定位修正——escalate 解析上移消费方） */
   | { type: "engine.agent_message"; text: string }
-  /** 工具审批请求（透传，2026-08-08 定位修正——审批决策上移消费方 ToolStateTracker） */
+  /** 工具审批请求（透传，定位修正——审批决策上移消费方 ToolStateTracker） */
   | { type: "engine.request_permission"; tool_call_id: string; tool_name: string; raw_input?: string }
-  /** 工具结果载体（透传，2026-08-08 定位修正——finish 工具 observation 原样 emit，消费方判定） */
+  /** 工具结果载体（透传，定位修正——finish 工具 observation 原样 emit，消费方判定） */
   | { type: "engine.observation"; tool_name: string; text: string }
-  /** 壳会话状态同步（透传，2026-08-08 定位修正——D-T-4 状态同步原样 emit，消费方镜像进 engine.state） */
+  /** 壳会话状态同步（透传，定位修正——D-T-4 状态同步原样 emit，消费方镜像进 engine.state） */
   | { type: "engine.state_update"; status: string; at?: string }
   | { type: "engine.stage_report"; stage: string; result: string; detail?: string; next?: string }
   | { type: "engine.output"; status: "done" | "blocked"; detail?: string };
@@ -196,9 +196,9 @@ export type TransportEvent =
       tool_name: string;
       status: string;
       raw_output?: string;
-      /** 工具服务算好的确定性信号（design D-读写-3）：连续感知内容相同 → no_progress。消费方 ToolStateTracker 消费该判定结果做 STUCK 检测（2026-08-08 定位修正），适配层不重算 */
+      /** 工具服务算好的确定性信号（design D-读写-3）：连续感知内容相同 → no_progress。消费方 ToolStateTracker 消费该判定结果做 STUCK 检测（定位修正），适配层不重算 */
       no_progress?: boolean;
-      /** 错误源标注（2026-08-08 定位修正）：transport（调用层失败）/ tool（返回内容含错）/ 缺省 = 正常 */
+      /** 错误源标注（定位修正）：transport（调用层失败）/ tool（返回内容含错）/ 缺省 = 正常 */
       errorSource?: "transport" | "tool";
       /** transport 层错误的 message（errorSource=transport 时） */
       errorMessage?: string;
@@ -265,7 +265,7 @@ export interface ITransport {
   }): Promise<{ ok: boolean }>;
   /** 订阅被管 agent 事件（ACP session/update 反向推送） */
   onEvent(handler: (event: TransportEvent) => void): void;
-  /** 关闭连接（App 级无状态——只释放连接资源；会话删除由 sessionCancel 负责，2026-08-08 scope 修正） */
+  /** 关闭连接（App 级无状态——只释放连接资源；会话删除由 sessionCancel 负责，scope 修正） */
   close(): Promise<void>;
 }
 

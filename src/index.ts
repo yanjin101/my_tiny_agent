@@ -23,7 +23,7 @@ import { writeFileSync, copyFileSync, existsSync } from "node:fs";
  * 装配工具注册表——状态句柄（Session/Engram/agentId）由 main() 注入（scope 原语：
  * 工具不自探测运行时上下文，状态归属按 per-Session/per-Agent 显式注入）。
  * 注入采用 getter（活引用）：/resume /fork /new 切换容器时底层变量重新赋值，
- * 工具每次 execute 求值当前句柄，始终写当前容器（2026-08-08 code-review 修复：
+ * 工具每次 execute 求值当前句柄，始终写当前容器（code-review 修复：
  * 原值快照注入在容器切换后指向过期对象）。
  */
 function createTools(deps: {

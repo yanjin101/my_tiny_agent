@@ -112,7 +112,7 @@ function parseYaml(text: string): Record<string, unknown> {
 // Profile 加载
 // =============================================================================
 
-// profiles 目录在 src/profiles/（根目录白名单不允许 profiles/ 平级，2026-08-08 内移）
+// profiles 目录在 src/profiles/（根目录白名单不允许 profiles/ 平级，内移）
 const PROFILES_DIR = join(import.meta.dirname, "../profiles");
 const ROLES_DIR = join(PROFILES_DIR, "roles");
 

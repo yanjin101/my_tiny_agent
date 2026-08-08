@@ -20,7 +20,7 @@ import { expandBox, postprocessDet, preprocessDet, type DetBox } from "./detect.
 import { recognizeBatch } from "./recognize.ts";
 import type { OcrBlock } from "./types.ts";
 
-// ── 模型选择：PP-OCRv6_small（默认，2026-08-05 实测拍板 S8）+ v4 回退 ──
+// ── 模型选择：PP-OCRv6_small（默认，实测拍板 S8）+ v4 回退 ──
 // v6 目录结构（PaddleX 官方 ONNX）：PP-OCRv6_small_det_onnx/inference.onnx + inference.yml（内嵌字典）
 // v4 目录结构（nuphus 现成）：ch_PP-OCRv4_det.onnx + ch_PP-OCRv4_rec.onnx + ch_PP-OCR_keys_v1.txt
 export const V6_DET_DIR = "PP-OCRv6_small_det_onnx";
@@ -44,7 +44,7 @@ export interface ModelPaths {
 /**
  * 模型目录解析（不硬编码路径）：
  *   项目根 .mypi/models（v6 部署位，向上找项目根）→ OCR_MODELS_DIR env → APPDATA（nuphus v4 回退）
- * 版本偏好（2026-08-05 根因修复后）：**默认 v6**（PP-OCRv6_small，batch 友好 + 中文实测 ≥ v4）。
+ * 版本偏好（根因修复后）：**默认 v6**（PP-OCRv6_small，batch 友好 + 中文实测 ≥ v4）。
  *   ⚠️ 此前"回退 v4"决策基于 v6 中文全乱码的误判——根因是 parseV6Dict 解析 bug
  *   （YAML `''` 转义未处理 + trim() 吃掉全角空格 U+3000），字典 18708 全错位。
  *   修复后字典与官方 ppocrv6_dict.txt 逐位 100% 一致，v6 中文复原实测 ≥ v4。
@@ -86,7 +86,7 @@ export function resolveModelsDir(cwd = process.cwd()): ModelPaths | null {
 }
 
 /** 解析 v6 inference.yml 内嵌 character_dict（PaddleX 配置，递归提取字符列表）
- *  ⚠️ 2026-08-05 修复：YAML 单引号字符串转义 `''` → `'` 未处理（`- ''''` = 单引号字符，
+ *  ⚠️ 修复：YAML 单引号字符串转义 `''` → `'` 未处理（`- ''''` = 单引号字符，
  *    被错误解析为 `''`），导致字典从第 7 项起全部错位 → v6 中文 CTC 解码全乱码。
  *    修复后与官方 ppocrv6_dict.txt 逐位 100% 一致（18708 字符）。 */
 export function parseV6Dict(ymlContent: string): string[] {

@@ -1,7 +1,7 @@
 // src/ocr/upscale.ts — 移植自参考源 screen-mcp/src/vision/upscale.ts（参考源 = MYPI_REF），逻辑原样
 // =============================================================================
 // mcp_service/mcp_tools/screen-mcp/src/vision/upscale.ts — S10 自动放大纯函数（可单测，无 Win32 依赖）
-// spec S10-③（2026-08-05）：det 低响应/rec 低置信区域 2x 放大重识别。
+// spec S10-③：det 低响应/rec 低置信区域 2x 放大重识别。
 //   屏幕字体矢量渲染，放大后边缘干净（非模糊插值），小字 8px → 16px 检测/识别率显著提升。
 //   仅 scaleRgbaNearest / unionLowConfBox 两个纯函数，截图/推理在 mcp-server.ts 组合。
 // =============================================================================

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Checker, CheckResult, Diagnostic, Severity } from "../types.ts";
 import type { CheckConfig } from "../config.ts";
 
-/** 状态行：> 状态：待实施 / 进行中 / 已完成（可带注释如（2026-08-01）） */
+/** 状态行：> 状态：待实施 / 进行中 / 已完成（可带注释如（YYYY-MM-DD）） */
 const STATUS_RE = /^>\s*状态[:：]\s*(待实施|进行中|已完成)/;
 /** 章节标题：## xxx */
 const SECTION_HEAD_RE = /^##\s+/;
@@ -33,7 +33,7 @@ export interface PlanTicketState {
   acceptanceChecked: number;
   /** 未勾数 */
   acceptanceUnchecked: number;
-  /** 完成 checklist 节是否存在（缺失 = 未遵守模板，2026-08-09 收尾必做程序化） */
+  /** 完成 checklist 节是否存在（缺失 = 未遵守模板，收尾必做程序化） */
   checklistPresent: boolean;
   /** checklist 节内 checkbox 总数 */
   checklistTotal: number;

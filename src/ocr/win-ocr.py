@@ -3,7 +3,7 @@
 # =============================================================================
 # openhand_service/tools/win-ocr.py — Windows 原生 OCR（Windows.Media.Ocr）
 # 用途：screen 工具服务感知的双通道之一——PaddleOCR（nuphus）对英文/数字小字
-#   识别差（2026-08-05 e2e 实测：文件树 13px 文件名错乱），Windows OCR 对系统
+#   识别差（e2e 实测：文件树 13px 文件名错乱），Windows OCR 对系统
 #   字体/英文文件名识别近乎完美（同图实测：md 文件名 100% 正确）。
 #   本脚本：输入图片路径 → 输出 JSON（{ok, lines:[{text,x,y,w,h}], lang, ms}）。
 # 复用 mvp ocr_check.py 管线（winrt 3.x：流→解码→无参 bitmap→recognize_async），

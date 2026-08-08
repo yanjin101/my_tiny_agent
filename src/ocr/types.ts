@@ -50,4 +50,4 @@ export interface WinOcrResult {
 // 注：路径解析（模型目录/venv python）实现处自含（paddle.ts resolveModelsDir /
 //   win-ocr.ts resolveVenvPy + resolveProjectRoot）——env 名 OCR_MODELS_DIR /
 //   OCR_VENV_PY / OCR_PROJECT_ROOT，不在此重复定义（避免 import 时快照导致
-//   实现处调用时读 env 的语义不一致，2026-08-09 审查修正）。
+//   实现处调用时读 env 的语义不一致，审查修正）。

@@ -64,8 +64,8 @@ function runCheck(cwd) {
   // ---- 2. 有代码变更时有 postmortem ----
   const today = new Date();
   const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-  // 兼容两种 audit 命名风格：早期 "2026-08-01-postmortem-xxx.md"（日期在前）与
-  // 近期 "postmortem-2026-08-05-xxx.md"（前缀在后）——startsWith 只能命中前者，
+  // 兼容两种 audit 命名风格：早期 "YYYY-MM-DD-postmortem-xxx.md"（日期在前）与
+  // 近期 "postmortem-YYYY-MM-DD-xxx.md"（前缀在后）——startsWith 只能命中前者，
   // 用 includes 兼容两者，避免今日 audit 存在却被误报"缺少今日后标日"。
   const todayAudits = existsSync(auditsDir)
     ? readdirSync(auditsDir).filter((f) => f.includes(localDate) && f.endsWith(".md"))

@@ -151,7 +151,7 @@ let clientFactory: ClientFactory = (workDir) => createBrainClient(workDir);
 
 /** 注入 client 工厂（测试 mock；真实 = createBrainClient 连壳）。
  *  注入时清空 per-session Map——测试隔离语义：新 factory = 新测试上下文，
- *  避免旧 mock 的 client 残留（模块级 Map 共享，2026-08-09 移植修正）。 */
+ *  避免旧 mock 的 client 残留（模块级 Map 共享，移植修正）。 */
 export function setClientFactory(factory: ClientFactory | null): void {
   clientFactory = factory ?? ((workDir: string) => createBrainClient(workDir));
   brainClients.clear();

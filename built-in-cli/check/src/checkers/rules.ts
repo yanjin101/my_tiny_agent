@@ -7,8 +7,8 @@
 //   - file-naming   : 指定目录下文件命名匹配正则（R2）
 //   - no-todo       : 文档无 TODO/FIXME 残留（R6，可排除目录）
 //   - doc-header    : 文档头部（创建日期+场景），复用 doc-completeness 逻辑（R4）
-//   - skill-name    : skill 目录 SKILL.md 的 frontmatter name 合规（小写字母/数字/连字符）且匹配文件夹名（对齐 kimi code 规范，2026-08-05）
-//   - module-three-files : 模块目录三件套定位（README=外部认知 / agent.md=自我认知 / SKILL=方法论，2026-08-07）——SKILL 可为 SKILL.md 或 skills 目录
+//   - skill-name    : skill 目录 SKILL.md 的 frontmatter name 合规（小写字母/数字/连字符）且匹配文件夹名（对齐 kimi code 规范）
+//   - module-three-files : 模块目录三件套定位（README=外部认知 / agent.md=自我认知 / SKILL=方法论）——SKILL 可为 SKILL.md 或 skills 目录
 // =============================================================================
 
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";

@@ -79,7 +79,9 @@ export async function runCli(args: string[], options: CliOptions): Promise<CliRe
   const cmd = args[0] ?? "help";
 
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
-    return ok(buildHelpData([...buildRegistry(options).values()], options));
+    // help --json = 顶层 CLIHelpResponse（scanner.ts 顶层 JSON.parse 直接消费，不走 ok() 包裹——04 三审 🔴-1 修正）
+    const help = buildHelpData([...buildRegistry(options).values()], options);
+    return { exitCode: 0, out: JSON.stringify(help, null, 2) + "\n" };
   }
 
   const registry = buildRegistry(options);
@@ -92,7 +94,12 @@ export async function runCli(args: string[], options: CliOptions): Promise<CliRe
     const { positionals, flags } = parseArgs(args.slice(1));
     const client = makeClient(options);
     const ctx = { positionals, flags, client, log };
-    return await entry.handler(ctx);
+    try {
+      return await entry.handler(ctx);
+    } finally {
+      // client 是 call 级：命令完成即释放 transport 连接（WS keep-alive 否则挂住进程——04 三审 🔴-2）
+      await client.close();
+    }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     const code =

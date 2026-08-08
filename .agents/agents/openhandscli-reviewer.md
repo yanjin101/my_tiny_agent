@@ -39,6 +39,8 @@ tools:
 - status 命令曾漏写（15 命令数断言捕获——lifecycle 6+judgment 4+goal 3 缺 status）
 - help 特判命中 "if (cmd ===" 与验收标准"无命中"字面冲突（验收措辞已豁免 help 别名）
 - 参考源 help 契约 params 键带 -- 与项目 scanner 契约不兼容（04 spec 决策表 #7 已登记）
+- **help --json 必须顶层输出**（scanner.ts 顶层 JSON.parse as CLIHelpResponse，无 ok() 包裹——04 三审 🔴-1，测试按包裹断言曾固化错误实现）
+- **命令结束必须 close transport**（OpenHandsClient.close() 只关连接不改状态；WS keep-alive 否则进程挂起——04 三审 🔴-2，main.ts 只 set exitCode 不强制退出）
 
 ## 输出
 

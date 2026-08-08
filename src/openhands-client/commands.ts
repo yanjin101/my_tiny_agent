@@ -383,6 +383,15 @@ export class OpenHandsClient {
     return next;
   }
 
+  /**
+   * close：只释放 transport 连接资源（不改状态——区别于 cleanup）。
+   * client 是 call 级（每次命令新建），命令完成后调用，释放 WS 等连接，
+   * 否则 Node 事件循环被 keep-alive 挂住、进程不退出（04 新脑子审查 🔴-2 实证）。
+   */
+  async close(): Promise<void> {
+    await this.transport.close();
+  }
+
   /** status：读快照（无副作用，对齐 OpenHands 读语义——不隐式创建会话） */
   status(): StateSnapshot {
     return this.state.get();

@@ -36,6 +36,7 @@ tools:
 - errorSource="transport" 是预留死路径（真实 transport 调用层失败走 throw 不进事件流）
 - observation/state_update 曾静默丢弃（已修：透传 engine 事件）
 - types.ts 注释需与定位同步（"消费方 ToolStateTracker 判定"非"适配层 Effect"）
+- close() 只关连接不改状态（区别于 cleanup——cleanup 会 sessionCancel + 状态重置 IDLE；close 供 call 级 client 命令完成后释放 WS，04 三审 🔴-2 新增）
 
 ## 输出
 

@@ -36,6 +36,7 @@
 8. **💭 落盘项**（不阻塞）：CommandError 命名混淆（03 `ERR_OPENHANDS_CLI_COMMAND` 应为 CLIENT，04 透传共享前缀）、bin.js shell 注入面（与 mytiny 同款，全局评估）、`--json` 非字符串值 String() 静默转换、positionals[0].startsWith("--") 边缘误判、makeClient 恒传 workflowRef:null 误导、buildRegistry 构建两次（微性能）。
 9. **二轮重审补充（2026-08-09，agent-7）**：spec 成功标准未同步 plan 措辞（处置半落地，已修）；help schema 全命令缺 required（goal/navigate 实际必填但契约声明可选，scanner 可能缺参调用——已补 required + 测试断言）；design "if (cmd === 全在注册表"声明不实（已同步）。
 10. **二轮重审落盘项**（不阻塞）：`--max-iterations ""` 空串 → `Number("")=0` 通过 NaN 校验（应限定正整数，后续修）；测试缺口未登记（OPENHANDS_BASE_URL → OpenHandsTransport 分支测试、位置参数与 --flag 混合顺序测试——后续补）。
+11. **三审（新脑子 agent-8，2026-08-09）——resume 两轮漏掉的 2 个 🔴**（实证"每次 new"机制）：① help --json 被 `ok()` 包裹，scanner 顶层解析拿不到 cli/base_dir/commands（测试按包裹断言固化了错误实现）——已修：help 特判顶层输出 + 测试改顶层断言；② makeClient 每次 new transport 建 WS 连接，命令结束不 close，`OPENHANDS_BASE_URL` 生产接入进程挂起（agent-8 实测 WS keep-alive 阻止退出）——已修：OpenHandsClient 加独立 `close()`（只关连接不改状态）+ runCli finally close。教训：**resume 实例带"审过"预设会漏检；重审/每轮审查用 new 实例（读 reviewer 注入知识）**——已固化进 develop-workflow skill（2026-08-09 拍板）。
 
 ## 改进措施
 

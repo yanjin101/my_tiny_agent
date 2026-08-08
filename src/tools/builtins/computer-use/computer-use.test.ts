@@ -11,21 +11,12 @@ import { computerUseTool } from "./computer-use.ts";
 export async function run() {
   let passed = 0;
   let failed = 0;
-  const tests: Promise<void>[] = [];
+  // 只注册不执行（fn 在末尾顺序 await——不能 test() 内 Promise.resolve().then(fn) 立即入队，
+  // 否则多个测试的 fn 在微任务队列交错执行，共享 globalThis.fetch mock 的 restore 竞态残留。
+  // 2026-08-08 serve 测试暴露：其后依赖真实 fetch 的测试全挂——responses 空 shift → undefined）
+  const tests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
   const test = (name: string, fn: () => void | Promise<void>) => {
-    tests.push(
-      Promise.resolve()
-        .then(fn)
-        .then(
-          () => {
-            passed++;
-          },
-          (e) => {
-            console.error(`  ❌ ${name}: ${(e as Error).message}`);
-            failed++;
-          },
-        ),
-    );
+    tests.push({ name, fn });
   };
 
   console.log("\n📦 tools/builtins/computer-use");
@@ -104,7 +95,16 @@ export async function run() {
     }
   });
 
-  await Promise.all(tests);
+  // 顺序执行（真正串行：逐测试 await，mockFetch→execute→restore 完整闭环后才进下一个）
+  for (const { name, fn } of tests) {
+    try {
+      await fn();
+      passed++;
+    } catch (e) {
+      console.error(`  ❌ ${name}: ${(e as Error).message}`);
+      failed++;
+    }
+  }
   console.log(`  computer-use tool: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }

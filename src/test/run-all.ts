@@ -55,6 +55,10 @@ async function runAll() {
   const openhandsCliTest = await import("../openhands-cli/openhands-cli.test.ts");
   await openhandsCliTest.run();
 
+  // openhands-serve 大脑介入通道测试（第二个消费方，05 移植）
+  const openhandsServeTest = await import("../openhands-serve/serve.test.ts");
+  await openhandsServeTest.run();
+
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
   await treeTest.run();

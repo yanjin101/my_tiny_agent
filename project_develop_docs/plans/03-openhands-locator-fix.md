@@ -1,6 +1,6 @@
 # Plan: 03-openhands-locator-fix — openhands-client 定位修正（适配层薄 + 小脑 call 级 + 工具状态文件化）
 
-> 状态：进行中（2026-08-08 认领——文档三件套已定稿，待实施代码改造）
+> 状态：已完成（2026-08-08 全部验收标准达成；对抗式审查 2🔴+8🟡 已处置）
 > 创建日期: 2026-08-08 03:35
 > 场景: 02 核心骨架移植完成后，用户定位校准（2026-08-08 拍板）：openhands-client 是**纯适配层**（判定权在消费方）；小脑 = **一次性执行器**（call 级，不跨 run 复用会话）；工具状态 = **工具自身持久化文件**（Agent 级分区，模式 = 大脑 goal_memory/pitfalls）。本 plan 实施这一定位修正。
 > 关联 spec: `project_develop_docs/specs/modules/openhands-client.md`（核心决策已更新）
@@ -48,13 +48,13 @@
 
 ## 验收标准（可验证）
 
-- [ ] 会话管理：`run` 不再复用 session_id（测试断言：两次 run 产生不同会话；`sessionNew` 每次调用）
-- [ ] 判定上移：`commands.ts` 无 `no_progress`/`request_permission`/`escalate` 的**判定逻辑**（grep 可验证：`trackNoProgress`/`handleRequestPermission` 判定分支删除；事件原样 emit）
-- [ ] 错误源标注：`tool_call_terminal` 含 `errorSource` 字段（types.ts）；调用层失败（transport）与返回内容错误（tool）判定分流测试通过
-- [ ] 消费方判定层：`ToolStateTracker` 实现 no_progress 计数 / errHits / 审批决策 / escalate 解析 + 测试
-- [ ] 工具状态文件：`{root}/.mypi/tools/<tool>/` 写入 state.json + pitfalls.md（Agent 级分区，跨 session 存活测试）
-- [ ] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全绿
-- [ ] 文档三件套时序合规（spec ≤ design ≤ plan）
+- [x] 会话管理：`run` 不再复用 session_id（测试断言：两次 run 产生不同会话；`sessionNew` 每次调用）
+- [x] 判定上移：`commands.ts` 无 `no_progress`/`request_permission`/`escalate` 的**判定逻辑**（grep 可验证：`trackNoProgress`/`handleRequestPermission` 判定分支删除；事件原样 emit）
+- [x] 错误源标注：`tool_call_terminal` 含 `errorSource` 字段（types.ts）；调用层失败（transport）与返回内容错误（tool）判定分流测试通过
+- [x] 消费方判定层：`ToolStateTracker` 实现 no_progress 计数 / errHits / 审批决策 / escalate 解析 + 测试
+- [x] 工具状态文件：`{root}/.mypi/tools/<tool>/` 写入 state.json + pitfalls.md（Agent 级分区，跨 session 存活测试）
+- [x] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全绿
+- [x] 文档三件套时序合规（spec ≤ design ≤ plan）
 
 ## 前置条件
 

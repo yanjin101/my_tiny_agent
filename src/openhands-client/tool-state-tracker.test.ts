@@ -42,6 +42,25 @@ export async function run() {
     return { dir, clientDir, toolsDir, t, client };
   }
 
+  test("工具状态文件：跨 session 存活（两次实例化仍读到状态，Agent 级分区核心语义）", () => {
+    const { dir, toolsDir } = setup();
+    try {
+      // 第一次"会话"：写状态
+      const store1 = new ToolStateStore(toolsDir);
+      const st1 = store1.read("screen_perceive");
+      st1.noProgressStreak = 2;
+      st1.lastStatus = "success";
+      store1.write(st1);
+      // 第二次"会话"（新实例，模拟会话销毁后重建）：仍读到状态——工具状态不随 session 销毁
+      const store2 = new ToolStateStore(toolsDir);
+      const st2 = store2.read("screen_perceive");
+      assert.equal(st2.noProgressStreak, 2, "跨实例保留 noProgressStreak");
+      assert.equal(st2.lastStatus, "success", "跨实例保留 lastStatus");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("工具状态文件：读写 + 自动建目录（Agent 级分区）", () => {
     const { dir, toolsDir } = setup();
     try {

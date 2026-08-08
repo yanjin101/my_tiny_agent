@@ -107,6 +107,16 @@ Spec → Design → Plan → Implement → Review → Verify
 - **结果处置**：🔴 必须修（验收前）；🟡/💭 落盘 audits/ 追踪；审查结论写入 03 式审查报告（audits/）
 - **依据**：2026-08-08 03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中
 
+### Agent 职责路由（模块级审查专家）
+
+**审查专家按模块划分**（目录即信息：`.agents/agents/{模块}-reviewer.md` + `{模块}-doc-reviewer.md`）——审查知识（模块 spec 决策表/已知坑/scope 原语）**固化在 agent 文件正文**，主 agent 每次只需一句"审查 X 模块的改动"，不重复传审查知识（节省主上下文）；审查过程在 sub-agent 独立上下文（不回流）。
+
+- **代码审查** → `{模块}-reviewer`（如 `openhandsclient-reviewer`，已建）；对照该模块 spec 决策表逐条验证
+- **文档/流程审查** → `{模块}-doc-reviewer`（如 `openhandsclient-doc-reviewer`，已建）；审 plan ticket/baseline/文档规范/git 治理
+- **新模块开发** → 建新模块级 reviewer 文件（复制现有模块模板，改模块上下文：spec 决策表 + 已知坑）；通用审查方法论各文件重复抄（磁盘成本忽略，换来自包含）
+- **实例记忆** → 同一模块连续开发可 resume 上次审查实例（记忆连续）；不写进 agent 文件（实例 id 会话级会失效）
+- **workflow 只承载规则**（何时选/建哪个 agent），**不承载映射**（哪模块用哪个 agent id——模块在演进，映射动态决定）
+
 ## 闭环验证（最重要）
 
 每个功能完成时，**用代码验证代码**：

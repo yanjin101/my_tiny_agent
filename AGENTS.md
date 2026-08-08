@@ -121,11 +121,12 @@ my_tiny_agent/
 │   ├── dev-workflows/     开发工作流定义
 │   └── devlogs/           开发踩坑记录
 ├── built-in-cli/           ← 内置 CLI 工具集（CLI Harness 标准）
-│   └── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
-│       ├── package.json       独立包（@mypi/check）
-│       ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
-│       ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
-│       └── src/               types / config / runner / checkers / formats
+│   ├── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
+│   │   ├── package.json       独立包（@mypi/check）
+│   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
+│   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
+│   │   └── src/               types / config / runner / checkers / formats
+│   └── verify-cli/         ← 可移植 CLI help --json 契约校验器（零依赖，2026-08-09 新增；verify:cli 步骤）
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
 │   ├── index.ts            装配/入口（memory 恢复 → createTools(注入) → Agent → TUI → hooks）
 │   ├── agent.ts            Agent React Loop

@@ -17,7 +17,6 @@ import { join } from "node:path";
 import { createOpenHandsClient } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
 import type { OpenHandsClient } from "../openhands-client/index.ts";
-import { configureShellGuardrail } from "../openhands-client/shell-guardrail.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { jsonSchemaToZodShape } from "./http-mcp.ts";
@@ -189,15 +188,8 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
       // 返回 id 与 Map key 一致（fallback 时间戳 key 也返回给调用方——observe/intervene/result 传回可查）
       const sessionId = rawId.length > 0 ? rawId : `e2e-${Date.now().toString(36)}`;
       brainClients.set(sessionId, client); // per-session keyed
-      // 壳侧 self-discipline 约束（尽力而为）：confirmation_policy + security_analyzer——
-      // 大脑 built-in 工具（bash/read/write）工具面白名单管不到，唯一约束路径 = 壳 permission 层。
-      // 配置失败记日志不阻断 spawn（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）。
-      try {
-        const sg = await configureShellGuardrail(client, sessionId);
-        process.stderr.write(`[e2e-mcp] shell-guardrail 约束已下发: ${sg.policy}\n`);
-      } catch (e) {
-        process.stderr.write(`[e2e-mcp] shell-guardrail 约束下发失败（尽力而为，不阻断）: ${(e as Error).message}\n`);
-      }
+      // 壳侧约束（已归档——ACP 形态不消费壳确认链，见 audits/ shell-self-discipline-review；
+      // ACP 形态约束 built-in 走壳 request_permission hook，见 plans/13-acp-hook）
       return { session_id: sessionId, instruction_ok: instruction.length > 0 };
     }
     case "e2e_observe": {

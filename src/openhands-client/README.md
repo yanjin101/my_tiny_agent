@@ -24,7 +24,8 @@ src/openhands-client/
 ├── events.ts             ← EventBus（engine.* + Signal 双通道，订阅者异常隔离）
 ├── approval.ts           ← ApprovalPolicy（消费方可复用审批策略组件，不从门面导出；decide async + guardrail riskProvider 接入，2026-08-09）
 ├── guardrail.ts          ← GuardrailAnalyzer（self-discipline：独立 guardrail LLM 审动作 + parseRisk 防注入，2026-08-09 移植 ToolShield 模式）
-├── shell-guardrail.ts    ← 壳侧约束配置器（REST 下发 confirmation_policy + security_analyzer 到 agent-server，2026-08-09 延续 self-discipline）
+├── acp-hook.ts           ← ACP 审批 hook（guardrail 判定纯函数 + monkey-patch 指令，2026-08-09）
+├── shell-guardrail.ts    ← ⚠️ 已归档 2026-08-09（ACP 形态不消费壳确认链，无消费方）——代码移 project_develop_docs/archive/shell-guardrail-2026-08-09/，见"壳侧约束下发"节
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
 ├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
 ├── commands.ts           ← OpenHandsClient（命令 + 事件透传 + escalate/notifyStuck 状态转换命令）
@@ -40,7 +41,8 @@ src/openhands-client/
 - `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— 消费方判定器（no_progress 计数 → onStuck / escalate 解析 → onEscalate / 审批决策）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
 - `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— guardrail LLM 布局保护审批器（self-discipline，见下节）
-- `configureShellGuardrail` / `buildShellGuardrailConfig` —— 壳侧约束配置器（REST 下发 confirmation_policy + security_analyzer 到 agent-server，见"壳侧约束下发"节）
+- `guardrailDecision` / `acpHookPatchCode` / `LAYOUT_GUARD_PATTERNS` —— ACP 审批 hook（壳 request_permission 注入 guardrail 判定，见"acp-hook"节）
+- `configureShellGuardrail` / `buildShellGuardrailConfig` —— ⚠️ 已归档 2026-08-09（代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`，见"壳侧约束下发"节——仅文档结论保留）
 - `ITransport` —— 可插拔后端（InMemory 骨架 / OpenHandsTransport 真实壳，App 级复用）
 
 ## guardrail 布局保护审批（self-discipline）
@@ -73,7 +75,31 @@ const decision = await policy.decide("screen_window_move", {
 
 详细设计：spec `project_develop_docs/specs/modules/self-discipline.md` / design `project_develop_docs/designs/self-discipline.md` / plan `project_develop_docs/plans/11-self-discipline.md`
 
+## acp-hook（ACP 审批 hook——壳 request_permission 注入 guardrail 判定）
+
+**定位**：约束大脑（kimi ACP 子进程）的 built-in 工具（bash/read）。shell-guardrail（已归档）对 ACP 形态零效果（built-in 在子进程内执行，壳确认链拦不住）——正确的 hook 注入点 = **壳 `ACPAgent.request_permission` 回调（acp_agent.py:1410，决策端，当前 auto-approve）**。本模块把它替换为 guardrail 判定：**布局保护命中 → reject；正常 → 调原方法放行**。hook 语义 = **每次工具执行前程序化判定**（确定性规则，非主 agent/LLM 自觉，参考源 = MYPI_REF）。
+
+**机制**：
+- `guardrailDecision(toolCall, layoutPatterns?)` —— 纯函数：tool 名 + args 拼接后逐一匹配布局保护正则，命中返回 `${desc}（${id}）`（reject 理由），未命中返回 `null`（放行）；正则编译失败跳过（不抛）；大小写敏感（对齐归档——`SetWindowPos`/`MoveWindow` 是精确 API 名）
+- `LAYOUT_GUARD_PATTERNS` —— 布局保护模式 4 条（复用归档 shell-guardrail：`screen_window_move` / `screen_layout_windows` / `SetWindowPos|MoveWindow` / `brain-dashboard`）
+- `acpHookPatchCode(opts?)` —— **monkey-patch 指令字符串**（Python 代码，纯定义不注入运行时）：`exec` 该字符串 → 替换 `ACPAgent.request_permission`（签名 `self/options/session_id/tool_call/**kwargs` 对齐壳）；命中 → 返回 `RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))`（**ACP 协议 outcome ∈ {selected, cancelled}，无 rejected**——09 审查 🔴-1；从 acp.schema 导入，壳类型导入失败 → dict 兜底）；否则 `await _orig(...)`。**可开关**：env `ACP_HOOK_ENABLED`（默认 true；false = 恢复壳原生 auto-approve）。**幂等**（`_acp_hook_patched` 标记防重复叠加）；patch/判定失败记日志不阻断（hook bug 不误伤正常工具）
+
+**patch 注入说明**（后续端到端步骤，本模块不注入）：agent-server 启动处（`__main__.py` 或 api.py create_app 前）`exec(acpHookPatchCode())` 或写入文件后 import。不改 openhands-sdk 源码（monkey-patch 运行时覆盖）。
+
+```typescript
+import { guardrailDecision, acpHookPatchCode } from "./acp-hook.ts";
+
+guardrailDecision({ tool: "screen_window_move" });
+// → "移动窗口（布局破坏）（layout-move）"（命中 → reject）
+guardrailDecision({ tool: "bash", args: "echo hello" });
+// → null（正常 → 放行）
+
+acpHookPatchCode(); // Python monkey-patch 代码字符串（给 agent-server 启动注入）
+```
+
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）
+
+> **⚠️ 已归档 2026-08-09**：ACP 形态不消费壳确认链（🔴-1）——大脑会话 = agent_kind:"acp"（kimi 子进程），built-in 工具在子进程内执行，壳拦不住，**对 ACP 形态零效果**。无消费方，代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`（e2e_spawn 集成点已移除）。本节约为**双形态文档结论**保留作参考：ACP 形态无效（本模块）/ 壳 sdk 类型有效（`ITransport.post` 桥保留，未来 ACP hook 可能复用）。
 
 **定位**：端到端闭环中，大脑 built-in 工具（bash/read/write）**工具面白名单管不到**（白名单只约束自定义 MCP）——唯一约束路径 = 壳（agent-server）的 **permission 层**。本模块经壳 REST 端点设置 `confirmation_policy` + `security_analyzer`，把约束下发到大脑会话。审批语义归壳 confirmation 链（非主 agent），主 agent 只观测（参考源 = MYPI_REF）。
 
@@ -86,7 +112,7 @@ const decision = await policy.decide("screen_window_move", {
 **机制**：
 - `buildShellGuardrailConfig(opts)` —— 纯函数组装壳侧配置：默认 threshold `HIGH` + confirm_unknown `true`（保守）；high_patterns = 壳默认 10 + 布局 4（`DEFAULT_LAYOUT_GUARD_PATTERNS`）
 - `configureShellGuardrail(client, conversationId, opts)` —— POST 两个端点；`client.post` 由消费方注入（mock 可测；真实 = `OpenHandsClient.post` 透传 `OpenHandsTransport.request`）；enabled 开关 env `SHELL_GUARDRAIL_ENABLED`（默认 true，`"false"` 跳过返回 `configured:false`）；**配置失败抛 `ERR_SHELL_GUARDRAIL_CONFIG`（不静默）**
-- **集成**（e2e-mcp 的 e2e_spawn）：建大脑会话成功后自动下发；**失败记日志不阻断 spawn**（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）
+- ~~集成（e2e-mcp 的 e2e_spawn）~~ **已移除（2026-08-09 归档）**——ACP 形态不消费壳确认链，下发无意义；原语义为"建大脑会话成功后自动下发；**失败记日志不阻断 spawn**（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）"
 
 ```typescript
 const res = await configureShellGuardrail(client, sessionId);

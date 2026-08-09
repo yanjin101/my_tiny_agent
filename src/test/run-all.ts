@@ -47,8 +47,8 @@ async function runAll() {
     await runOnly("transport-openhands", "../openhands-client/transport-openhands.test.ts", "run");
     await runOnly("tool-state-tracker", "../openhands-client/tool-state-tracker.test.ts", "run");
     await runOnly("guardrail", "../openhands-client/guardrail.test.ts", "run");
-    await runOnly("shell-guardrail", "../openhands-client/shell-guardrail.test.ts", "run");
     await runOnly("approval", "../openhands-client/approval.test.ts", "run");
+    await runOnly("acp-hook", "../openhands-client/acp-hook.test.ts", "run");
     await runOnly("openhands-cli", "../openhands-cli/openhands-cli.test.ts", "run");
     await runOnly("openhands-serve", "../openhands-serve/serve.test.ts", "run");
     await runOnly("brain-link", "../openhands-tools/brain-link.test.ts", "run");
@@ -108,10 +108,10 @@ async function runAll() {
   await toolStateTrackerTest.run();
   const guardrailTest = await import("../openhands-client/guardrail.test.ts");
   await guardrailTest.run();
-  const shellGuardrailTest = await import("../openhands-client/shell-guardrail.test.ts");
-  await shellGuardrailTest.run();
   const approvalTest = await import("../openhands-client/approval.test.ts");
   await approvalTest.run();
+  const acpHookTest = await import("../openhands-client/acp-hook.test.ts");
+  await acpHookTest.run();
 
   // openhands-cli 控制面 CLI 测试（首个消费方，04 移植）
   const openhandsCliTest = await import("../openhands-cli/openhands-cli.test.ts");

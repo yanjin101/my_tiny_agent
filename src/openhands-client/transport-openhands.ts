@@ -263,7 +263,7 @@ export class OpenHandsTransport implements ITransport {
     return { ok: true };
   }
 
-  /** 通用 POST（配置类端点桥——shell-guardrail 的 confirmation_policy / security_analyzer；复用 request 的响应解析/错误语义） */
+  /** 通用 POST（配置类端点桥，如 confirmation_policy / security_analyzer；复用 request 的响应解析/错误语义） */
   async post(path: string, body?: unknown): Promise<unknown> {
     return this.request("POST", path, body);
   }

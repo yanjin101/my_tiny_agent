@@ -14,18 +14,15 @@ import { strict as assert } from "node:assert";
 import { handleCall, setClientFactory, TOOLS } from "./e2e-mcp.ts";
 import type { OpenHandsClient } from "../openhands-client/index.ts";
 
-/** mock OpenHandsClient（记录调用）；factory 捕获 workDir（clientFactory(workDir) 注入）；
- *  failPost=true 时 post 抛错（模拟壳侧约束下发失败——验证 spawn 不阻断） */
-function makeMockClient(opts: { failPost?: boolean } = {}): {
+/** mock OpenHandsClient（记录调用）；factory 捕获 workDir（clientFactory(workDir) 注入） */
+function makeMockClient(): {
   client: OpenHandsClient;
   calls: string[];
-  posts: Array<{ path: string; body: unknown }>;
   lastGoalObjective: string;
   lastWorkDir: string;
   factory: (workDir: string) => OpenHandsClient;
 } {
   const calls: string[] = [];
-  const posts: Array<{ path: string; body: unknown }> = [];
   let lastGoalObjective = "";
   let lastWorkDir = "";
   const client = {
@@ -41,16 +38,10 @@ function makeMockClient(opts: { failPost?: boolean } = {}): {
     resume: async () => ({ status: "ok" }),
     finish: async () => ({ status: "ok" }),
     result: async () => ({ response: '{"errHits":[]}' }),
-    post: async (path: string, body: unknown) => {
-      posts.push({ path, body });
-      if (opts.failPost) throw new Error("mock shell-guardrail post failed");
-      return {};
-    },
   } as unknown as OpenHandsClient;
   return {
     client,
     calls,
-    posts,
     get lastGoalObjective() { return lastGoalObjective; },
     factory: (workDir: string) => { lastWorkDir = workDir; return client; },
     get lastWorkDir() { return lastWorkDir; },
@@ -58,8 +49,6 @@ function makeMockClient(opts: { failPost?: boolean } = {}): {
 }
 
 export async function run() {
-  // e2e_spawn 会读 SHELL_GUARDRAIL_ENABLED（默认 true）——测试断言约束下发，先清外部 env 保证确定性
-  delete process.env.SHELL_GUARDRAIL_ENABLED;
   let passed = 0;
   let failed = 0;
   const tests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
@@ -106,38 +95,6 @@ export async function run() {
       () => handleCall("e2e_spawn", {}),
       /goal 与 acceptance 必填/,
     );
-  });
-
-  test("e2e_spawn → 自动下发壳侧 shell-guardrail（client.post confirmation_policy + security_analyzer）", async () => {
-    const mock = makeMockClient();
-    setClientFactory(mock.factory);
-    const data = await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" }) as Record<string, unknown>;
-    assert.equal(data.session_id, "mock-brain-1", "spawn 正常返回");
-    const policyPost = mock.posts.find((p) => p.path.includes("/api/conversations/mock-brain-1/confirmation_policy"));
-    const analyzerPost = mock.posts.find((p) => p.path.includes("/api/conversations/mock-brain-1/security_analyzer"));
-    assert.ok(policyPost, "confirmation_policy 已 POST（壳侧约束下发）");
-    assert.ok(analyzerPost, "security_analyzer 已 POST（壳侧约束下发）");
-    assert.deepEqual(
-      (policyPost!.body as { policy: Record<string, unknown> }).policy.kind,
-      "ConfirmRisky",
-      "policy kind = ConfirmRisky",
-    );
-    assert.equal(
-      (analyzerPost!.body as { security_analyzer: { kind?: string } }).security_analyzer.kind,
-      "PatternSecurityAnalyzer",
-      "security_analyzer kind = 壳已注册 PatternSecurityAnalyzer",
-    );
-    const highPatterns = (analyzerPost!.body as { security_analyzer: { high_patterns?: Array<[string, string, string]> } }).security_analyzer.high_patterns;
-    assert.ok(highPatterns && highPatterns.length >= 4, "high_patterns 布局保护规则注入（≥4 条）");
-    assert.ok(highPatterns!.some(([re]) => /screen_window_move/.test(re)), "覆盖窗口移动模式");
-  });
-
-  test("e2e_spawn → 壳侧约束下发失败不阻断 spawn（尽力而为，闭环照常起）", async () => {
-    const mock = makeMockClient({ failPost: true });
-    setClientFactory(mock.factory);
-    const data = await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" }) as Record<string, unknown>;
-    assert.equal(data.session_id, "mock-brain-1", "约束失败不阻断——大脑会话已建，闭环继续");
-    assert.ok(mock.calls.includes("goalStart"), "goalStart 正常（约束在 goalStart 之后，尽力而为）");
   });
 
   test("e2e_observe → client.status 快照", async () => {

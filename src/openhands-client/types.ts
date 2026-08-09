@@ -265,7 +265,7 @@ export interface ITransport {
   }): Promise<{ ok: boolean }>;
   /** 订阅被管 agent 事件（ACP session/update 反向推送） */
   onEvent(handler: (event: TransportEvent) => void): void;
-  /** 通用 POST（配置类端点桥，如 confirmation_policy / security_analyzer——shell-guardrail 用；成功返回解析后的 JSON） */
+  /** 通用 POST（配置类端点桥，如 confirmation_policy / security_analyzer；成功返回解析后的 JSON） */
   post(path: string, body?: unknown): Promise<unknown>;
   /** 关闭连接（App 级无状态——只释放连接资源；会话删除由 sessionCancel 负责，scope 修正） */
   close(): Promise<void>;

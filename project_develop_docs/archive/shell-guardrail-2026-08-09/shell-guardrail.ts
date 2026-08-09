@@ -1,3 +1,4 @@
+// 已归档 2026-08-09：ACP 形态不消费壳确认链（🔴-1），无消费方；文档结论见 specs/modules/shell-self-discipline.md
 // =============================================================================
 // shell-guardrail.ts — 壳侧 self-discipline 约束配置器（REST 端点设置）
 // 延续 self-discipline（11）：主 agent 只观测（参考源 = MYPI_REF）。

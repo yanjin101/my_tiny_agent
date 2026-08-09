@@ -69,7 +69,8 @@ project_develop_docs/      → (文档目录，非源码架构)
 | agent 核心（01 移植） | `agent-core-port.md` | 已完成（2026-08-08） | `src/` |
 | OpenHands 消费层（02/03） | `openhands-client.md` | 已完成（2026-08-08 定位修正：适配层薄 + 小脑 call 级 + 工具状态文件化） | `src/openhands-client/` |
 | self-discipline 布局保护审批 | `self-discipline.md` | 已完成（2026-08-09 guardrail LLM 审大脑动作，LOW 放行 / 越界 escalate，主 agent 只观测） | `src/openhands-client/guardrail.ts` + `approval.ts` |
-| shell-self-discipline 壳侧约束 | `shell-self-discipline.md` | 已完成（2026-08-09 REST 下发 confirmation_policy + security_analyzer 到 agent-server；⚠️ ACP 会话不消费确认链——配置可写但零效果，端到端约束需改壳） | `src/openhands-client/shell-guardrail.ts` |
+| shell-self-discipline 壳侧约束 | `shell-self-discipline.md` | 已完成（2026-08-09 REST 下发 confirmation_policy + security_analyzer；⚠️ **已归档**——ACP 形态不消费壳确认链，对壳 sdk 类型会话有效；代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`，文档保留双形态结论） | `project_develop_docs/archive/shell-guardrail-2026-08-09/` |
+| acp-hook（ACP 审批 hook） | `acp-hook.md` | 实施中（2026-08-09 定义完成：guardrail 判定 + monkey-patch 指令；端到端注入 agent-server 待后续） | `src/openhands-client/acp-hook.ts` |
 | OpenHands 控制面 CLI（04） | `openhands-cli.md` | 已完成（2026-08-08 首个消费方：注册表分发 + --flag/--json 双输入） | `src/openhands-cli/` |
 | 大脑介入通道 serve（05） | `openhands-serve.md` | 已完成（2026-08-08 第二个消费方：status/events 长轮询/command 注册表） | `src/openhands-serve/` |
 | cu_*/e2e_* 工具面（06） | `openhands-tools.md` | 已完成（2026-08-09 第三个消费方：MCP server 形态，cu_* 控制小脑 + e2e_* 观测闭环，不注册） | `src/openhands-tools/` |

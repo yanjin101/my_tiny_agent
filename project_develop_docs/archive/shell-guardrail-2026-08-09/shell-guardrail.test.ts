@@ -1,3 +1,4 @@
+// 已归档 2026-08-09：ACP 形态不消费壳确认链（🔴-1），无消费方；文档结论见 specs/modules/shell-self-discipline.md
 // =============================================================================
 // 测试：壳侧 self-discipline 约束配置器（shell-guardrail，延续 11-self-discipline）
 // 覆盖：

@@ -397,7 +397,7 @@ export class OpenHandsClient {
     return this.state.get();
   }
 
-  /** 通用 POST 透传（配置类端点桥——shell-guardrail 的 confirmation_policy / security_analyzer；不触及状态机） */
+  /** 通用 POST 透传（配置类端点桥，如 confirmation_policy / security_analyzer；不触及状态机） */
   async post(path: string, body?: unknown): Promise<unknown> {
     return this.transport.post(path, body);
   }

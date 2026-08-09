@@ -6,7 +6,7 @@
 
 ## 目标终态
 
-`src/openhands-client/shell-guardrail.ts` 是壳侧约束配置器：e2e_spawn 建大脑会话后自动经 REST 设置 confirmation_policy（ConfirmRisky）+ security_analyzer（PatternSecurityAnalyzer，high_patterns = 壳默认 10 + 布局 4）。**⚠️ 实测边界（🔴-1）**：配置可真实下发写入壳状态，但 **ACP 会话不消费壳确认链**（kimi 子进程内执行 built-in 工具，壳拦不住）——**对 ACP 形态零效果**；约束 built-in 端到端生效需改壳或走 kimi ACP 侧（超本模块范围）。本模块定位 = 配置器（REST 下发正确、写入可查），审批语义归壳 confirmation 链（非主 agent）。
+`src/openhands-client/shell-guardrail.ts` 是壳侧约束配置器：e2e_spawn 建大脑会话后自动经 REST 设置 confirmation_policy（ConfirmRisky）+ security_analyzer（PatternSecurityAnalyzer，high_patterns = 壳默认 10 + 布局 4）。**⚠️ 实测边界（🔴-1 + 后续调研）**：壳双 agent 形态——**ACP 形态**（kimi 子进程）不消费壳确认链（配置可写但零效果）；**sdk 类型会话**（壳原生 Agent，agent.py:354）完整消费（confirmation_policy :1027 + security_analyzer :1019）。**本项目 agent core（TS）不可原生适配壳**（Python AgentBase 接口鸿沟）。**结论：本模块对当前 ACP 形态无消费方 → 归档**（代码移 archive，文档保留双形态结论）；ACP 形态约束走壳 request_permission hook（见 plans/13-acp-hook）。
 
 ## 架构
 
@@ -31,7 +31,7 @@ graph TD
 4. **PatternSecurityAnalyzer**：壳已注册（defense_in_depth/pattern.py，确定性签名扫描，无需 LLM 凭据）——high_patterns 注入布局保护规则（窗口移动/布局/观测面板模式 → HIGH → ConfirmRisky 拦截）
 5. **审批者 = 壳 confirmation 链**（非主 agent、非 actor）——Pattern 确定性判定 → ConfirmRisky 拦截；主 agent 只观测（e2e-supervision 纪律）
 
-## 审批流（约束 built-in——⚠️ ACP 形态不生效，见 🔴-1）
+## 审批流（约束 built-in——⚠️ ACP 形态不生效，见 🔴-1；已归档）
 
 ```
 大脑调 bash 写文件（可能破坏布局）
@@ -39,8 +39,8 @@ graph TD
   → confirmation_policy ConfirmRisky → 需确认 → blocked
   → 审批（壳 confirmation 链，非主 agent）
   → 越界动作被拦；正常动作 LOW 放行
-⚠️ 上述流程仅对壳原生 LLM agent 会话生效——ACP 会话（kimi 子进程）不消费确认链，
-   实测确认配置零效果（🔴-1）；约束 built-in 需改壳或走 kimi ACP 侧，见 spec 待办。
+⚠️ 上述流程仅对壳 sdk 类型会话（原生 Agent）生效——ACP 会话（kimi 子进程）不消费确认链，
+   实测确认配置零效果（🔴-1）；ACP 形态约束 built-in 走壳 request_permission hook（plans/13-acp-hook）。
 ```
 
 ## 边界与依赖

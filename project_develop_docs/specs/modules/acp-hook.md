@@ -1,0 +1,116 @@
+# Spec: acp-hook（ACP 审批 hook——壳 request_permission 注入 guardrail 判定）
+
+> 创建日期: 2026-08-09 19:40
+> 场景: 用户拍板"开始做acp适配的hook"（2026-08-09）——约束 kimi ACP 会话的 built-in 工具（bash/read）。机制调研确认：kimi 权限门（manual → fallback-ask）触发 ask → ACP request_permission → **壳 ACPAgent.request_permission 回调（决策端，当前 auto-approve）**。**hook 注入点 = 壳回调**——把 auto-approve 换成我们的 guardrail 判定（布局保护规则命中 → reject；否则放行）。
+
+## 业务场景
+
+端到端闭环约束大脑 built-in 工具。shell-guardrail（12）已归档（ACP 形态不消费壳确认链）。正确的 hook 注入点 = **壳 ACPAgent.request_permission 回调**：
+
+```
+大脑（kimi acp 子进程）调 bash
+  → kimi 权限门（manual → fallback-ask）→ ask ✅
+  → ACP request_permission → 壳 ACPAgent.request_permission 回调（acp_agent.py:1410）
+  → 当前 auto-approve（选第一个 option 放行）→ bash 执行
+  → **hook 改造：guardrail 判定**（布局保护规则命中 → reject；否则放行）
+```
+
+**hook 语义**：每次工具执行前，壳回调 → 我们的逻辑判定 → approve/reject——程序化强制，非 LLM 自觉。
+
+## 功能范围
+
+### 什么要做
+
+- **fork openhands-sdk 的 request_permission hook**（monkey-patch，不改源码文件）：
+  - `acp-hook` 模块（本项目 `src/openhands-client/acp-hook.ts`）——定义 patch 逻辑：替换 `ACPAgent.request_permission` 为我们的判定
+  - **guardrail 判定**：tool_call 含布局保护规则命中（screen_window_move / SetWindowPos / 观测面板等）→ `reject`（拒绝）；否则 → `approve`（放行）
+  - **注入方式**：monkey-patch（Python 运行时替换方法）——在 agent-server 启动时 patch（`__main__.py` 或 api.py create_app 前），**不改 openhands-sdk 源码文件**
+- **patch 注入点**：agent-server 启动入口（`openhands/agent_server/__main__.py` 或 api.py:708 前）——patch `ACPAgent.request_permission`
+- **guardrail 规则**：布局保护（复用 shell-guardrail 归档的 LAYOUT_GUARD_PATTERNS 4 条模式——窗口移动/布局/观测面板）。**范围说明**：hook 只做布局保护；高危命令拦截不在本 hook 范围（见待办）
+- **可开关**：env `ACP_HOOK_ENABLED`（默认 true；false 恢复 auto-approve）
+- **测试**：guardrailDecision 纯函数单测（布局模式命中 → reject / 正常 → null）+ acpHookPatchCode 静态断言（生成 Python 含 monkey-patch 关键段）
+
+### 什么不做（Out of Scope）
+
+- **不改 openhands-sdk 源码文件**（monkey-patch 运行时覆盖，非 fork 源码编辑——fork 源码=维护外部依赖）
+- **不约束壳 sdk 类型会话**（那是 shell-guardrail 的职责，已归档但文档保留——本模块只管 ACP 形态）
+- **不改 kimi 权限门**（kimi 内部机制完备，manual 触发 ask 已验证）
+- **主 agent 审批**（hook 判定 = guardrail 规则确定性判定，非主 agent 交互——用户要的是程序化 hook，非弹窗）
+
+## 约束
+
+- **依赖方向**：src/openhands-client/acp-hook.ts 不 import 业务模块（纯 hook 逻辑 + guardrail 规则）
+- **monkey-patch**：Python 运行时替换 `ACPAgent.request_permission`——patch 幂等（重复 patch 不叠加）；**注入失败不阻断启动（记日志）；判定异常 fail-open 放行并记日志（hook bug 不误伤正常工具）**
+- **guardrail 规则**：布局保护模式（复用归档的 LAYOUT_GUARD_PATTERNS 4 条——窗口移动/布局/观测面板）。**范围说明**：hook 只做布局保护；高危命令拦截（rm -rf 等壳默认模式）不在本 hook 范围（见待办）
+- **错误码**：`ERR_ACP_HOOK_*`（patch 失败）
+- **no-user-path**：无盘符硬编码
+
+## 核心决策（必填，防决策走偏）
+
+| 决策 | 内容 | 理由（用户原话 / 决策过程） | 落点 |
+|------|------|--------------------------|------|
+| hook 注入点 | **壳 ACPAgent.request_permission 回调** | 用户"审批决策权在壳 那不就是我想要的hook吗"——壳回调是 ACP 审批的决策端（kimi ask → 壳决策） | §业务场景 |
+| 注入方式 | **monkey-patch（运行时覆盖，不改源码）** | 不改 openhands-sdk 源码文件（避免 fork 维护）；Python 动态特性运行时替换方法 | §功能范围 |
+| guardrail 判定 | 布局保护规则命中 → reject；否则 approve | 复用归档的布局保护模式（窗口移动/布局/观测面板）；hook = 程序化规则判定，非 LLM | §功能范围 |
+| 决策者 | **guardrail 规则（确定性）**，非主 agent | 用户要程序化 hook（非弹窗审批）——布局保护是确定性规则，无需 LLM/主 agent | §功能范围 |
+
+## 测试接缝（Seam）
+
+- **主接缝 1** = `src/openhands-client/acp-hook.test.ts`：guardrailDecision 纯函数（布局模式命中 → reject / 正常工具 → null / 边界）+ acpHookPatchCode 静态断言（生成的 Python 含 monkey-patch 关键段——ACPAgent 导入/幂等标记/DeniedOutcome(cancelled) reject/ACP_HOOK_ENABLED 开关/无盘符）
+- 全量验收 = `npm run verify`
+
+## 决策过程（wayfinder 内化）
+
+| # | 决策点 | 选项 | 选择 | 为什么（含排除理由） |
+|---|--------|------|------|----------------------|
+| 1 | 注入点 | 壳 confirmation_policy（已归档无效）/ **壳 request_permission 回调** | **壳回调** | kimi ask → ACP request_permission → 壳回调是唯一决策端（实测确认） |
+| 2 | 注入方式 | fork 源码改 / **monkey-patch** | **monkey-patch** | 不改 openhands-sdk 文件（避免 fork 维护）；Python 运行时替换 |
+| 3 | 判定逻辑 | guardrail LLM / **确定性规则** | **确定性规则** | 布局保护是确定性模式（窗口操作签名），无需 LLM；hook 语义 = 程序化强制 |
+| 4 | 决策者 | 主 agent / **guardrail 规则** | **guardrail 规则** | 用户要程序化 hook 非弹窗；布局规则可确定性判定 |
+
+## 接口定义
+
+```typescript
+// src/openhands-client/acp-hook.ts
+export interface AcpHookOptions {
+  /** 布局保护规则（复用归档 LAYOUT_GUARD_PATTERNS 模式） */
+  layoutPatterns?: Array<[string, string, string]>;
+  /** 开关（默认 true；false 恢复 auto-approve） */
+  enabled?: boolean;
+}
+
+/** guardrail 判定（纯函数）：tool_call 是否命中布局保护规则 → reject 理由 / null 放行 */
+export function guardrailDecision(
+  toolCall: { tool: string; args?: string },
+  layoutPatterns: Array<[string, string, string]>,
+): string | null;
+
+/** patch 描述（给 agent-server 启动注入用——返回 patch 代码/指令） */
+export function acpHookPatchCode(opts?: AcpHookOptions): string;
+```
+
+```python
+# agent-server 启动注入（monkey-patch，不改源码）
+# 在 __main__.py 或 api.py create_app 前：
+#   from openhands.sdk.agent.acp_agent import ACPAgent
+#   _orig = ACPAgent.request_permission
+#   async def _hooked(self, options, session_id, tool_call, **kw):
+#       decision = guardrail_decision(tool_call)   # 布局保护命中 → reject
+#       if decision: return reject_response(decision)
+#       return await _orig(self, options, session_id, tool_call, **kw)
+#   ACPAgent.request_permission = _hooked
+```
+
+## 成功标准
+
+- [ ] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全过
+- [ ] acp-hook.test.ts 全绿：guardrailDecision（布局模式命中 → reject 理由 / 正常工具 → null 放行 / 边界）/ patch 逻辑（mock ACPAgent 验证方法替换 + 幂等）
+- [ ] 决策者 = guardrail 规则（确定性，非主 agent、非 LLM）——代码证据
+- [ ] 无硬编码路径：`grep -rn "[A-Za-z]:[\\/]" src/openhands-client/acp-hook.ts` 零命中
+- [ ] 不改 openhands-sdk 源码文件（monkey-patch 运行时覆盖）
+
+## 待办/开放问题
+
+- monkey-patch 实际注入（agent-server 启动入口 patch）——端到端验证：ACP 会话 manual → 大脑调 bash（布局命中）→ 被 reject
+- 布局保护规则初始内容（复用归档模式）——端到端场景设计时定
+- guardrail LLM 真实接入（env GUARDRAIL_MODEL）——延续 11 待办（hook 先用确定性规则）

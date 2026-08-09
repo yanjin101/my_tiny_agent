@@ -24,6 +24,7 @@ src/openhands-client/
 ├── events.ts             ← EventBus（engine.* + Signal 双通道，订阅者异常隔离）
 ├── approval.ts           ← ApprovalPolicy（消费方可复用审批策略组件，不从门面导出；decide async + guardrail riskProvider 接入，2026-08-09）
 ├── guardrail.ts          ← GuardrailAnalyzer（self-discipline：独立 guardrail LLM 审动作 + parseRisk 防注入，2026-08-09 移植 ToolShield 模式）
+├── shell-guardrail.ts    ← 壳侧约束配置器（REST 下发 confirmation_policy + security_analyzer 到 agent-server，2026-08-09 延续 self-discipline）
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
 ├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
 ├── commands.ts           ← OpenHandsClient（命令 + 事件透传 + escalate/notifyStuck 状态转换命令）
@@ -39,6 +40,7 @@ src/openhands-client/
 - `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— 消费方判定器（no_progress 计数 → onStuck / escalate 解析 → onEscalate / 审批决策）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
 - `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— guardrail LLM 布局保护审批器（self-discipline，见下节）
+- `configureShellGuardrail` / `buildShellGuardrailConfig` —— 壳侧约束配置器（REST 下发 confirmation_policy + security_analyzer 到 agent-server，见"壳侧约束下发"节）
 - `ITransport` —— 可插拔后端（InMemory 骨架 / OpenHandsTransport 真实壳，App 级复用）
 
 ## guardrail 布局保护审批（self-discipline）
@@ -70,6 +72,26 @@ const decision = await policy.decide("screen_window_move", {
 **生命周期**：GuardrailAnalyzer 单会话使用（历史窗口上下文）；跨会话复用需 `resetHistory()`（防上下文泄漏）。
 
 详细设计：spec `project_develop_docs/specs/modules/self-discipline.md` / design `project_develop_docs/designs/self-discipline.md` / plan `project_develop_docs/plans/11-self-discipline.md`
+
+## 壳侧约束下发（shell-guardrail，self-discipline 延续）
+
+**定位**：端到端闭环中，大脑 built-in 工具（bash/read/write）**工具面白名单管不到**（白名单只约束自定义 MCP）——唯一约束路径 = 壳（agent-server）的 **permission 层**。本模块经壳 REST 端点设置 `confirmation_policy` + `security_analyzer`，把 guardrail 约束下发到大脑会话。延续 self-discipline（11）：guardrail LLM 审批，主 agent 只观测（参考源 = MYPI_REF）。
+
+**壳侧格式（取证 openhands-sdk，不 fork SDK）**：
+- `POST /api/conversations/{id}/confirmation_policy`，body `{ policy: { kind: "ConfirmRisky", threshold, confirm_unknown } }`——kind = DiscriminatedUnion 判别字段（壳已加载类名 `ConfirmRisky`）；threshold 为 SecurityRisk 枚举值 LOW/MEDIUM/HIGH（壳 validator 拒绝 UNKNOWN）
+- `POST /api/conversations/{id}/security_analyzer`，body `{ security_analyzer: { kind, safety_experiences? } }`——**自研 guardrail kind 壳侧未注册**（当前注册：LLMSecurityAnalyzer/ToolShieldLLMSecurityAnalyzer/GraySwanAnalyzer/PatternSecurityAnalyzer/PolicyRailSecurityAnalyzer/EnsembleSecurityAnalyzer）；壳侧注册 `GuardrailAnalyzer`（对齐 guardrail.ts 类名）前，配置器按 kind + safety_experiences 结构下发（注册名待确认，契约先行）
+
+**机制**：
+- `buildShellGuardrailConfig(opts)` —— 纯函数组装壳侧配置：默认 threshold `HIGH` + confirm_unknown `true`（保守：guardrail 判不出的一律确认）；safetyExperiences 有值才带 `safety_experiences` 字段
+- `configureShellGuardrail(client, conversationId, opts)` —— POST 两个端点；`client.post` 由消费方注入（mock 可测；真实 = `OpenHandsClient.post` 透传 `OpenHandsTransport.request`）；enabled 开关 env `SHELL_GUARDRAIL_ENABLED`（默认 true，`"false"` 跳过返回 `configured:false`）；**配置失败抛 `ERR_SHELL_GUARDRAIL_CONFIG`（不静默）**
+- **集成**（e2e-mcp 的 e2e_spawn）：建大脑会话成功后自动下发，`safetyExperiences = "不移动主 agent 布局窗口/不点击观测面板区域"`；**失败记日志不阻断 spawn**（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）
+
+```typescript
+const res = await configureShellGuardrail(client, sessionId, {
+  safetyExperiences: "不移动主 agent 布局窗口/不点击观测面板区域",
+});
+// res = { configured: true, policy: "ConfirmRisky:HIGH" }
+```
 
 ## Scope 归属（2026-08-08 定位修正）
 

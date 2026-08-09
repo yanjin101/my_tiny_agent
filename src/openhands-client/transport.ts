@@ -111,6 +111,11 @@ export class InMemoryTransport implements ITransport {
     return { ok: true };
   }
 
+  async post(path: string, body?: unknown): Promise<unknown> {
+    this.calls.push(`post:${path}:${body === undefined ? "" : JSON.stringify(body)}`);
+    return {};
+  }
+
   onEvent(handler: (event: TransportEvent) => void): void {
     this.handlers.push(handler);
   }

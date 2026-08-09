@@ -397,6 +397,11 @@ export class OpenHandsClient {
     return this.state.get();
   }
 
+  /** 通用 POST 透传（配置类端点桥——shell-guardrail 的 confirmation_policy / security_analyzer；不触及状态机） */
+  async post(path: string, body?: unknown): Promise<unknown> {
+    return this.transport.post(path, body);
+  }
+
   /**
    * resetTaskState：重置任务状态回 IDLE（call 级——session_id 一并清空，每次 run 总是新建会话）。
    * 与 cleanup 的区别：cleanup 调 transport.close（释放连接）；resetTaskState 只清状态字段（连接复用）。

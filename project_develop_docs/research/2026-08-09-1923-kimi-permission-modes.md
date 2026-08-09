@@ -194,6 +194,27 @@ hook 检测到越界（布局操作）
    - **`session/prompt` 注入**——重提醒（打断执行），但能立即让大脑看到
 3. **若要 kimi 原生支持轻量提醒**：需 fork kimi acp-server（给 ext_notification 加 handler → 转 `promptService.inject`）——改外部依赖（同 permission.rules.add 模式）
 
+### sdk 原生 Agent 的流式纠偏机制：critic（对 ACP 托管 agent 无效）
+
+> 补充调研（2026-08-09，用户问"有没有别的机制 最好是流式纠偏的 而不是事后 judge"后深挖）：goal judge 是**轮级事后审计**；sdk 内还有更细粒度的 **critic 机制**（action 级评估 + `run()` 内迭代回填），但只挂在 sdk 原生 `Agent` 上，**ACP 托管的 kimi 不消费**。
+
+**critic 定义**（`sdk/agent/critic_mixin.py` + `sdk/critic/base.py`）：critic = 函数，输入 events（+git_patch）→ 输出 `CriticResult{score, success}`，评估 agent 动作质量。
+
+| 配置项 | 值 | 说明 |
+|--------|-----|------|
+| `mode` | `finish_and_message`（默认） | 仅在 FinishAction 与 MessageEvent 时评估（性能友好） |
+| `mode` | `all_actions` | **每个 action 后评估**（源码注释警告：显著变慢，每 action 一次 API 调用） |
+| `iterative_refinement` | `{success_threshold, max_iterations}` | score < threshold → `Conversation.run()` **内部自动注入 followup** → agent 继续改进（**不等整轮结束**，run() 内循环） |
+
+**实现位**：`Agent(CriticMixin, ResponseDispatchMixin, AgentBase)`（`sdk/agent/agent.py:354`）——critic 逻辑全在 CriticMixin（`_should_evaluate_with_critic`/`_evaluate_with_critic`/`_check_iterative_refinement`）。`APIBasedCritic`（`critic/impl/api/critic.py:47`）可接**外部 API 服务**（classify_trace 分类 + 行为 issue 标签 + 概率阈值触发 refinement）——壳自建 critic 服务理论上可接入。
+
+**对 ACP 无效的证据链**：
+1. `ACPAgent(AgentBase)`（`sdk/agent/acp_agent.py:1500`）**不继承 Agent / CriticMixin**——critic 字段逻辑不在其类上
+2. `conversation/` 层 grep **无 critic 引用**——critic 评估点只在 Agent 类内部，不在 conversation 层
+3. `AgentBase.step`（`sdk/agent/base.py:626`）为 abstractmethod，critic 评估不在 base 层
+
+**结论**：critic 的"action 级流式评估 + run() 内回填"是 sdk 原生 Agent 的流式纠偏原语（比 goal judge 更细粒度、且 APIBasedCritic 可外接壳服务），但**够不着 ACP 托管的 kimi**——ACP 黑盒无"注入评估点"通道，评估了也塞不回去。**若不用 ACP、直接用 sdk 原生 Agent（LLM 直连式）**，critic + security_analyzer + confirmation_policy + goal loop **全可用**——这是"高入侵性控制"的 sdk 内嵌路径（替代协议方向见后续报告）。
+
 ## mode 的注入/配置方式
 
 - **config.toml**：`default_permission_mode`（`permissionMode/configSection.ts:18-22`，schema enum manual/auto/yolo）——agent 创建时若 config 有值且 wire 未恢复已配置 mode，则 setMode（`agentLifecycleService.ts:194-198`）

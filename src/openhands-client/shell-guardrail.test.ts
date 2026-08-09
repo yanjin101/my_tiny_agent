@@ -65,24 +65,30 @@ export async function run() {
   });
 
   // ---- buildShellGuardrailConfig：security_analyzer 格式 ----
-  test("buildShellGuardrailConfig：security_analyzer 用壳已注册 PatternSecurityAnalyzer + 布局保护 high_patterns", () => {
+  test("buildShellGuardrailConfig：security_analyzer 用壳已注册 PatternSecurityAnalyzer + high_patterns（壳默认 11 + 布局 4）", () => {
     const cfg = buildShellGuardrailConfig();
     assert.equal(cfg.securityAnalyzer?.kind, SHELL_GUARDRAIL_ANALYZER_KIND, "kind = 壳已注册 PatternSecurityAnalyzer");
-    assert.deepEqual(cfg.securityAnalyzer?.high_patterns, DEFAULT_LAYOUT_GUARD_PATTERNS, "布局保护规则注入 high_patterns");
-    assert.ok((cfg.securityAnalyzer?.high_patterns ?? []).length >= 4, "至少 4 条布局保护模式");
+    assert.deepEqual(cfg.securityAnalyzer?.high_patterns, DEFAULT_LAYOUT_GUARD_PATTERNS, "high_patterns 注入");
+    assert.equal((cfg.securityAnalyzer?.high_patterns ?? []).length, 14, "壳默认 10 + 布局 4 = 14 条（🔴-2：替换语义必须保留壳默认防护）");
     for (const [re, desc, id] of cfg.securityAnalyzer?.high_patterns ?? []) {
       assert.ok(re.length > 0 && desc.length > 0 && id.length > 0, `模式三元组完整: ${id}`);
       assert.doesNotThrow(() => new RegExp(re), `正则可编译: ${id}`);
     }
   });
 
-  test("buildShellGuardrailConfig：布局模式覆盖窗口移动/布局/观测面板", () => {
+  test("buildShellGuardrailConfig：high_patterns 保留壳默认高危模式 + 布局保护（🔴-2 防覆盖）", () => {
     const patterns = buildShellGuardrailConfig().securityAnalyzer?.high_patterns ?? [];
     const all = patterns.map(([re]) => re).join("|");
+    // 壳默认 11 条（rm -rf 等）必须保留——替换语义否则防护消失
+    assert.match(all, /rm\\s/, "保留 rm -rf 高危模式");
+    assert.match(all, /sudo/, "保留 sudo rm 模式");
+    assert.match(all, /mkfs/, "保留 mkfs 格式化模式");
+    assert.match(all, /os\\.system/, "保留 os.system 模式");
+    // 布局保护 4 条
     assert.match(all, /screen_window_move/, "覆盖 screen_window_move");
     assert.match(all, /screen_layout_windows/, "覆盖 screen_layout_windows");
     assert.match(all, /SetWindowPos|MoveWindow/, "覆盖 Win32 窗口移动 API");
-    assert.match(all, /观测面板|布局/, "覆盖观测面板/布局关键词");
+    assert.match(all, /brain-dashboard/, "覆盖观测面板（brain-dashboard）");
   });
 
   // ---- configureShellGuardrail：mock client.post 断言 ----

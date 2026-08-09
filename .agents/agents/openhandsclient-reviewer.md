@@ -42,6 +42,10 @@ tools:
 - guardrail UNKNOWN 保守 escalate（llm 抛错/未配置/无标签 → UNKNOWN 交消费方 escalate 兜底；不静默放行、也不 fail closed 到 HIGH 挡全部动作）
 - 正则 g flag + test() 的 lastIndex 跨调用状态泄漏（guardrail.ts remnant regex 曾带 g——前一用例匹配位置残留导致后续用例从中间漏搜；test 只用找第一个，别带 g）
 - 正则字面量避免"字母+冒号+反斜杠"相邻（`RISK:\s` 触发 no-user-path 盘符模式误报——guardrail.ts 用 `[ \t]` 替代 `\s` 规避）
+- **壳 REST 端点格式（shell-guardrail）**：`POST /api/conversations/{id}/confirmation_policy` body `{policy}` + `/security_analyzer` body `{security_analyzer}`——kind = DiscriminatedUnion 判别字段，值必须是**壳已注册类名**（computed_field）；security_analyzer 最小判别 `{kind}` 可成功，加字段须对齐壳具体类字段（PatternSecurityAnalyzer 是 `high_patterns: [regex, desc, id]` tuple 数组，非 safety_experiences）
+- **壳 PatternSecurityAnalyzer high_patterns 是替换语义**（Pydantic 无 merge）：下发必须含壳默认 10 条高危模式（rm -rf/sudo rm/mkfs/dd/eval/exec/os.system/subprocess/curl|sh/wget|sh）+ 布局保护，否则高危防护被覆盖消失（09 审查 🔴-2 实测确认）
+- **壳 ConfirmRisky threshold 不能传 UNKNOWN**（壳 validator 拒绝，类型已排除 LOW/MEDIUM/HIGH）
+- **ACP 会话不消费壳确认链（🔴-1 关键）**：大脑会话 agent_kind:"acp"（kimi 子进程）built-in 工具在子进程内执行，壳拦不住——acp_agent.py grep confirmation_policy/security_analyzer 零命中 + request_permission auto-approve。**shell-guardrail 配置对 ACP 形态零效果**（可写但不消费）；约束 built-in 需改壳或走 kimi ACP 侧 permission——审查时勿把"配置下发成功"当"约束生效"
 
 ## 输出
 

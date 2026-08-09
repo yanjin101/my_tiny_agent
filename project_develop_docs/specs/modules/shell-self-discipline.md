@@ -1,7 +1,7 @@
 # Spec: shell-self-discipline（壳侧约束——confirmation_policy + security_analyzer REST 配置）
 
 > 创建日期: 2026-08-09 23:59
-> 场景: 用户拍板"直接进开发流程 我相信 openhand sdk 的可用性"（2026-08-09）——端到端闭环暴露根本问题：大脑的 built-in 工具（bash/read/write）工具面白名单约束不到（只有自定义 MCP 能白名单），需走壳的 permission 层（confirmation_policy + security_analyzer）约束。**查证：agent-server 暴露 REST 端点（POST /api/conversations/{id}/confirmation_policy + /security_analyzer），不 fork SDK 可直接配置**。
+> 场景: 用户拍板"直接进开发流程 我相信 openhand sdk 的可用性"（2026-08-09）——端到端闭环暴露根本问题：大脑的 built-in 工具（bash/read/write）工具面白名单约束不到（只有自定义 MCP 能白名单），需走壳的 permission 层（confirmation_policy + security_analyzer）约束。**查证：agent-server 暴露 REST 端点（POST /api/conversations/{id}/confirmation_policy + /security_analyzer），不 fork SDK 可直接配置**。**⚠️ 实测边界（09 审查 🔴-1 确认）**：配置可真实下发写入壳状态，但 **ACP 会话不消费壳确认链**（大脑会话 = agent_kind:"acp"，kimi 子进程内执行 built-in 工具，壳拦不住；acp_agent.py grep confirmation_policy 零命中 + request_permission auto-approve）——**对 ACP 形态零效果**，约束 built-in 端到端生效需改壳或走 kimi ACP 侧 permission（超本模块范围）。
 
 ## 业务场景
 
@@ -49,7 +49,7 @@
 
 | 决策 | 内容 | 理由（用户原话 / 决策过程） | 落点 |
 |------|------|--------------------------|------|
-| 约束层 | **壳 permission 层（confirmation_policy + security_analyzer）** | 用户"大脑使用的 kimi agent runtime 的 built in 工具无法约束 是不是应该在 permission 上面做更多的约束"——查证：这是唯一能约束 built-in 的层（工具面白名单管不到） | §业务场景 |
+| 约束层 | **壳 permission 层（confirmation_policy + security_analyzer）** | 用户"大脑使用的 kimi agent runtime 的 built in 工具无法约束 是不是应该在 permission 上面做更多的约束"——查证：这是唯一能约束 built-in 的层（工具面白名单管不到）。**⚠️ 实测边界（🔴-1）：ACP 会话不消费壳确认链，配置可写但零效果——端到端约束需改壳或走 kimi ACP 侧** | §业务场景 |
 | 配置方式 | **REST API（不 fork SDK）** | 查证 agent-server 暴露 POST /confirmation_policy + /security_analyzer 端点 | §功能范围 |
 | 审批者 | **guardrail LLM**（非主 agent） | 延续 self-discipline（11）决策；主 agent 只观测（e2e-supervision） | §功能范围 |
 | 集成点 | e2e_spawn 建大脑会话后自动配置 | 大脑会话创建即被约束（built-in 工具受限），无需人工干预 | §功能范围 |
@@ -116,6 +116,6 @@ SHELL_GUARDRAIL_ENABLED   # 默认 true；false 跳过配置（built-in 不受�
 
 ## 待办/开放问题
 
-- 壳 security_analyzer 的 SecurityAnalyzerBase 具体请求体格式（ToolShield 的 llm 字段/自研适配）——实施时对照壳 models.py 确认
-- 端到端实测：REST 配置后大脑 built-in 工具（bash 写文件）是否真被拦（HIGH → blocked）——配置器完成后验证
+- ~~壳 security_analyzer 请求体格式~~ ✅ 已确认（PatternSecurityAnalyzer，kind 判别 + high_patterns tuple，实测下发成功）
+- **端到端约束 built-in 生效（🔴-1）**：实测确认 ACP 会话不消费壳确认链——配置可写但零效果。约束 built-in 需二选一：① 改壳（fork openhands-sdk，ACPAgent 接入确认链）② 走 kimi ACP 侧 permission/session mode（壳 request_permission 目前 auto-approve）——**需用户拍板方向**，超本模块范围
 - guardrail LLM 真实接入（env GUARDRAIL_MODEL）——延续 11 待办

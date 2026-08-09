@@ -75,22 +75,23 @@ const decision = await policy.decide("screen_window_move", {
 
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）
 
-**定位**：端到端闭环中，大脑 built-in 工具（bash/read/write）**工具面白名单管不到**（白名单只约束自定义 MCP）——唯一约束路径 = 壳（agent-server）的 **permission 层**。本模块经壳 REST 端点设置 `confirmation_policy` + `security_analyzer`，把 guardrail 约束下发到大脑会话。延续 self-discipline（11）：guardrail LLM 审批，主 agent 只观测（参考源 = MYPI_REF）。
+**定位**：端到端闭环中，大脑 built-in 工具（bash/read/write）**工具面白名单管不到**（白名单只约束自定义 MCP）——唯一约束路径 = 壳（agent-server）的 **permission 层**。本模块经壳 REST 端点设置 `confirmation_policy` + `security_analyzer`，把约束下发到大脑会话。审批语义归壳 confirmation 链（非主 agent），主 agent 只观测（参考源 = MYPI_REF）。
+
+**⚠️ 实测边界（🔴-1）**：配置可真实下发写入壳状态（kind 判别 + high_patterns 实测成功），但 **ACP 会话不消费壳确认链**——大脑会话 = agent_kind:"acp"（kimi 子进程），built-in 工具在子进程内执行，壳拦不住（acp_agent.py grep confirmation_policy 零命中 + request_permission auto-approve）。**对 ACP 形态零效果**；约束 built-in 端到端生效需改壳或走 kimi ACP 侧（见 spec 待办）。本模块定位 = 配置器（REST 下发正确、写入可查）。
 
 **壳侧格式（取证 openhands-sdk，不 fork SDK）**：
 - `POST /api/conversations/{id}/confirmation_policy`，body `{ policy: { kind: "ConfirmRisky", threshold, confirm_unknown } }`——kind = DiscriminatedUnion 判别字段（壳已加载类名 `ConfirmRisky`）；threshold 为 SecurityRisk 枚举值 LOW/MEDIUM/HIGH（壳 validator 拒绝 UNKNOWN）
-- `POST /api/conversations/{id}/security_analyzer`，body `{ security_analyzer: { kind, safety_experiences? } }`——**自研 guardrail kind 壳侧未注册**（当前注册：LLMSecurityAnalyzer/ToolShieldLLMSecurityAnalyzer/GraySwanAnalyzer/PatternSecurityAnalyzer/PolicyRailSecurityAnalyzer/EnsembleSecurityAnalyzer）；壳侧注册 `GuardrailAnalyzer`（对齐 guardrail.ts 类名）前，配置器按 kind + safety_experiences 结构下发（注册名待确认，契约先行）
+- `POST /api/conversations/{id}/security_analyzer`，body `{ security_analyzer: { kind: "PatternSecurityAnalyzer", high_patterns } }`——**壳已注册 PatternSecurityAnalyzer**（defense_in_depth/pattern.py，确定性签名扫描，无需 LLM 凭据，实测下发成功）；`high_patterns` 为 `[regex, description, detector_id]` tuple 数组，**替换语义**——必须含壳默认 10 条高危模式（rm -rf/sudo rm/mkfs 等）+ 布局保护 4 条（SHELL_DEFAULT_HIGH_PATTERNS + LAYOUT_GUARD_PATTERNS，共 14 条）
 
 **机制**：
-- `buildShellGuardrailConfig(opts)` —— 纯函数组装壳侧配置：默认 threshold `HIGH` + confirm_unknown `true`（保守：guardrail 判不出的一律确认）；safetyExperiences 有值才带 `safety_experiences` 字段
+- `buildShellGuardrailConfig(opts)` —— 纯函数组装壳侧配置：默认 threshold `HIGH` + confirm_unknown `true`（保守）；high_patterns = 壳默认 10 + 布局 4（`DEFAULT_LAYOUT_GUARD_PATTERNS`）
 - `configureShellGuardrail(client, conversationId, opts)` —— POST 两个端点；`client.post` 由消费方注入（mock 可测；真实 = `OpenHandsClient.post` 透传 `OpenHandsTransport.request`）；enabled 开关 env `SHELL_GUARDRAIL_ENABLED`（默认 true，`"false"` 跳过返回 `configured:false`）；**配置失败抛 `ERR_SHELL_GUARDRAIL_CONFIG`（不静默）**
-- **集成**（e2e-mcp 的 e2e_spawn）：建大脑会话成功后自动下发，`safetyExperiences = "不移动主 agent 布局窗口/不点击观测面板区域"`；**失败记日志不阻断 spawn**（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）
+- **集成**（e2e-mcp 的 e2e_spawn）：建大脑会话成功后自动下发；**失败记日志不阻断 spawn**（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）
 
 ```typescript
-const res = await configureShellGuardrail(client, sessionId, {
-  safetyExperiences: "不移动主 agent 布局窗口/不点击观测面板区域",
-});
+const res = await configureShellGuardrail(client, sessionId);
 // res = { configured: true, policy: "ConfirmRisky:HIGH" }
+// 下发 security_analyzer: { kind: "PatternSecurityAnalyzer", high_patterns: DEFAULT_LAYOUT_GUARD_PATTERNS }（14 条）
 ```
 
 ## Scope 归属（2026-08-08 定位修正）

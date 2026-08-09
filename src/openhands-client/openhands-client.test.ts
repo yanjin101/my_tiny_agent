@@ -425,21 +425,21 @@ export async function run() {
   // 5. 审批决策器（design §9.1）
   // ---------------------------------------------------------------------------
 
-  test("审批：白名单 approve_always / 非白 reject / escalate 三路", () => {
+  test("审批：白名单 approve_always / 非白 reject / escalate 三路", async () => {
     const policy = new ApprovalPolicy({ allowPrefixes: ["mcp__plugin-computer-use_engine__"] });
     assert.equal(
-      policy.decide("mcp__plugin-computer-use_engine__screen_perceive").kind,
+      (await policy.decide("mcp__plugin-computer-use_engine__screen_perceive")).kind,
       "approve_always",
     );
-    assert.equal(policy.decide("mcp__plugin-computer-use_engine__screen_click").kind, "approve_always");
-    assert.equal(policy.decide("read").kind, "reject");
+    assert.equal((await policy.decide("mcp__plugin-computer-use_engine__screen_click")).kind, "approve_always");
+    assert.equal((await policy.decide("read")).kind, "reject");
     assert.equal(
-      policy.decide("read", { escalateReasons: ["需要大脑确认"] }).kind,
+      (await policy.decide("read", { escalateReasons: ["需要大脑确认"] })).kind,
       "escalate",
     );
     // 无白名单 = 全拒
     const strict = new ApprovalPolicy({ allowPrefixes: [] });
-    assert.equal(strict.decide("mcp__plugin-computer-use_engine__screen_perceive").kind, "reject");
+    assert.equal((await strict.decide("mcp__plugin-computer-use_engine__screen_perceive")).kind, "reject");
   });
 
   test("审批：request_permission 事件 → 透传 engine.request_permission（判定上移消费方，2026-08-08）", async () => {

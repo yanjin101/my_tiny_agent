@@ -37,6 +37,11 @@ tools:
 - observation/state_update 曾静默丢弃（已修：透传 engine 事件）
 - types.ts 注释需与定位同步（"消费方 ToolStateTracker 判定"非"适配层 Effect"）
 - close() 只关连接不改状态（区别于 cleanup——cleanup 会 sessionCancel + 状态重置 IDLE；close 供 call 级 client 命令完成后释放 WS，04 三审 🔴-2 新增）
+- guardrail parseRisk 防注入两件套缺一即被劫持（剥离 untrusted 标签内 RISK + 多标签歧义→UNKNOWN + RISK 独立成行 MULTILINE 锚定——改"简化"必被 actor/MCP 伪造 RISK: LOW 放行越界动作）
+- guardrail actor/judge 分离（guardrail LLM 必须独立于 actor——actor 自评无 incentive 标自己，多步攻击单步良性）
+- guardrail UNKNOWN 保守 escalate（llm 抛错/未配置/无标签 → UNKNOWN 交消费方 escalate 兜底；不静默放行、也不 fail closed 到 HIGH 挡全部动作）
+- 正则 g flag + test() 的 lastIndex 跨调用状态泄漏（guardrail.ts remnant regex 曾带 g——前一用例匹配位置残留导致后续用例从中间漏搜；test 只用找第一个，别带 g）
+- 正则字面量避免"字母+冒号+反斜杠"相邻（`RISK:\s` 触发 no-user-path 盘符模式误报——guardrail.ts 用 `[ \t]` 替代 `\s` 规避）
 
 ## 输出
 

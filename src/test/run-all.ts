@@ -48,7 +48,7 @@ async function runAll() {
     await runOnly("tool-state-tracker", "../openhands-client/tool-state-tracker.test.ts", "run");
     await runOnly("openhands-cli", "../openhands-cli/openhands-cli.test.ts", "run");
     await runOnly("openhands-serve", "../openhands-serve/serve.test.ts", "run");
-    await runOnly("brain-control", "../openhands-tools/brain-control.test.ts", "run");
+    await runOnly("brain-link", "../openhands-tools/brain-link.test.ts", "run");
     await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
@@ -113,8 +113,8 @@ async function runAll() {
   await openhandsServeTest.run();
 
   // openhands-tools 工具面测试（第三个消费方，06 移植）
-  const brainControlTest = await import("../openhands-tools/brain-control.test.ts");
-  await brainControlTest.run();
+  const brainLinkTest = await import("../openhands-tools/brain-link.test.ts");
+  await brainLinkTest.run();
   const e2eMcpTest = await import("../openhands-tools/e2e-mcp.test.ts");
   await e2eMcpTest.run();
 

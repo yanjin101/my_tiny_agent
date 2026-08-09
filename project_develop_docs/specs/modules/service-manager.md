@@ -19,7 +19,7 @@
 - **服务定义（单一事实源）**：
   - `screen-tools`（8123，http 常驻 MCP）——**真实消费方（子 agent 测试）**
   - `agent-server`（8000，外部 OpenHands SDK，`python -m openhands.agent_server`）——**引用外部路径，不搬代码**（用户拍板：agent-server 由 service 管，skill 只写"用 service start"，不手动拉起）
-  - serve / brain-control / e2e —— **服务定义预留（有消费方再加，B1 决策：先管有真实用途的）**
+  - serve / brain-link / e2e —— **服务定义预留（有消费方再加，B1 决策：先管有真实用途的）**
 - **移植适配**（参考源 → 本项目）：
   - 路径：参考源的盘符绝对路径硬编码 → env（`SERVICE_PROJECT_ROOT`）+ 平台自适应
   - Python 定位：参考源 OPENHANDS_SDK venv → env 注入 + 平台回退（不硬编码）
@@ -32,7 +32,7 @@
 - **agent-server 代码**（OpenHands SDK 外部 Python 包，不搬）——service 定义引用外部路径
 - **skill 教"手动拉起 agent server"**——坑 51 复现路径，明确不做；skill 只写"用 service start/stop"
 - **third-party 目录放 agent server**——agent-server 是外部 SDK 非本仓库资产
-- **serve/brain-control/e2e 服务定义**——无真实消费方（B1：先管 screen-tools + agent-server，其余按需加）
+- **serve/brain-link/e2e 服务定义**——无真实消费方（B1：先管 screen-tools + agent-server，其余按需加）
 - **tool-service.ts**（spawn 工具服务到 run 会话）——openhands-cli 保持不依赖 service（08 裁剪延续），service 独立存在
 - **mcp-config**（壳工具面转发）——壳链路，无消费方
 
@@ -122,5 +122,5 @@ mytiny-service help --json   # CLI Harness 契约
 ## 待办/开放问题
 
 - agent-server 外部 SDK 路径（OPENHANDS_SDK env 未设时 service start 报错提示——先有 screen-tools 真实可用）
-- serve/brain-control/e2e 服务定义：有消费方后按 serviceDefs 模式追加
+- serve/brain-link/e2e 服务定义：有消费方后按 serviceDefs 模式追加
 - 并发感知节流（多子 agent 并行感知排队）：service 是常驻载体，节流策略独立设计（后续）

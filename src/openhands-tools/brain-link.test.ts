@@ -1,18 +1,18 @@
 // =============================================================================
-// 测试：brain-control MCP server（协议分发 + 工具面 + target 路由）
+// 测试：brain-link MCP server（协议分发 + 工具面 + target 路由）
 // 覆盖（plan 验收标准）：
 //   1 MCP 协议：initialize / tools/list / tools/call / ping
 //   2 工具面：cu_*（cerebellum）+ cu_review（复盘）全套暴露（无 brain_*——监督入口统一 e2e）
 //   3 cu_review 写白名单（goalMemoryRoot 注入临时目录）+ ../ 越界拒绝
 // 真实壳集成（REST/WS）不在单测覆盖——由 e2e 阶段验证。
-// 移植自参考源 openhand_service/tools/brain-control.test.ts（参考源 = MYPI_REF），
+// 移植自参考源 openhand_service/tools/ 下原测试（参考源 = MYPI_REF），
 //   测试执行改串行（{name, fn} 注册 + 末尾逐测试 await——沿用 computer-use 修复判定，防全局状态竞态）。
 // =============================================================================
 
 import { strict as assert } from "node:assert";
 import { Readable, Writable } from "node:stream";
 
-import { startBrainControlServer } from "./brain-control.ts";
+import { startBrainLinkServer } from "./brain-link.ts";
 
 export async function run() {
   let passed = 0;
@@ -22,7 +22,7 @@ export async function run() {
     tests.push({ name, fn });
   };
 
-  console.log("\n📦 brain-control");
+  console.log("\n📦 brain-link");
 
   // ---- 测试工具：虚拟 stdio 对（收集输出行 + 可注入输入）----
   class PairIO {
@@ -59,18 +59,18 @@ export async function run() {
 
   test("MCP initialize 返回 serverInfo + tools capability", async () => {
     const io = new PairIO();
-    const server = startBrainControlServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
+    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
     io.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "0" } } });
     const resp = await io.waitResponse((l) => l.includes('"serverInfo"'));
     const parsed = JSON.parse(resp);
-    assert.equal(parsed.result.serverInfo.name, "mypi-brain-control");
+    assert.equal(parsed.result.serverInfo.name, "mypi-brain-link");
     assert.ok(parsed.result.capabilities.tools);
     server.close();
   });
 
   test("tools/list 暴露 cu_* + cu_review 全套（无 brain_*）", async () => {
     const io = new PairIO();
-    const server = startBrainControlServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
+    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
     io.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     const resp = await io.waitResponse((l) => l.includes('"tools"'));
     const parsed = JSON.parse(resp);
@@ -91,7 +91,7 @@ export async function run() {
 
   test("ping 返回空 result", async () => {
     const io = new PairIO();
-    const server = startBrainControlServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
+    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
     io.send({ jsonrpc: "2.0", id: 3, method: "ping" });
     const resp = await io.waitResponse((l) => l.includes('"id":3'));
     assert.deepEqual(JSON.parse(resp).result, {});
@@ -100,7 +100,7 @@ export async function run() {
 
   test("未知工具返回 isError（不崩溃）", async () => {
     const io = new PairIO();
-    const server = startBrainControlServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
+    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
     io.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "cu_nonexistent", arguments: {} } });
     const resp = await io.waitResponse((l) => l.includes('"isError":true'));
     const parsed = JSON.parse(resp);
@@ -113,9 +113,9 @@ export async function run() {
     const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
-    const dir = mkdtempSync(join(tmpdir(), "brain-control-review-"));
+    const dir = mkdtempSync(join(tmpdir(), "brain-link-review-"));
     const target = join(dir, "audit.md");
-    const server = startBrainControlServer({ input: io.input, output: io.output, toolTimeoutMs: 2000, goalMemoryRoot: dir });
+    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 2000, goalMemoryRoot: dir });
     io.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "cu_review", arguments: { path: target, content: "# 复盘\n- 结论 ok" } } });
     const resp = await io.waitResponse((l) => l.includes('"id":5'));
     const parsed = JSON.parse(resp);
@@ -130,9 +130,9 @@ export async function run() {
     const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
-    const dir = mkdtempSync(join(tmpdir(), "brain-control-review-"));
+    const dir = mkdtempSync(join(tmpdir(), "brain-link-review-"));
     const outside = join(dir, "..", "escape.md"); // ../ 逃逸
-    const server = startBrainControlServer({ input: io.input, output: io.output, toolTimeoutMs: 2000, goalMemoryRoot: join(dir, "goal_memory") });
+    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 2000, goalMemoryRoot: join(dir, "goal_memory") });
     io.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "cu_review", arguments: { path: outside, content: "x" } } });
     const resp = await io.waitResponse((l) => l.includes('"id":5'));
     const parsed = JSON.parse(resp);
@@ -155,7 +155,7 @@ export async function run() {
   }
 
   console.log(`  ✅ ${passed} 通过, ${failed} 失败`);
-  if (failed > 0) throw new Error(`brain-control 测试失败: ${failed}`);
+  if (failed > 0) throw new Error(`brain-link 测试失败: ${failed}`);
 }
 
 // 主模块执行

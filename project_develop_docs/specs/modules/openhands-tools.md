@@ -1,7 +1,7 @@
 # Spec: openhands-tools（cu_*/e2e_* 工具面，MCP server 形态）
 
 > 创建日期: 2026-08-09 03:40
-> 场景: openhands-client 门面 + 消费方 CLI（04）+ serve（05）落地后，第三个消费方形态——**工具面**：cu_*（大脑控制小脑，brain-control）+ e2e_*（主 agent 观测，e2e-mcp），经 MCP server 暴露给 agent。参考源 = MYPI_REF（`openhand_service/tools/brain-control.ts` + `e2e-mcp.ts` + `http-mcp.ts` + `timeout.ts`），按"复制实现 + 适配层解耦"移植。
+> 场景: openhands-client 门面 + 消费方 CLI（04）+ serve（05）落地后，第三个消费方形态——**工具面**：cu_*（大脑控制小脑，brain-link）+ e2e_*（主 agent 观测，e2e-mcp），经 MCP server 暴露给 agent。参考源 = MYPI_REF（`openhand_service/tools/brain-control.ts` + `e2e-mcp.ts` + `http-mcp.ts` + `timeout.ts`），按"复制实现 + 适配层解耦"移植。
 
 ## 业务场景
 
@@ -12,11 +12,11 @@
 ### 什么要做
 
 - `src/openhands-tools/` 模块（消费方独立目录，与 openhands-cli/serve 对称）+ 测试
-- **cu_* 工具面（brain-control，11 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）/ cu_review（goal_memory 复盘，resolve 白名单防 `../` 逃逸）
+- **cu_* 工具面（brain-link，11 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）/ cu_review（goal_memory 复盘，resolve 白名单防 `../` 逃逸）
 - **e2e_* 工具面（e2e-mcp，4 工具）**：e2e_spawn（官方 goal 循环启动）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
-- **http-mcp.ts**：MCP streamable-http 传输层（共享，brain-control/e2e-mcp 两用）
+- **http-mcp.ts**：MCP streamable-http 传输层（共享，brain-link/e2e-mcp 两用）
 - **timeout.ts**：withTimeout 超时包装（零依赖）
-- **MCP 协议**：brain-control 手写 stdio JSON-RPC 2.0（对齐参考源，协议版本 2024-11-05）；e2e-mcp 用官方 SDK（McpServer + StdioServerTransport + streamableHttp，SDK 1.30.0 已装）
+- **MCP 协议**：brain-link 手写 stdio JSON-RPC 2.0（对齐参考源，协议版本 2024-11-05）；e2e-mcp 用官方 SDK（McpServer + StdioServerTransport + streamableHttp，SDK 1.30.0 已装）
 - **注册策略**：**不注册到工具面**（用户拍板 computer-use 未注册延续）——移植骨架 + 测试，可运行但不接入
 - **硬编码路径全走 env 注入**（no-user-path）：OH_BASE_URL / OH_PROJECT_ROOT / OH_STATE_DIR / goal_memory 根 / audits 目录，全环境变量可覆盖
 
@@ -36,7 +36,7 @@
 - **Scope 原语**：client 实例 = **App 级无状态句柄**（每 target/会话独立实例，状态在壳/engine.state 文件，无跨会话累积）；**消除参考源模块级 `let brainClient` 反模式**（e2e-mcp.ts:130，App 级隐式持有最近会话）→ 显式 per-session keyed 状态
 - **no-user-path**：路径全 env 注入（OH_BASE_URL/OH_PROJECT_ROOT/OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR），不硬编码盘符/参考源目录布局
 - **错误码**：ERR_OPENHANDS_TOOLS_* 前缀（如 ERR_OPENHANDS_TOOLS_UNKNOWN_TOOL / ERR_OPENHANDS_TOOLS_REVIEW_PATH）
-- **测试**：brain-control.test.ts 零依赖直接跑（虚拟 stdio PairIO）；e2e-mcp.test.ts mock client 注入（setClientFactory），SKILL.md 模板内联后断言可达
+- **测试**：brain-link.test.ts 零依赖直接跑（虚拟 stdio PairIO）；e2e-mcp.test.ts mock client 注入（setClientFactory），SKILL.md 模板内联后断言可达
 - **零新依赖**：@modelcontextprotocol/sdk（已装 1.30.0）+ zod（已装 3.23.0），package.json 不新增
 
 ## 核心决策（必填，防决策走偏）
@@ -49,12 +49,12 @@
 | SKILL.md 模板 | **内联为模块常量**（非外部资产读取） | 参考源读 computer-use 模块 SKILL.md（本项目无此资产）；内联避免外部依赖，测试可断言"闭环流程"字样 | §Out of Scope |
 | 硬编码路径 | 全 env 注入（OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR 新增） | no-user-path 硬规则（error 级）；参考源 3 处硬编码（e2e-mcp BRAIN_STATE_DIR/SKILL.md/auditsDir）+ http-mcp 盘符（makeLogger 默认值含盘符）全部清除 | §约束 |
 | brainClient 反模式 | 消除模块级 `let brainClient` → per-session keyed 状态 | AGENTS.md scope 原语：App 级隐式持有 = 反模式（用户 2026-08-08 审查定）；参考源自标"反模式边缘" | §约束 |
-| 残留 import | 删 brain-control 的 ApprovalPolicy 残留 import（未使用） | 无死代码（项目硬规则） | §功能范围 |
+| 残留 import | 删 brain-link 的 ApprovalPolicy 残留 import（未使用） | 无死代码（项目硬规则） | §功能范围 |
 | cu_run 注入 header | 泛化（去 screen 工具限定） | 语义依赖 computer-use 小脑形态；本项目小脑 = 通用被管会话 | §Out of Scope |
 
 ## 测试接缝（Seam）
 
-- **主接缝 1** = `src/openhands-tools/brain-control.test.ts`（参考源照搬）：虚拟 stdio PairIO 注入，测 initialize / tools-list（11 个 cu_* 全在、brain_* 全不在）/ ping / 未知工具 isError / cu_review 白名单内写入 + `../` 越界拒绝（注入临时 goalMemoryRoot）
+- **主接缝 1** = `src/openhands-tools/brain-link.test.ts`（参考源照搬）：虚拟 stdio PairIO 注入，测 initialize / tools-list（11 个 cu_* 全在、brain_* 全不在）/ ping / 未知工具 isError / cu_review 白名单内写入 + `../` 越界拒绝（注入临时 goalMemoryRoot）
 - **主接缝 2** = `src/openhands-tools/e2e-mcp.test.ts`（参考源照搬 + SKILL.md 内联适配）：mock client 注入（setClientFactory 记录 goalStart/goalStop/status/abort/finish/result 调用），测工具面只含 e2e_* / spawn 必填校验 / observe 快照 / intervene 三分发 + 未知拒绝 / result errHits 验收三分支
 - 真实壳调用（REST/WS 集成）不在单测覆盖（参考源同：e2e 阶段验证）
 - 全量验收 = `npm run verify`
@@ -64,13 +64,13 @@
 | # | 决策点 | 选项 | 选择 | 为什么（含排除理由） |
 |---|--------|------|------|----------------------|
 | 1 | 模块范围 | cu_*/e2e_* + screen 全移植 / **cu_*/e2e_* 最小集 + screen 裁剪** | **最小集 + 裁剪** | 调研证实 cu_*/e2e_* 不依赖 screen 链路（依赖在 screen-bridge/dispatch 处断开）；screen 依赖未移植外设（screen-mcp 引擎/Python/OCR），裁剪不背债 |
-| 2 | 最小文件集 | 7 文件（types/timeout/http-mcp/brain-control/e2e-mcp + 2 测试） | **7 文件** | 调研报告 §6：仅依赖门面 + builtins + SDK（已装）；brain-control 测试零依赖直接跑 |
+| 2 | 最小文件集 | 7 文件（types/timeout/http-mcp/brain-link/e2e-mcp + 2 测试） | **7 文件** | 调研报告 §6：仅依赖门面 + builtins + SDK（已装）；brain-link 测试零依赖直接跑 |
 | 3 | 注册策略 | 注册到 ToolRegistry / **不注册（骨架+测试）** | **不注册** | 用户拍板 computer-use 未注册；工具面形态对齐（MCP server 可独立启动，注册由后续按需接） |
 | 4 | SKILL.md 模板 | 外部文件读取（参考源）/ **内联常量** | **内联常量** | 本项目无 computer-use SKILL.md 资产；内联避免路径依赖 + 测试可断言；模板内容从参考源 SKILL.md 提取 |
 | 5 | brainClient | 保留参考源模块级 let / **per-session keyed** | **per-session keyed** | scope 原语反模式（App 级隐式持有）；per-goalId 显式状态，session 结束清理 |
 | 6 | cu_run header | 保留"screen 工具限定" / **泛化** | **泛化** | 本项目 computer-use 未注册，小脑不限定 screen 工具；header 描述被管会话通用语义 |
-| 7 | 端口 | 参考源 8125（brain-control）/ 8126（e2e-mcp） | **保留参考源端口** | 延续 serve 17892 模式；env 可覆盖 |
-| 8 | 协议版本 | brain-control 手写 stdio 2024-11-05 / SDK 自协商 | **保持参考源现状** | 参考源已验证；SDK 1.30.0 同版 |
+| 7 | 端口 | 参考源 8125（brain-link）/ 8126（e2e-mcp） | **保留参考源端口** | 延续 serve 17892 模式；env 可覆盖 |
+| 8 | 协议版本 | brain-link 手写 stdio 2024-11-05 / SDK 自协商 | **保持参考源现状** | 参考源已验证；SDK 1.30.0 同版 |
 
 ## 接口定义
 
@@ -82,9 +82,9 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
 }
 
-// brain-control：cu_* 11 工具（cu_run/cu_abort/cu_resume/cu_pause/cu_interrupt/
+// brain-link：cu_* 11 工具（cu_run/cu_abort/cu_resume/cu_pause/cu_interrupt/
 //   cu_confirm/cu_finish/cu_cleanup/cu_status/cu_get_events/cu_review）
-//   - startBrainControlServer({input, output, toolTimeoutMs?, goalMemoryRoot?}) 手写 stdio MCP
+//   - startBrainLinkServer({input, output, toolTimeoutMs?, goalMemoryRoot?}) 手写 stdio MCP
 //   - cu_review resolve 白名单防 ../ 逃逸（goalMemoryRoot 注入）
 
 // e2e-mcp：e2e_* 4 工具（e2e_spawn/e2e_observe/e2e_intervene/e2e_result）
@@ -101,7 +101,7 @@ export interface ToolDef {
 
 ```bash
 # 运行形态（MCP server，注册由后续按需接）
-# brain-control: stdio / --http --port 8125
+# brain-link: stdio / --http --port 8125
 # e2e-mcp: stdio（McpServer + StdioServerTransport）/ http :8126
 
 # 错误码
@@ -111,7 +111,7 @@ ERR_OPENHANDS_TOOLS_UNKNOWN_TOOL / ERR_OPENHANDS_TOOLS_REVIEW_PATH（cu_review �
 ## 成功标准
 
 - [ ] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全过
-- [ ] brain-control.test.ts 全绿（11 cu_* 工具面 + cu_review 白名单/越界）
+- [ ] brain-link.test.ts 全绿（11 cu_* 工具面 + cu_review 白名单/越界）
 - [ ] e2e-mcp.test.ts 全绿（4 e2e_* + spawn 必填 + intervene 分发 + result errHits 三分支）
 - [ ] 无 screen 链路 import：`grep -rn "dispatch\|screen-bridge\|digest\|layout\|throttle\|screen-mcp" src/openhands-tools/` 无 import 命中
 - [ ] 无硬编码路径：`grep -rn "mcp_service\|computer_use_goal_runtime" src/openhands-tools/` 无命中（注释除外）

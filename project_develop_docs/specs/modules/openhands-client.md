@@ -28,7 +28,7 @@
 
 - serve.ts（大脑介入 HTTP 通道，:17892）
 - cli.ts / cli-main.ts（控制面 CLI）
-- brain-control.ts（cu_* 工具面）/ e2e-mcp.ts + http-mcp.ts（e2e_* 工具面）
+- brain-link.ts（cu_* 工具面）/ e2e-mcp.ts + http-mcp.ts（e2e_* 工具面）
 - tools/ 全部（screen 工具服务：screen-bridge/dispatch/digest/server/throttle/timeout/mcp-client/layout/entry）
 - trace-recorder.ts / review.ts / mcp-config.ts / tool-service.ts
 

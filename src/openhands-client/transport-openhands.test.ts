@@ -141,7 +141,7 @@ export async function run() {
     assert.deepEqual(body.confirmation_policy, { kind: "NeverConfirm" }, "粗粒度授权 → NeverConfirm");
   });
 
-  test("sessionNew 透传 mcpConfig 到 agent_settings（brain-control 挂载，D8）", async () => {
+  test("sessionNew 透传 mcpConfig 到 agent_settings（brain-link 挂载，D8）", async () => {
     const wsInstances: MockWebSocket[] = [];
     class LocalMockWebSocket extends MockWebSocket {
       constructor(url: string) {
@@ -161,7 +161,7 @@ export async function run() {
       workspacePath: "D:/brain-work",
       acpCommand: ["kimi", "acp"],
       mcpConfig: {
-        "brain-control": { command: "node", args: ["brain-control.js"], env: { OH_BASE_URL: "http://127.0.0.1:8000" } },
+        "brain-link": { command: "node", args: ["brain-link.js"], env: { OH_BASE_URL: "http://127.0.0.1:8000" } },
       },
       fetchImpl: fetchImpl as unknown as typeof fetch,
       WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
@@ -172,7 +172,7 @@ export async function run() {
     const body = call!.body as { agent_settings: Record<string, unknown> };
     const mcpConfig = body.agent_settings.mcp_config as Record<string, unknown>;
     assert.ok(mcpConfig, "mcp_config 进 agent_settings");
-    assert.ok((mcpConfig["brain-control"] as Record<string, unknown>).command === "node", "brain-control 挂载");
+    assert.ok((mcpConfig["brain-link"] as Record<string, unknown>).command === "node", "brain-link 挂载");
   });
 
   test("sessionPrompt → POST /{id}/events（SendMessageRequest{role,content,run}）", async () => {

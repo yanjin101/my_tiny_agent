@@ -6,7 +6,7 @@
 
 ## 目标终态
 
-`src/openhands-tools/` 是一个自包含的 MCP 工具面模块：`brain-control`（手写 stdio MCP，cu_* 11 工具控制小脑）+ `e2e-mcp`（官方 SDK MCP，e2e_* 4 工具观测大脑闭环）+ `http-mcp`（共享 streamable-http 传输层）+ `timeout`（超时包装）。全部消费 openhands-client 门面（App 级无状态句柄，per-session keyed），**不注册到工具面**（computer-use 未注册拍板），硬编码路径全 env 注入，测试零外部依赖可跑。
+`src/openhands-tools/` 是一个自包含的 MCP 工具面模块：`brain-link`（手写 stdio MCP，cu_* 11 工具控制小脑）+ `e2e-mcp`（官方 SDK MCP，e2e_* 4 工具观测大脑闭环）+ `http-mcp`（共享 streamable-http 传输层）+ `timeout`（超时包装）。全部消费 openhands-client 门面（App 级无状态句柄，per-session keyed），**不注册到工具面**（computer-use 未注册拍板），硬编码路径全 env 注入，测试零外部依赖可跑。
 
 ## 架构
 
@@ -18,7 +18,7 @@
                 │ MCP stdio / http      │ MCP（SDK）
                 ▼                       ▼
 ┌──────────────────────────┐  ┌──────────────────────────┐
-│ brain-control.ts         │  │ e2e-mcp.ts               │
+│ brain-link.ts         │  │ e2e-mcp.ts               │
 │ 手写 stdio JSON-RPC      │  │ McpServer + SDK transport│
 │ cu_* 11 工具（cerebellum+ │  │ e2e_* 4 工具             │
 │   review 分区）           │  │   goal 循环 + errHits 验收│
@@ -41,7 +41,7 @@
 
 ```mermaid
 graph TD
-    A[agent 大脑/主 agent] -->|MCP stdio| B[brain-control: cu_* 11 工具]
+    A[agent 大脑/主 agent] -->|MCP stdio| B[brain-link: cu_* 11 工具]
     A -->|MCP SDK| C[e2e-mcp: e2e_* 4 工具]
     B --> H[http-mcp: streamable-http 共享传输]
     C --> H
@@ -62,14 +62,14 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
 }
 
-/** brain-control：手写 stdio MCP server 入口（虚拟流注入测试） */
-export interface BrainControlServerOptions {
+/** brain-link：手写 stdio MCP server 入口（虚拟流注入测试） */
+export interface BrainLinkServerOptions {
   input: Readable;
   output: Writable;
   toolTimeoutMs?: number;       // 默认 30s
   goalMemoryRoot?: string;      // cu_review 白名单根（测试注入临时目录）
 }
-export function startBrainControlServer(opts: BrainControlServerOptions): void;
+export function startBrainLinkServer(opts: BrainLinkServerOptions): void;
 
 /** e2e-mcp：客户端工厂注入（测试 mock）+ 直接 handleCall */
 export type ClientFactory = (workDir: string) => OpenHandsClient;
@@ -94,12 +94,12 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): 
 
 ## 关键流程
 
-### cu_run：agent → MCP → brain-control → openhands-client → 壳
+### cu_run：agent → MCP → brain-link → openhands-client → 壳
 
 ```mermaid
 sequenceDiagram
     participant A as agent（大脑）
-    participant B as brain-control（cu_*）
+    participant B as brain-link（cu_*）
     participant C as openhands-client
     participant S as 壳 agent-server
 
@@ -132,10 +132,10 @@ sequenceDiagram
 
 ## 设计原则
 
-- **MCP 形态分离**：brain-control 手写 stdio JSON-RPC（协议版本 2024-11-05，零 SDK 依赖）；e2e-mcp 官方 SDK（McpServer + StdioServerTransport + streamableHttp）——两形态各自独立，共享 http-mcp 传输层
+- **MCP 形态分离**：brain-link 手写 stdio JSON-RPC（协议版本 2024-11-05，零 SDK 依赖）；e2e-mcp 官方 SDK（McpServer + StdioServerTransport + streamableHttp）——两形态各自独立，共享 http-mcp 传输层
 - **不注册（骨架 + 测试可跑）**：computer-use 未注册拍板延续；MCP server 可独立启动（stdio/--http），接入由后续按需
 - **Scope 原语**：client 实例 App 级无状态句柄（per-session keyed，state 在壳/engine.state 文件）；**消除模块级 `let brainClient`**（参考源反模式边缘，e2e-mcp.ts:130）→ Map<sessionId, client> 显式持有，session 结束清理
 - **裁剪不背债**：screen 工具服务 13 文件裁剪（依赖未移植外设）；OH_CEREBELLUM_MCP_CONFIG 留空；SKILL.md 模板内联（无外部资产依赖）
 - **env 注入不硬编码**：OH_BASE_URL/OH_PROJECT_ROOT/OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR 全环境变量（no-user-path，参考源 4 处硬编码全清）
-- **测试零外部依赖**：brain-control 虚拟 stdio PairIO；e2e-mcp mock client 注入（setClientFactory）——不连真实壳，单测全覆盖工具面/白名单/验收三分支
+- **测试零外部依赖**：brain-link 虚拟 stdio PairIO；e2e-mcp mock client 注入（setClientFactory）——不连真实壳，单测全覆盖工具面/白名单/验收三分支
 - **错误码**：ERR_OPENHANDS_TOOLS_* 前缀（UNKNOWN_TOOL / REVIEW_PATH 越界）

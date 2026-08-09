@@ -1,6 +1,6 @@
 // =============================================================================
 // src/openhands-tools/types.ts — openhands-tools 模块类型单一事实源
-// cu_*/e2e_* 工具面（MCP server 形态）：cu_*（大脑控制小脑，brain-control）
+// cu_*/e2e_* 工具面（MCP server 形态）：cu_*（大脑控制小脑，brain-link）
 //   + e2e_*（主 agent 观测，e2e-mcp）。移植自参考源 openhand_service/tools/
 //   （参考源 = MYPI_REF），screen 工具服务链路裁剪（computer-use 未注册拍板）。
 // =============================================================================
@@ -16,8 +16,8 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
 }
 
-/** brain-control：手写 stdio MCP server 入口（虚拟流注入测试） */
-export interface BrainControlServerOptions {
+/** brain-link：手写 stdio MCP server 入口（虚拟流注入测试） */
+export interface BrainLinkServerOptions {
   /** stdio 输入（测试注入 PairIO） */
   input: Readable;
   /** stdio 输出（测试注入 PairIO；stdout 只走协议，日志走 stderr） */
@@ -45,7 +45,7 @@ export const ENV = {
   auditsDir: process.env.AUDITS_DIR ?? joinDefault(process.env.OH_PROJECT_ROOT ?? process.cwd(), ".mypi", "goal_memory", "audits"),
   /** 小脑会话 mcp_config JSON（screen-tools 挂载——本项目 screen 未移植，默认不设） */
   cerebellumMcpConfig: process.env.OH_CEREBELLUM_MCP_CONFIG,
-  /** 大脑会话 mcp_config JSON（brain-control 挂载，e2e_spawn 用） */
+  /** 大脑会话 mcp_config JSON（brain-link 挂载，e2e_spawn 用） */
   brainMcpConfig: process.env.OH_BRAIN_MCP_CONFIG,
 } as const;
 

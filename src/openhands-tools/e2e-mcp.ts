@@ -26,7 +26,7 @@ import { ENV, type ClientFactory } from "./types.ts";
 /** 大脑会话 state dir（当前单活跃会话语义——目录共享，靠 spawn 覆盖最近；per-session dir 隔离后续按需） */
 const BRAIN_STATE_DIR = `${ENV.stateDir}/e2e-mcp-brain`;
 
-/** 大脑会话 transport（连壳 + 挂 brain-control mcpConfig——大脑拿到 cu_* 工具面） */
+/** 大脑会话 transport（连壳 + 挂 brain-link mcpConfig——大脑拿到 cu_* 工具面） */
 function makeBrainTransport(workDir: string, mcpConfigJson: string | undefined): OpenHandsTransport {
   let mcpConfig: Record<string, unknown> | undefined;
   if (mcpConfigJson !== undefined && mcpConfigJson.length > 0) {
@@ -61,7 +61,7 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
 
 【上下文】
 - 小脑会话：壳（agent-server），workflow 引用 <路径>（当前 vN）
-- 你的工具面：brain-control MCP（cu_run/cu_abort/cu_status/cu_get_events 控制小脑；
+- 你的工具面：brain-link MCP（cu_run/cu_abort/cu_status/cu_get_events 控制小脑；
   cu_review 复盘沉淀写 goal_memory）
 - 验收标准：<验收标准>
 - 状态位置（**无状态大脑机制**：只读写本 goal 状态，不读全局坑库）：坑记录
@@ -102,7 +102,7 @@ export const TOOLS = [
   {
     name: "e2e_spawn",
     description:
-      "建大脑会话给 goal（观测起点）：创建壳内大脑会话（kimi acp + brain-control cu_* 工具面），注入完整闭环指令（goal + 验收标准 + 闭环协议），官方 goal 循环自治。参数：goal（任务描述）、acceptance（验收标准，如'errHits 非空'）、workDir（可选）。返回大脑会话 id。",
+      "建大脑会话给 goal（观测起点）：创建壳内大脑会话（kimi acp + brain-link cu_* 工具面），注入完整闭环指令（goal + 验收标准 + 闭环协议），官方 goal 循环自治。参数：goal（任务描述）、acceptance（验收标准，如'errHits 非空'）、workDir（可选）。返回大脑会话 id。",
     inputSchema: {
       type: "object",
       properties: {

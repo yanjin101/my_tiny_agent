@@ -79,7 +79,7 @@ sequenceDiagram
 | screen-tools | 8123 | node tsx src/screen-tools/http-entry-screen.ts | http 常驻 MCP（真实消费方） |
 | agent-server | 8000 | python -m openhands.agent_server | 外部 OpenHands SDK（引用） |
 
-serve / brain-control / e2e：服务定义预留（有消费方按同一 ServiceProc 模式追加——B1 决策）
+serve / brain-link / e2e：服务定义预留（有消费方按同一 ServiceProc 模式追加——B1 决策）
 
 ## 类型定义（先于实现）
 

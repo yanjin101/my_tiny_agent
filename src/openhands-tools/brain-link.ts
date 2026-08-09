@@ -1,6 +1,6 @@
 // =============================================================================
-// src/openhands-tools/brain-control.ts — brain-control MCP server（cu_* 工具面）
-// 形态（参考源 = MYPI_REF openhand_service/tools/brain-control.ts）：消费层
+// src/openhands-tools/brain-link.ts — brain-link MCP server（cu_* 工具面）
+// 形态（参考源 = MYPI_REF openhand_service/tools/ 工具面模块）：消费层
 //   （openhands-client）包装成 MCP server 暴露给大脑——大脑经 cu_* 工具控制小脑。
 //   分层：cerebellum（小脑控制，10 工具）/ review（复盘沉淀，1 工具）。
 // 移植适配：
@@ -20,7 +20,7 @@ import type { OpenHandsClient } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
 import type { EngineEvent, SignalEvent } from "../openhands-client/index.ts";
 import { withTimeout } from "./timeout.ts";
-import { ENV, type BrainControlServerOptions, type ToolDef } from "./types.ts";
+import { ENV, type BrainLinkServerOptions, type ToolDef } from "./types.ts";
 
 /** 单工具调用超时（长轮询除外） */
 const TOOL_TIMEOUT_MS = 30_000;
@@ -135,7 +135,7 @@ function makeTransport(workDir: string, mcpConfigJson: string | undefined): Open
     try {
       mcpConfig = JSON.parse(mcpConfigJson) as Record<string, unknown>;
     } catch {
-      process.stderr.write(`[brain-control] 忽略非法 mcpConfig: ${mcpConfigJson}\n`);
+      process.stderr.write(`[brain-link] 忽略非法 mcpConfig: ${mcpConfigJson}\n`);
     }
   }
   return new OpenHandsTransport({
@@ -183,7 +183,7 @@ async function longPollEvents(ctx: TargetCtx, after: number, timeoutMs: number):
 // ---------------------------------------------------------------------------
 // 目标路由：cu_* → cerebellum
 // ---------------------------------------------------------------------------
-class BrainControlServer {
+class BrainLinkServer {
   private readonly targets = new Map<string, TargetCtx>();
   private closed = false;
 
@@ -210,7 +210,7 @@ class BrainControlServer {
     const mcpConfigJson = ENV.cerebellumMcpConfig;
     const workDir = process.env.OH_WORKDIR ?? ENV.projectRoot;
     const transport = makeTransport(workDir, mcpConfigJson);
-    const stateDir = `${ENV.stateDir}/brain-control-${name}`; // per-target 独立 state dir
+    const stateDir = `${ENV.stateDir}/brain-link-${name}`; // per-target 独立 state dir
     const client = createOpenHandsClient({
       dir: stateDir,
       transport,
@@ -326,11 +326,11 @@ class BrainControlServer {
 // ---------------------------------------------------------------------------
 // MCP stdio 协议分发
 // ---------------------------------------------------------------------------
-export function startBrainControlServer(options: Partial<BrainControlServerOptions> = {}): { close(): void } {
+export function startBrainLinkServer(options: Partial<BrainLinkServerOptions> = {}): { close(): void } {
   const input = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;
   const toolTimeoutMs = options.toolTimeoutMs ?? TOOL_TIMEOUT_MS;
-  const server = new BrainControlServer(input, output, options.goalMemoryRoot);
+  const server = new BrainLinkServer(input, output, options.goalMemoryRoot);
 
   const respond = (msg: Record<string, unknown>) => {
     if (server === null) return;
@@ -353,7 +353,7 @@ export function startBrainControlServer(options: Partial<BrainControlServerOptio
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "mypi-brain-control", version: "0.1.0" },
+          serverInfo: { name: "mypi-brain-link", version: "0.1.0" },
         },
       });
       return;
@@ -414,16 +414,16 @@ if (import.meta.main) {
     const port = portArg !== -1 ? Number(process.argv[portArg + 1]) : 8125;
     const { startHttpMcpServer } = await import("./http-mcp.ts");
     // 单例（每请求新建会丢 targets/events cursor——长轮询 cu_get_events 跨请求
-    // 必须共享同一 BrainControlServer 实例；http 长驻进程内一次创建）
-    const bs = new BrainControlServer(process.stdin, process.stdout);
+    // 必须共享同一 BrainLinkServer 实例；http 长驻进程内一次创建）
+    const bs = new BrainLinkServer(process.stdin, process.stdout);
     const server = await startHttpMcpServer({
       port,
-      name: "brain-control",
+      name: "brain-link",
       tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
       // 单工具调用超时（对齐 stdio 30s——http 模式无 stdio 的 withTimeout 包装，防壳 REST 卡死挂起）
       callTool: (name, args) => withTimeout(bs.call(name, args), TOOL_TIMEOUT_MS, name),
     });
-    console.error(`[brain-control-http] 启动 OK port=${server.port}（service 管理生命周期）`);
+    console.error(`[brain-link-http] 启动 OK port=${server.port}（service 管理生命周期）`);
     process.on("SIGINT", async () => {
       await server.close();
       process.exit(0);
@@ -433,10 +433,10 @@ if (import.meta.main) {
       process.exit(0);
     });
     process.on("uncaughtException", (e) => {
-      process.stderr.write(`[brain-control-http] uncaught: ${e?.stack ?? String(e)}\n`);
+      process.stderr.write(`[brain-link-http] uncaught: ${e?.stack ?? String(e)}\n`);
     });
   } else {
-    const server = startBrainControlServer({});
+    const server = startBrainLinkServer({});
     process.on("SIGINT", () => {
       server.close();
       process.exit(0);
@@ -446,7 +446,7 @@ if (import.meta.main) {
       process.exit(0);
     });
     process.on("uncaughtException", (e) => {
-      process.stderr.write(`[brain-control] uncaught: ${e?.stack ?? String(e)}\n`);
+      process.stderr.write(`[brain-link] uncaught: ${e?.stack ?? String(e)}\n`);
     });
   }
 }

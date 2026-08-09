@@ -14,7 +14,7 @@ tools:
 ## 模块专属规范（openhands-tools，2026-08-09 06 移植）
 
 - **定位**：openhands-client 第三个消费方——MCP 工具面（cu_* 控制小脑 + e2e_* 观测闭环）；**不注册到工具面**（computer-use 未注册拍板）
-- **工具面**：brain-control = cu_* 11 工具（cerebellum 10 + review 1，手写 stdio JSON-RPC 2024-11-05，零 SDK）；e2e-mcp = e2e_* 4 工具（官方 SDK McpServer）
+- **工具面**：brain-link = cu_* 11 工具（cerebellum 10 + review 1，手写 stdio JSON-RPC 2024-11-05，零 SDK）；e2e-mcp = e2e_* 4 工具（官方 SDK McpServer）
 - **screen 裁剪**：无 dispatch/digest/layout/screen-bridge/throttle/mcp-client import（13 文件 computer-use 链路未移植）
 - **env 注入不硬编码**：OH_BASE_URL/OH_PROJECT_ROOT/OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR 全环境变量；无参考源 mcp_service 布局、无盘符
 - **SKILL.md 模板内联**：GOAL_INSTRUCTION_TEMPLATE 常量（含"闭环流程"供测试断言），不读外部资产
@@ -27,7 +27,7 @@ tools:
 
 ## 审查清单（对照 spec 决策表）
 
-1. **MCP 协议边界**：brain-control 手写 stdio（initialize/tools/list/tools/call/ping + 通知无响应 + method not found）；e2e-mcp SDK（tool() 旧签名 + jsonSchemaToZodShape——raw shape 参数透传）
+1. **MCP 协议边界**：brain-link 手写 stdio（initialize/tools/list/tools/call/ping + 通知无响应 + method not found）；e2e-mcp SDK（tool() 旧签名 + jsonSchemaToZodShape——raw shape 参数透传）
 2. **工具面完整性**：cu_* 11 全在（无 brain_*——监督统一 e2e）；e2e_* 4 全在（无 cu_/screen_ 外露）
 3. **cu_review 白名单**：resolve 防 ../ 逃逸，path 必须在 goalMemoryRoot 内（默认 ENV.goalMemoryRoot，测试注入临时目录）
 4. **per-session 状态**：e2e-mcp 无模块级 `let brainClient`；Map keyed by session_id；setClientFactory 清 Map；无状态泄漏（Map 无人清理？——observe/intervene/result 复用最近，spawn 覆盖）
@@ -35,7 +35,7 @@ tools:
 6. **resetTaskState 无调用**：`grep -rn "resetTaskState" src/openhands-tools/` 无命中
 7. **SKILL.md 内联**：无外部文件读取（loadGoalInstruction 只用常量替换占位符）；模板含"闭环流程"
 8. **错误处理**：tools/call 抛错 → isError + 消息（不崩溃）；cu_review 越界 → isError + 白名单提示
-9. **测试**：brain-control 虚拟 stdio PairIO（零外部依赖）；e2e-mcp mock client 注入；测试串行（{name, fn} + for await，无立即入队竞态）；workDir 断言无硬编码项目名
+9. **测试**：brain-link 虚拟 stdio PairIO（零外部依赖）；e2e-mcp mock client 注入；测试串行（{name, fn} + for await，无立即入队竞态）；workDir 断言无硬编码项目名
 
 ## 已知坑（历史审查发现，勿重复报）
 

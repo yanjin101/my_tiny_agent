@@ -6,7 +6,7 @@
 //   - 服务注册表仅 2 个（B1 决策）：screen-tools（本仓真实消费方）/ agent-server（外部 OpenHands SDK，
 //     SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）、
-//     brain-control/e2e-mcp 服务定义（本项目无此进程）
+//     brain-link/e2e-mcp 服务定义（本项目无此进程）
 //   - ORPHAN_PATTERNS 按本项目实际进程名精简：entry.ts / win-ocr / http-entry-screen / agent_server / screen-mcp
 //   - 错误码沿用 ERR_SERVICE_*（RUNNING/PORT_BUSY/SPAWN/PID_MISMATCH/ACTION）
 // 形态（参考源 design §3.2，2026-08-06 定版）：所有长驻进程由 service 统一管理——start 拉起 +

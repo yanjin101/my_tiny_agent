@@ -53,6 +53,7 @@ async function runAll() {
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
+    await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     console.error(`\n⚠️ --only ${onlyFilter} 未命中任何已注册模块（对照上方模块名）`);
     clearTimeout(watchdog);
     process.exit(1);
@@ -126,6 +127,10 @@ async function runAll() {
   // screen-tools 消费层测试（08 移植）
   const screenToolsTest = await import("../screen-tools/screen-tools.test.ts");
   await screenToolsTest.run();
+
+  // service 进程管理测试（09 移植，built-in-cli/service）
+  const serviceTest = await import("../../built-in-cli/service/service.test.ts");
+  await serviceTest.run();
 
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");

@@ -80,6 +80,7 @@ project_develop_docs/      → (文档目录，非源码架构)
 | 树一致性检查 | `tree-consistency.md` | 已完成 | `built-in-cli/check/` |
 | Trace 可观测性 | `trace.md` | 已完成 | `built-in-cli/trace/` |
 | Window-Facts（Win32 窗口事实源） | `window-facts.md` | 已完成 | `built-in-cli/window-facts/` |
+| App 级进程管理（09） | `service-manager.md` | 已完成（2026-08-09 start/stop/status + taskkill 进程树，管 screen-tools 常驻 + agent-server 外部引用） | `built-in-cli/service/` |
 | Hooks 系统 | `hooks.md` | 已完成 | `src/hooks/` + `.agents/skills/mypi-hooks/` |
 | Overseer 自监督 | `overseer.md` | 已完成 | `.agents/skills/mypi-hooks/overseer/` |
 | MCP 客户端 | `mcp-client.md` | 已完成 | `src/tools/builtins/mcp/` |

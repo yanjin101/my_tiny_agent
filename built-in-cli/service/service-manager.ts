@@ -1,0 +1,413 @@
+// =============================================================================
+// built-in-cli/service/service-manager.ts — App 级进程管理（service）
+// 移植自参考源 infra/service-manager.mts（参考源 = MYPI_REF），适配：
+//   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
+//   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
+//   - 服务注册表仅 2 个（B1 决策）：screen-tools（本仓真实消费方）/ agent-server（外部 OpenHands SDK，
+//     SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）
+//   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）、
+//     brain-control/e2e-mcp 服务定义（本项目无此进程）
+//   - ORPHAN_PATTERNS 按本项目实际进程名精简：entry.ts / win-ocr / http-entry-screen / agent_server / screen-mcp
+//   - 错误码沿用 ERR_SERVICE_*（RUNNING/PORT_BUSY/SPAWN/PID_MISMATCH/ACTION）
+// 形态（参考源 design §3.2，2026-08-06 定版）：所有长驻进程由 service 统一管理——start 拉起 +
+//   pid 文件 + 就绪探测；stop 按 pid 文件 taskkill /T 杀整树 + 孤儿兜底；status 查活性。
+//   唯一停止路径 = service stop（参考源坑 51：TaskStop 只杀顶层 → 孤儿）。
+// =============================================================================
+
+import { execFile, execSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { CLIHelpResponse, PidFile, ServiceIo, ServiceManagerEnv, ServiceProc } from "./types.ts";
+
+// ---- 路径（去盘符硬编码：SERVICE_PROJECT_ROOT ?? 从本文件上溯到项目根）----
+function detectProjectRoot(fromUrl: string): string {
+  // service-manager.ts 位于 <项目根>/built-in-cli/service/ → 文件所在目录上溯 2 级 = 项目根
+  return join(dirname(fileURLToPath(fromUrl)), "..", "..");
+}
+
+export const ROOT = process.env.SERVICE_PROJECT_ROOT ?? detectProjectRoot(import.meta.url);
+
+// ---- 端口分配（单一事实源，参考源 design §3.2 精简为 2 个）----
+export const PORTS = {
+  screenTools: 8123,
+  agentServer: 8000,
+} as const;
+
+// ---- 服务定义（单一事实源：端口/命令/参数；io 可注入——readyCheck 的 fetch 用 io.fetch，测试 mock 必需）----
+export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; agentServerCwd?: string }, io: ServiceIo = defaultIo): ServiceProc[] {
+  const tsxCli = join(env.projectRoot, "node_modules", "tsx", "dist", "cli.mjs");
+  const defs: ServiceProc[] = [
+    {
+      key: "screen-tools",
+      command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
+      args: [tsxCli, join(env.projectRoot, "src", "screen-tools", "http-entry-screen.ts"), "--port", String(PORTS.screenTools)],
+      port: PORTS.screenTools,
+      readyCheck: async () => {
+        try {
+          const r = await io.fetch(`http://127.0.0.1:${PORTS.screenTools}/mcp`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+            signal: AbortSignal.timeout(2000),
+          });
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      },
+    },
+  ];
+
+  // agent-server：外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）。agentServerPy 未提供时
+  // 从 serviceDefs 排除（B1 决策：screen-tools 才是真实消费方，agent-server 缺配置不阻塞 start）。
+  if (env.agentServerPy !== undefined && env.agentServerPy.length > 0) {
+    defs.push({
+      key: "agent-server",
+      command: env.agentServerPy,
+      args: ["-m", "openhands.agent_server", "--port", String(PORTS.agentServer)],
+      cwd: env.agentServerCwd,
+      port: PORTS.agentServer,
+      readyCheck: async () => {
+        try {
+          const r = await io.fetch(`http://127.0.0.1:${PORTS.agentServer}/api/conversations/search?limit=1`, {
+            signal: AbortSignal.timeout(2000),
+          });
+          return r.ok;
+        } catch {
+          return false;
+        }
+      },
+    });
+  }
+  return defs;
+}
+
+// ---- 外部副作用默认实现（真实 shell/fetch；测试注入 mock 见 service.test.ts）----
+export const defaultIo: ServiceIo = {
+  execSync: (cmd, opts) => execSync(cmd, { stdio: "pipe", encoding: "utf-8", timeout: 10_000, ...opts }).toString(),
+  execFileP: (cmd, args, opts) =>
+    new Promise((resolve, reject) => {
+      execFile(cmd, args, { timeout: 10_000, ...opts }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    }),
+  fetch: (url, init) => fetch(url, init),
+};
+
+// ---- 孤儿清理（坑 51 兜底）：枚举 commandline 匹配的进程，taskkill /T ----
+// 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
+// http-entry-screen（screen-tools http 常驻）/ agent_server（agent-server 模块）/ screen-mcp（自研 MCP 引擎）
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "agent_server", "screen-mcp"];
+
+export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
+  const killed: string[] = [];
+  // 用 PowerShell 枚举匹配进程（不含自身）
+  let ps = "";
+  try {
+    ps = await io.execFileP(
+      "powershell",
+      ["-NoProfile", "-Command",
+        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '(${ORPHAN_PATTERNS.join("|")})' -and $_.ProcessId -ne $PID } | Select-Object -ExpandProperty ProcessId`],
+      { timeout: 10_000 },
+    );
+  } catch { /* PowerShell 不可用/超时 → 无枚举结果 */ }
+  const pids = ps.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
+  for (const pid of pids) {
+    try {
+      // execSync 内部用 cmd.exe 执行，单斜杠原样传递（不经 bash MSYS 转换）
+      io.execSync(`taskkill /F /T /PID ${pid}`);
+      killed.push(pid);
+    } catch { /* 已退出 */ }
+  }
+  return killed;
+}
+
+/** 查端口 LISTEN 的 PID（PowerShell，确定性事实源）——空数组 = 端口空闲 */
+export function portListenPids(port: number, io: ServiceIo = defaultIo): number[] {
+  try {
+    const out = io.execSync(
+      `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess"`,
+      { timeout: 10_000 },
+    );
+    return out.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^\d+$/.test(s)).map(Number);
+  } catch {
+    return [];
+  }
+}
+
+/** pid 是否等于 ancestor 或为其子孙（进程树归属判断——Start-Process 拿的是 tsx CLI 父 pid，
+ *  实际监听端口的是它 spawn 的执行进程子 pid，父子关系导致直接相等判断会误报） */
+export function pidDescendsFrom(pid: number, ancestor: number, io: ServiceIo = defaultIo): boolean {
+  let cur = pid;
+  for (let i = 0; i < 10; i++) {
+    if (cur === ancestor) return true;
+    try {
+      const out = io.execSync(
+        `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${cur}' -ErrorAction SilentlyContinue).ParentProcessId"`,
+        { timeout: 10_000 },
+      );
+      const parent = Number(out.trim());
+      if (!parent || parent === cur) return false;
+      cur = parent;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+// ---- 错误码（沿用参考源 ERR_SERVICE_*）----
+export const ERR = {
+  RUNNING: "ERR_SERVICE_RUNNING",
+  PORT_BUSY: "ERR_SERVICE_PORT_BUSY",
+  SPAWN: "ERR_SERVICE_SPAWN",
+  PID_MISMATCH: "ERR_SERVICE_PID_MISMATCH",
+  ACTION: "ERR_SERVICE_ACTION",
+  READY: "ERR_SERVICE_READY",
+  UNKNOWN_CMD: "ERR_SERVICE_UNKNOWN_CMD",
+} as const;
+
+function serviceError(code: string, message: string): Error {
+  return new Error(`${code}: ${message}`);
+}
+
+// ---- 管理器（env/io 注入：测试用临时目录 + mock io，运行期用默认值）----
+export interface ServiceManager {
+  serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS }>;
+  serviceStop(): Promise<{ status: string; killed: string[]; orphans: string[] }>;
+  serviceStatus(): Promise<{ status: string; pidFile: PidFile | null; procs: Array<{ key: string; alive: boolean; port?: number }> }>;
+  readPidFile(): PidFile | null;
+  writePidFile(data: PidFile): void;
+  killOrphans(): Promise<string[]>;
+}
+
+export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = defaultIo): ServiceManager {
+  const pidFile = env.pidFile ?? join(env.projectRoot, ".mypi", "service", "service.pid.json");
+
+  function readPidFile(): PidFile | null {
+    if (!existsSync(pidFile)) return null;
+    try {
+      return JSON.parse(readFileSync(pidFile, "utf-8")) as PidFile;
+    } catch {
+      return null;
+    }
+  }
+
+  function writePidFile(data: PidFile): void {
+    mkdirSync(dirname(pidFile), { recursive: true });
+    writeFileSync(pidFile, JSON.stringify(data, null, 2), "utf-8");
+  }
+
+  // ---- 防重辅助：pid 文件中任一进程存活？----
+  async function anyProcAlive(pidFileData: PidFile, ioImpl: ServiceIo): Promise<boolean> {
+    for (const p of Object.values(pidFileData.procs)) {
+      try {
+        const out = ioImpl.execSync(
+          `powershell -NoProfile -Command "if (Get-Process -Id ${p.pid} -ErrorAction SilentlyContinue) { '1' } else { '0' }"`,
+          { timeout: 10_000 },
+        );
+        if (out.trim().endsWith("1")) return true;
+      } catch { /* 检测失败视为不可用 */ }
+    }
+    return false;
+  }
+
+  async function serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS }> {
+    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools 才是真实消费方
+    if (env.agentServerPy === undefined || env.agentServerPy.length === 0) {
+      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123");
+    }
+
+    // 防重复：已有 pid 文件且进程存活 → 报错（不静默重拉）；stale（进程已死）→ 视为残留，清掉允许重拉
+    const existing = readPidFile();
+    if (existing) {
+      const anyAlive = await anyProcAlive(existing, io);
+      if (anyAlive) {
+        throw serviceError(ERR.RUNNING, `service 已在运行（${existing.started_at}），先 service stop 再 start`);
+      }
+      console.error(`[service] 检测到 stale pid 文件（进程已死）——清理后重新拉起`);
+      rmSync(pidFile, { force: true });
+    }
+
+    // 坑 57 v2：start 前置端口占用检查——残留进程占端口直接报错，不静默拉起新进程
+    const defs = serviceDefs(env, io);
+    for (const def of defs) {
+      if (!def.port) continue;
+      const pids = portListenPids(def.port, io);
+      if (pids.length > 0) {
+        throw serviceError(
+          ERR.PORT_BUSY,
+          `${def.key} 端口 ${def.port} 已被 PID ${pids.join(",")} 监听（残留进程？）——先 service stop 清理或 taskkill 该 PID，再 start`,
+        );
+      }
+    }
+
+    const procs: PidFile["procs"] = {};
+    const started: string[] = [];
+
+    // 第一步：并行 Start-Process 全部服务（只拿 PID，不等待就绪——一个服务慢不阻塞其他）
+    for (const def of defs) {
+      // Windows 完全脱离：PowerShell Start-Process 启动独立进程（无 Job 继承，
+      // 父进程退出子进程存活；taskkill /T 杀整树仍有效——坑 51/坑 55）。
+      // ⚠️ 踩坑：Start-Process 的 -RedirectStandardError/-RedirectStandardOutput
+      //    对会 spawn 子进程树的长驻服务挂起（子进程继承管道 → 等 EOF 永不返回）。
+      //    → 完全不用 Redirect；日志由各服务进程自身写（screen-tools http-entry 已 console.error 到 stdout）。
+      const envStr = Object.entries(def.env ?? {})
+        .map(([k, v]) => `$env:${k}='${v.replace(/'/g, "''")}';`)
+        .join("");
+      const psCmd = `${envStr}Start-Process -FilePath '${def.command}' -ArgumentList '${def.args.map((a) => a.replace(/'/g, "''")).join("','")}' -WorkingDirectory '${(def.cwd ?? env.projectRoot).replace(/'/g, "''")}' -WindowStyle Hidden -PassThru | Select-Object -ExpandProperty Id`;
+      const out = io.execSync(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, {
+        timeout: 60_000, // Start-Process 本身快，但 PowerShell 首次加载/日志句柄可能慢——放宽
+      });
+      const pidMatch = out.match(/\b(\d{3,})\b/);
+      if (!pidMatch) throw serviceError(ERR.SPAWN, `${def.key} 启动失败（无 PID）: ${out.trim().slice(0, 100)}`);
+      procs[def.key] = { pid: Number(pidMatch[1]), port: def.port };
+      started.push(def.key);
+    }
+
+    // 第二步：统一 readyCheck（全部启动后各自等就绪，总预算 90s）
+    const readyDeadline = Date.now() + 90_000;
+    const pending = defs.filter((d) => d.readyCheck);
+    while (pending.length > 0 && Date.now() < readyDeadline) {
+      for (const def of [...pending]) {
+        if (await def.readyCheck!()) {
+          pending.splice(pending.indexOf(def), 1);
+        }
+      }
+      if (pending.length > 0) await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (pending.length > 0) {
+      const notReady = pending.map((d) => d.key).join(",");
+      // 未就绪且端口空闲 = 服务启动失败（入口错误/进程秒退）——不静默返回 ok
+      const deadProcs = pending.filter((d) => !d.port || portListenPids(d.port, io).length === 0);
+      if (deadProcs.length > 0) {
+        throw serviceError(ERR.READY, `服务未就绪且未监听端口（启动失败？）: ${deadProcs.map((d) => d.key).join(",")}——检查入口脚本/日志，先 service stop 清理再 start`);
+      }
+      console.error(`[service] 以下服务未就绪: ${notReady}（继续，service status 可查）`);
+    }
+
+    // 坑 57 v2：验证端口响应者 = 本次启动 PID——readyCheck 只探测端口可达，
+    // 残留旧进程占端口会误判成功（实际服务的是旧进程）。确定性事实源：netstat LISTEN PID。
+    const pidMismatch: string[] = [];
+    for (const def of defs) {
+      if (!def.port) continue;
+      const expected = procs[def.key]?.pid;
+      if (expected === undefined) continue;
+      const pids = portListenPids(def.port, io);
+      if (pids.length > 0 && !pids.some((p) => pidDescendsFrom(p, expected, io))) {
+        pidMismatch.push(`${def.key} 端口 ${def.port} 被 PID ${pids.join(",")} 监听（非本次 ${expected} 或其进程树）`);
+      }
+    }
+    if (pidMismatch.length > 0) {
+      throw serviceError(ERR.PID_MISMATCH, `${pidMismatch.join("；")}——端口被残留进程占用，本次启动未监听成功，先清理再 start`);
+    }
+
+    writePidFile({ started_at: new Date().toISOString(), procs });
+    return { status: "ok", procs: started, ports: PORTS };
+  }
+
+  async function serviceStop(): Promise<{ status: string; killed: string[]; orphans: string[] }> {
+    const killed: string[] = [];
+    const pidFileData = readPidFile();
+    if (pidFileData) {
+      for (const [key, p] of Object.entries(pidFileData.procs)) {
+        try {
+          // execSync 内部用 cmd.exe，单斜杠原样传递
+          io.execSync(`taskkill /F /T /PID ${p.pid}`);
+          killed.push(`${key}(${p.pid})`);
+        } catch { killed.push(`${key}(${p.pid}: 已退出)`); }
+      }
+      rmSync(pidFile, { force: true });
+    }
+    // 孤儿兜底清理（坑 51）：枚举残留 entry.ts/win-ocr/http-entry-screen/agent_server/screen-mcp
+    const orphans = await killOrphans(io);
+    return { status: "ok", killed, orphans };
+  }
+
+  async function serviceStatus(): Promise<{ status: string; pidFile: PidFile | null; procs: Array<{ key: string; alive: boolean; port?: number }> }> {
+    const pidFileData = readPidFile();
+    if (!pidFileData) return { status: "stopped", pidFile: null, procs: [] };
+    const procs = [];
+    for (const [key, p] of Object.entries(pidFileData.procs)) {
+      let alive = false;
+      try {
+        // 用 PowerShell 检测（tasklist /FI 在 Git Bash 会被 MSYS 路径转换破坏）
+        const out = io.execSync(
+          `powershell -NoProfile -Command "if (Get-Process -Id ${p.pid} -ErrorAction SilentlyContinue) { '1' } else { '0' }"`,
+          { timeout: 10_000 },
+        );
+        alive = out.trim().endsWith("1");
+      } catch { alive = false; }
+      procs.push({ key, alive, port: p.port });
+    }
+    return { status: "running", pidFile: pidFileData, procs };
+  }
+
+  return { serviceStart, serviceStop, serviceStatus, readPidFile, writePidFile, killOrphans };
+}
+
+// ---- CLI（bin.js 经 tsx spawn 本文件；help --json 契约对齐 cli-harness scanner——顶层 CLIHelpResponse）----
+export function buildHelp(baseDir: string): CLIHelpResponse {
+  return {
+    version: "1.0",
+    cli: "service",
+    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + agent-server 8000）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
+    base_dir: baseDir,
+    commands: [
+      { name: "help", description: "显示命令表（help --json 契约）", params: { type: "object", properties: {}, required: [] } },
+      { name: "start", description: "拉起全部服务并等待就绪（agent-server 需 SERVICE_AGENT_SERVER_PY，未设则跳过）", params: { type: "object", properties: {}, required: [] } },
+      { name: "stop", description: "按 pid 文件 taskkill /T 杀整树 + 孤儿兜底清理", params: { type: "object", properties: {}, required: [] } },
+      { name: "status", description: "服务活性查询（pid 文件 + 进程存活，非 Windows 也可查）", params: { type: "object", properties: {}, required: [] } },
+    ],
+  };
+}
+
+export async function runCli(args: string[]): Promise<number> {
+  const cmd = args[0] ?? "help";
+  const write = (obj: unknown) => process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
+
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") {
+    write(buildHelp(ROOT));
+    return 0;
+  }
+
+  const env: ServiceManagerEnv = {
+    projectRoot: ROOT,
+    agentServerPy: process.env.SERVICE_AGENT_SERVER_PY,
+    agentServerCwd: process.env.SERVICE_AGENT_SERVER_CWD,
+  };
+  const mgr = createServiceManager(env);
+
+  try {
+    if (cmd === "start") {
+      if (process.platform !== "win32") {
+        throw serviceError(ERR.ACTION, "start/stop 依赖 Windows 机制（Start-Process/taskkill），非 Windows 平台仅支持 status（pid 文件查询）");
+      }
+      write({ status: "ok", data: await mgr.serviceStart() });
+      return 0;
+    }
+    if (cmd === "stop") {
+      if (process.platform !== "win32") {
+        throw serviceError(ERR.ACTION, "start/stop 依赖 Windows 机制（Start-Process/taskkill），非 Windows 平台仅支持 status（pid 文件查询）");
+      }
+      write({ status: "ok", data: await mgr.serviceStop() });
+      return 0;
+    }
+    if (cmd === "status") {
+      write({ status: "ok", data: await mgr.serviceStatus() });
+      return 0;
+    }
+    throw serviceError("ERR_SERVICE_UNKNOWN_CMD", `未知命令: ${cmd}（service help 查看命令表）`);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    const m = message.match(/^(ERR_\w+):\s*(.*)$/s);
+    write({ status: "error", code: m?.[1] ?? "ERR_SERVICE", message: m?.[2] ?? message });
+    return 1;
+  }
+}
+
+// 主模块执行（被 bin.js 经 tsx spawn；测试 import 不触发——import.meta.main 保护）
+if (import.meta.main) {
+  const exitCode = await runCli(process.argv.slice(2));
+  process.exitCode = exitCode;
+}

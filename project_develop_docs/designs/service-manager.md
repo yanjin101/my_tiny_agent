@@ -1,0 +1,108 @@
+# service-manager 设计（App 级进程管理——长驻服务统一 start/stop/status）
+
+> 创建日期: 2026-08-09 23:50
+> 场景: 用户拍板方案 B（2026-08-09）——移植参考源 `infra/service-manager.mts`（344 行）为独立 CLI，统一管理长驻服务（screen-tools 常驻 + agent-server 外部引用），进程生命周期程序化管控（坑 51/55：不靠 agent 自觉拉起/关闭）。
+> 关联 spec: `project_develop_docs/specs/modules/service-manager.md`
+
+## 目标终态
+
+`built-in-cli/service/` 是 App 级进程管理 CLI：`start`（拉起全部已注册长驻服务 + pid 文件 + 就绪探测）、`stop`（taskkill /T 杀整树 + 孤儿兜底）、`status`（活性查询）。**唯一停止路径 = service stop**——常驻服务（screen-tools OCR 引擎等）一次拉起，多消费方共享（实测复用 50ms vs 冷启动 2s）。
+
+## 架构
+
+```mermaid
+graph TD
+    U[用户 / 子 agent] -->|mytiny-service start/stop/status| CLI[built-in-cli/service CLI]
+    CLI -->|import| SM[service-manager.ts]
+    SM -->|Start-Process 脱离父进程| ST[screen-tools http 8123]
+    SM -->|引用外部 SDK| AS[agent-server 8000 OpenHands SDK]
+    ST -->|spawn| MCP[screen-mcp 引擎（OCR）]
+    SM -->|pid 文件| PF[.mypi/service/service.pid.json]
+    SM -->|taskkill /T 杀整树| KILL[进程树清理]
+    SM -->|PowerShell 枚举| ORPHAN[孤儿兜底清理]
+    SM -->|端口预检| PORT[netstat LISTEN 检查]
+    SM -->|readyCheck 轮询| READY[就绪探测]
+```
+
+### 生命周期流程（start/stop 时序）
+
+```mermaid
+sequenceDiagram
+    participant U as 用户 / agent
+    participant CLI as service CLI
+    participant SM as service-manager
+    participant OS as Windows 进程机制
+
+    U->>CLI: mytiny-service start
+    CLI->>SM: serviceStart()
+    SM->>SM: 防重检查（pid 文件 + 进程存活）<br/>stale → 清理重拉；存活 → ERR_SERVICE_RUNNING
+    SM->>OS: 端口预检 netstat（残留占端口 → ERR_SERVICE_PORT_BUSY）
+    SM->>OS: Start-Process 全部服务（脱离父进程，拿 PID）
+    SM->>SM: readyCheck 轮询（90s 预算）
+    alt 未就绪且端口空闲
+        SM-->>CLI: ERR_SERVICE_READY（启动失败，不静默 ok）
+    else 就绪
+        SM->>SM: PID 校验（端口响应者 = 本次启动进程树，<br/>坑 57 v2：pidDescendsFrom 防残留误判）
+        SM->>OS: 写 pid 文件 .mypi/service/service.pid.json
+        CLI-->>U: { status: ok, procs }
+    end
+
+    U->>CLI: mytiny-service stop
+    CLI->>SM: serviceStop()
+    SM->>OS: taskkill /T 杀整树（按 pid 文件，坑 51）
+    SM->>OS: 孤儿兜底（PowerShell 枚举 commandline 匹配，<br/>坑 51：entry.ts/win-ocr/http-entry-screen/agent_server）
+    SM->>OS: 删 pid 文件
+    CLI-->>U: { status: ok, killed, orphans }
+```
+
+## 关键机制（移植保留，坑预防不丢）
+
+1. **Start-Process 脱离父进程**（坑 51/55）：PowerShell Start-Process 启动独立进程（无 Job 继承），父进程退出子进程存活；taskkill /T 杀整树仍有效——不随父进程死而变孤儿
+2. **端口预检**（坑 57）：start 前 netstat 查端口 LISTEN PID，残留占端口直接 ERR_SERVICE_PORT_BUSY 报错（不静默拉起）
+3. **readyCheck 后 PID 校验**（坑 57 v2）：就绪后验证端口响应者 = 本次启动 PID（pidDescendsFrom 进程树归属判断）——防残留旧进程误判成功
+4. **孤儿兜底**（坑 51）：stop 时 PowerShell 枚举 commandline 匹配的进程（entry.ts/win-ocr/agent_server/http-entry-screen），taskkill /T 清理
+5. **唯一停止路径**：service stop（pid 文件 + 孤儿兜底），不靠 agent 自觉
+6. **并发 start 防重**：已有 pid 文件且进程存活 → ERR_SERVICE_RUNNING（不静默重拉）
+
+## 边界与依赖
+
+- **built-in-cli/service/ 零依赖**：不 import src/ 业务模块（服务定义只含命令/端口/readyCheck——配置驱动，不 import 实现）
+- **→ 外部**：agent-server（OpenHands SDK Python 包，serviceDefs 引用 env 路径）
+- **→ Windows 机制**：taskkill /T / Start-Process / PowerShell（仅 Win32）
+- **env**：`SERVICE_PROJECT_ROOT`（项目根）；`SERVICE_AGENT_SERVER_PY`（agent-server Python 路径，未设时该服务定义跳过或报提示）
+- **数据**：pid 文件 `.mypi/service/service.pid.json`；日志各服务进程自写
+
+## 服务定义（单一事实源）
+
+| key | 端口 | 命令 | 形态 |
+|-----|------|------|------|
+| screen-tools | 8123 | node tsx src/screen-tools/http-entry-screen.ts | http 常驻 MCP（真实消费方） |
+| agent-server | 8000 | python -m openhands.agent_server | 外部 OpenHands SDK（引用） |
+
+serve / brain-control / e2e：服务定义预留（有消费方按同一 ServiceProc 模式追加——B1 决策）
+
+## 类型定义（先于实现）
+
+```typescript
+// built-in-cli/service/types.ts
+export interface ServiceProc {
+  key: string;
+  command: string;
+  args: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  readyCheck?: () => Promise<boolean>;
+  port?: number;
+}
+export interface PidFile {
+  started_at: string;
+  procs: Record<string, { pid: number; port?: number }>;
+}
+```
+
+## 验证策略
+
+| 接缝 | 方式 | 依赖 |
+|------|------|------|
+| 单元测试 | service.test.ts（mock：pid 读写/端口预检/进程树/孤儿枚举） | 无 |
+| 真实冒烟 | service start → status → stop（screen-tools 拉起 8123 可达 → 活性 → 杀整树无残留） | Windows |

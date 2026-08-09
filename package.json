@@ -6,12 +6,13 @@
   "description": "从零重写的 tiny agent 项目（规范驱动：AGENTS.md + skills + project_develop_docs + check 引擎）",
   "bin": {
     "mytiny": "./src/bin/cli.js",
-    "openhands-cli": "./src/openhands-cli/bin.js"
+    "openhands-cli": "./src/openhands-cli/bin.js",
+    "mytiny-service": "./built-in-cli/service/bin.js"
   },
   "scripts": {
     "setup": "npm install && npm link",
     "dev": "npx tsx --import ./src/bin/register-raw-text-loader.mjs src/index.ts",
-    "typecheck": "tsc --noEmit -p src/tsconfig.json",
+    "typecheck": "tsc --noEmit -p src/tsconfig.json && tsc --noEmit -p built-in-cli/service/tsconfig.json",
     "test": "npx tsx --import ./src/bin/register-raw-text-loader.mjs src/test/run-all.ts",
     "check": "npx tsx built-in-cli/check/bin/check.js --config project_develop_docs/specs/project/check.config.json",
     "verify": "npm run typecheck && npm run test && npm run check && npm run verify:decouple && npm run verify:store",

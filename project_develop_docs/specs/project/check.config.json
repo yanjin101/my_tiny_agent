@@ -223,6 +223,12 @@
           "args": [
             "src/openhands-cli/main.ts"
           ]
+        },
+        {
+          "exe": "node",
+          "args": [
+            "built-in-cli/service/bin.js"
+          ]
         }
       ],
       "severity": "error"

@@ -33,6 +33,8 @@
 7. **临时目录**：引擎用 {cwd}/.mypi/temp
 8. **测试串行**：测试文件 {name,fn} 数组 + 末尾 for await（不用 Promise.all 立即入队）
 9. **P/F: 协议**：win-ocr.py 的 `P:`base64 / `F:`path 协议记法——文档写 `P:`base64 格式（P:/ 会被 no-user-path 误判盘符）
+10. **工具参数透传彻底性（08 审查 🟡-1/2）**：schema 承诺的可选参数（如 roi）与多列参数（如 mid_hwnd）必须逐参数对照消费层 dispatch 是否透传——`screen_perceive` roi 曾静默丢弃、`screen_layout_windows` mid_hwnd 曾丢弃；schema 描述 vs 实现读取逐字段核对
+11. **同一工具名双实现（Python vs FFI）**：screen_layout_windows 消费层 Python 路径（win32-place 硬编码 1280×1400）vs 引擎 FFI 路径（工作区动态）行为不同——schema 描述需注明双实现差异，改动须两处同步
 
 ## 参考源对照
 

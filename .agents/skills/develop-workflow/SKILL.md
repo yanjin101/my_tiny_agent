@@ -178,6 +178,7 @@ Spec → Design → Plan → Implement → Review → Verify
 2. **适配/改名/删除后 grep 参考源特征词**——复制实现 + 适配（改 env 名/路径）后 `grep -rn "SCREEN_MCP\|NUPHUS\|APPDATA\|mcp_service\|openhand_service\|<参考源特征>" <新模块>/` 应零残留；改名/删除后全仓扫描引用（含 tests/，grep 模式要匹配跨目录相对路径）
 3. **checklist 勾选前逐项实际核对**——plan 收尾勾"已完成"前 git diff 对照验收标准（不是形式勾选）；"AGENTS 同步"勾前看 diff 实际改了哪些节
 4. **三件套对照代码写**——写接口定义/验收标准时先 grep 实际签名（types.ts）再写文档，不凭记忆（spec/design 接口段必须与 types.ts 一致）
+5. **改动后全量同步检查**（08-screen-tools 审查 12 项中 6 项是"改了 A 忘同步 B"）——新增/删除/改名的符号，grep 其全部出现处（文档/注释/help/schema/配置）同步：删子命令要删文档引用、改依赖版本要同步 spec 决策表、工具数变化要同步注释与白名单；移植/扩展后 `grep -rn "<改动符号>" <相关目录>` 核对零残留
 
 完整流程：写完代码后运行 `npm run check` 验证项目结构规范。
 

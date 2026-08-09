@@ -145,6 +145,55 @@ sequenceDiagram
     end
 ```
 
+## ACP 机制面（壳→大脑提醒通道——补充调研）
+
+> 补充调研（2026-08-09 深夜，用户质疑"kimi 不消费 ext_notification 你确定吗"后深挖）：约束 built-in 的目标从"拦截"转向"提醒 + 决策权在大脑"后，需要"壳 → 大脑"的**主动消息通道**。本节约 agent-server 的 ACP 机制面（client→server 方向）。
+
+### 壳（client）→ 大脑（kimi server）的全部通道
+
+ACP 协议双向：壳是 Client（实现 `request_permission`/`session_update` 等接收），大脑是 Agent server（暴露 `prompt`/`cancel`/`ext_notification` 等）。壳主动调大脑的通道：
+
+| 通道 | ACP 协议 | kimi 实现 | 能否"提醒" |
+|------|---------|----------|-----------|
+| **`session/prompt`**（发消息） | ✅ | ✅（`session.ts:100` busy 时 QUEUED） | 能发消息，但**完整 turn 语义**（触发新一轮处理，打断执行流） |
+| **`session/cancel`**（打断） | ✅ | ✅（`acp_agent.py:3051/3160` 壳调用） | 只打断，不携带提醒 |
+| **`ext_notification`**（扩展通知，单向无响应） | ✅ 协议定义（`interfaces.py:143/245`） | ⚠️ **两种实现均不支持**（见下） | 协议是"轻量提醒"的天然形态，但 kimi 未实现 |
+| **`ext_method`**（扩展方法，请求-响应） | ✅ 协议定义 | ⚠️ 同上 | 同上 |
+| **`session/set_mode` / set_config_option** | ✅ | ✅ | 只改模式，不提醒 |
+| **`promptService.inject`**（kimi 内部注入消息） | ❌ 协议无 | ✅ 内部机制（`agent/prompt/promptService.ts:171`，cron/contextInjector/shellCommand 用） | **ACP 不可达**（如 permission.rules.add——kimi 内部 wire Op，外部客户端无法触发） |
+
+### kimi 对 ext_notification 的真实消费状态（用户质疑验证）
+
+| kimi 版本 | ext 实现 | 状态 |
+|-----------|---------|------|
+| **acp-adapter**（旧版 kaos，`acp-adapter/src/server.ts:849-860`） | `extMethod`/`extNotification` **显式实现** | **stub**——抛 `MethodNotFound`（注释明确"Phase 11 keeps it as a no-op stub"） |
+| **acp-server**（新版，`acp-server/src/server.ts:675-699` createAcpAgentApp） | **未注册** ext handler | **静默丢弃**（SDK 连接层默认"unknown notifications 静默丢弃"） |
+
+**修正**：kimi 不是"完全不消费"——acp-adapter 有显式 handler 但抛 MethodNotFound（**显式报"不支持"**，非静默）；新版干脆不注册（**静默丢弃**）。两者都是"不支持"，但方式不同。**若要用 ext_notification 做提醒，需 fork kimi-code 注册 handler（转 inject）**——改外部依赖。
+
+**ext 的 kimi 规划用途**（acp-adapter 注释）："route slash-command bridge / model-list / mode-list extensions through here"——**kimi 规划 ext 用于 slash 命令桥/模型列表，不是"提醒"**，且当前版本未实现（no-op stub）。
+
+### 方案 A（事件流提醒）的可行形态
+
+用户倾向"司机快睡着时激光提醒"——**不 fork kimi 前提下最接近的**：
+
+```
+hook 检测到越界（布局操作）
+  → 记录提醒到壳事件流/日志（工具名 + 风险描述）
+  → 大脑经事件流（cu_get_events / 壳事件）看到
+  → 下轮决策参考（异步——这轮已调工具，下轮看到提醒）
+```
+
+**局限**：异步（下轮才看到），"聊胜于无"（用户评价）。**不打断执行、决策权在大脑**——符合"提醒"语义。
+
+### 诚实的机制边界
+
+1. **ACP 没有"轻量提醒"原语**——`ext_notification` 协议有但 kimi 两版均未实现；`session/prompt` 是重 turn（打断）；`inject` 是 kimi 内部
+2. **不 fork 前提下的提醒通道**：
+   - **方案 A**（事件流记录 → 大脑下轮看到）——异步，聊胜于无
+   - **`session/prompt` 注入**——重提醒（打断执行），但能立即让大脑看到
+3. **若要 kimi 原生支持轻量提醒**：需 fork kimi acp-server（给 ext_notification 加 handler → 转 `promptService.inject`）——改外部依赖（同 permission.rules.add 模式）
+
 ## mode 的注入/配置方式
 
 - **config.toml**：`default_permission_mode`（`permissionMode/configSection.ts:18-22`，schema enum manual/auto/yolo）——agent 创建时若 config 有值且 wire 未恢复已配置 mode，则 setMode（`agentLifecycleService.ts:194-198`）
@@ -164,9 +213,15 @@ sequenceDiagram
 3. **mode 级约束可行且不改用户 config**：`session/set_mode {modeId:'default'}`（=manual，modes.ts:74-75）无需改任何代码，built-in bash 从"放行"变"ask（弹 request_permission）"，**仅影响该 ACP 会话**
 4. **能力边界**：mode 只能"放行 → ask（需审批）"，**做不到静默 deny**（全 deny 需用户 deny 规则，ACP 不可达）；若目标是"拦截=必须弹窗审批"，manual 已达成；若"静默拒绝"，需改 acp-server 增加 rules 注入
 
-**对本项目**：端到端闭环约束大脑 built-in 工具 → 用 ACP `session/set_mode=default(manual)`（临时 kimi 实例权限临时定义，符合用户拍板）；实测验证点 = ACP 会话 new 后 set_mode manual → 大脑调 bash → 验证 request_permission 审批流触发。
+**提醒 vs 拦截（2026-08-09 用户修正）**：目标不是"拦截"（hook 替大脑做决定），而是**"提醒 + 决策权在大脑"**（如"开车不疲劳驾驶"是提醒非锁定方向盘）：
+- **ACP 无"轻量提醒"原语**：`ext_notification` 协议有但 kimi 两版均未实现（旧版 stub 抛 MethodNotFound / 新版静默丢弃）；`session/prompt` 是重 turn（打断）；`inject` 是 kimi 内部（ACP 不可达）
+- **不 fork 最可行 = 方案 A（事件流提醒）**：hook 检测越界 → 记录提醒到壳事件流/日志 → 大脑经事件流（cu_get_events）下轮看到——**异步（下轮决策）、不打断、决策权在大脑**，用户评价"聊胜于无，相当于司机快睡着时高速公路激光提醒"
+- **若要即时轻量提醒**：需 fork kimi acp-server（ext_notification handler → `promptService.inject`）——改外部依赖
+
+**对本项目**：端到端闭环约束大脑 built-in 工具 → ① 用 ACP `session/set_mode=default(manual)` 触发 request_permission 审批流（临时 kimi 实例权限临时定义）；② 壳 hook（acp-hook）检测越界 → 方案 A 事件流提醒大脑（不拦截）——决策权在大脑；实测验证点 = ACP 会话 new 后 set_mode manual → 大脑调 bash → 验证 request_permission 审批流触发 + hook 提醒记录。
 
 **诚实标注**：
 - 审批触发"无 broker 静默 auto-approve"兜底（toolApprovalService.ts:133-134）——标准 ACP server 下不触发（推断，未实测）
 - "built-in/MCP 统一闸门"基于 toolExecutorService 无分支推断（成立度高）
 - 跨会话隔离依据 wire scope 语义推断（未逐条验证落盘路径）
+- kimi ext_notification 消费状态经源码确认（旧版 stub / 新版未注册）——"不支持"结论确定，但具体失败形态（MethodNotFound vs 静默）按版本不同

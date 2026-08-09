@@ -30,6 +30,29 @@ kimi code 的权限拦截 = **每个工具执行前**（built-in + MCP 统一）
 2. **manual ≠ 全 ask**——第 10 位 `default-tool-approve` 对 24 个只读/白名单工具（Read/Grep/Glob/WebSearch/FetchURL/AskUserQuestion/Skill 等）直接 approve；第 11 位 git-cwd-write-approve 对 git 工作区内 Write/Edit approve。manual 只对**其余工具**（如 Bash）ask
 3. **auto 比 yolo 更激进**——auto 兜底第 3 位（短路径更多），yolo 第 9 位；auto 独有 AskUserQuestion deny（第 1 位）
 
+**三种模式拦截项明细对比**（逐拦截项是否生效——"激进"= 放行更多、拦截更少）：
+
+| 拦截项（链位） | manual | auto | yolo |
+|---------------|--------|------|------|
+| AskUserQuestion deny（1） | ❌ 不适用 | ✅ 生效 | ❌ 不适用 |
+| 用户 deny 规则（2） | ✅ 生效 | ✅ 生效 | ✅ 生效 |
+| auto 兜底 approve（3） | ❌ 跳过 | ✅ **兜底放行（短路 4-12）** | ❌ 跳过 |
+| session 审批历史 approve（4） | ✅ 生效 | ⚠️ 不可达 | ✅ 生效 |
+| 用户 ask 规则（5） | ✅ 生效 | ⚠️ 不可达 | ✅ 生效 |
+| 用户 allow 规则（6） | ✅ 生效 | ⚠️ 不可达 | ✅ 生效 |
+| **敏感文件 ask（7）** | ✅ 生效（弹审批） | ⚠️ **不可达（直接放行）** | ✅ 生效（弹审批） |
+| **git 控制路径 ask（8）** | ✅ 生效（弹审批） | ⚠️ **不可达（直接放行）** | ✅ 生效（弹审批） |
+| yolo 兜底 approve（9） | ❌ 跳过 | ❌ 不可达 | ✅ **兜底放行（短路 10-12）** |
+| 24 白名单工具 approve（10） | ✅ 生效 | ⚠️ 不可达 | ⚠️ 不可达 |
+| git 写入 approve（11） | ✅ 生效 | ⚠️ 不可达 | ⚠️ 不可达 |
+| fallback-ask（12） | ✅ **兜底 ask（弹审批）** | ⚠️ 不可达 | ⚠️ 不可达 |
+
+**结论**：
+- **manual**：拦截面最全（1-11 全生效），白名单外工具（Bash）落 fallback-ask 弹审批——**约束 built-in 的正确模式**
+- **auto**：兜底第 3 位——敏感文件/git 控制路径/用户 ask 规则**全短路不弹审批**，放行面最大（最激进）
+- **yolo**：兜底第 9 位——敏感文件/git 控制路径/用户规则**仍生效弹审批**，比 auto 保守
+- **约束 built-in（弹审批）优先级：manual > yolo > auto**（auto 反而最不适合约束）
+
 ## 权限判定链（12 策略，顺序即优先级）
 
 `permissionPolicyService.ts:45-58` 定义数组，`evaluate`（:61-69）**first-wins**——第一个返回非 undefined 的策略终结判定：

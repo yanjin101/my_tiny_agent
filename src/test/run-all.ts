@@ -13,6 +13,51 @@ async function runAll() {
   }, 120_000);
   watchdog.unref();
 
+  // --only <name>：聚焦单模块测试（子串匹配模块名，如 screen-tools）。
+  // 用于移植/修改单个模块时的快速验证；不传 = 全量（npm test 默认路径）。
+  const onlyIdx = process.argv.indexOf("--only");
+  const onlyFilter = onlyIdx !== -1 && process.argv[onlyIdx + 1] ? process.argv[onlyIdx + 1] : "";
+  if (onlyFilter) {
+    const runOnly = async (name: string, path: string, fn: string) => {
+      if (!name.includes(onlyFilter)) return;
+      const m = await import(path);
+      await m[fn]();
+      console.log(`\n\x1b[34m--only ${onlyFilter} 聚焦测试完成\x1b[0m`);
+      clearTimeout(watchdog);
+      process.exit(0);
+    };
+    // 各模块测试（注册顺序与下方全量一致；命中即执行后退出）
+    await runOnly("config", "./config.test.ts", "run");
+    await runOnly("tools", "./tools.test.ts", "run");
+    await runOnly("compaction", "./compaction.test.ts", "run");
+    await runOnly("parser", "./parser.test.ts", "run");
+    await runOnly("agent", "./agent.test.ts", "run");
+    await runOnly("memory-integration", "./memory-integration.test.ts", "run");
+    await runOnly("state-update", "./state-update.test.ts", "run");
+    await runOnly("mcp-client", "../tools/builtins/mcp/mcp-client.test.ts", "runMcpClientTests");
+    await runOnly("cli-harness", "../cli-harness/types.test.ts", "run");
+    await runOnly("hooks", "../hooks/hooks.test.ts", "run");
+    await runOnly("agent-profiles", "../agent-profiles/agent-profiles.test.ts", "run");
+    await runOnly("subagent-runtime", "../subagent-runtime/subagent-runtime.test.ts", "run");
+    await runOnly("computer-use", "../tools/builtins/computer-use/computer-use.test.ts", "run");
+    await runOnly("agent-store", "../memory/agent-store.test.ts", "run");
+    await runOnly("engram-store", "../memory/engram-store.test.ts", "run");
+    await runOnly("slash-commands", "../slash-commands.test.ts", "run");
+    await runOnly("openhands-client", "../openhands-client/openhands-client.test.ts", "run");
+    await runOnly("transport-openhands", "../openhands-client/transport-openhands.test.ts", "run");
+    await runOnly("tool-state-tracker", "../openhands-client/tool-state-tracker.test.ts", "run");
+    await runOnly("openhands-cli", "../openhands-cli/openhands-cli.test.ts", "run");
+    await runOnly("openhands-serve", "../openhands-serve/serve.test.ts", "run");
+    await runOnly("brain-control", "../openhands-tools/brain-control.test.ts", "run");
+    await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
+    await runOnly("ocr", "../ocr/ocr.test.ts", "run");
+    await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
+    await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
+    console.error(`\n⚠️ --only ${onlyFilter} 未命中任何已注册模块（对照上方模块名）`);
+    clearTimeout(watchdog);
+    process.exit(1);
+  }
+
   console.log(`\n\x1b[34m========================================`);
   console.log(`  my_tiny_agent 测试套件（核心）`);
   console.log(`========================================\x1b[0m`);
@@ -77,6 +122,10 @@ async function runAll() {
   await ocrTest.run();
   const winOcrTest = await import("../ocr/win-ocr.test.ts");
   await winOcrTest.run();
+
+  // screen-tools 消费层测试（08 移植）
+  const screenToolsTest = await import("../screen-tools/screen-tools.test.ts");
+  await screenToolsTest.run();
 
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");

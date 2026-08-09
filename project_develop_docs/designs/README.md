@@ -72,6 +72,7 @@ project_develop_docs/      → (文档目录，非源码架构)
 | 大脑介入通道 serve（05） | `openhands-serve.md` | 已完成（2026-08-08 第二个消费方：status/events 长轮询/command 注册表） | `src/openhands-serve/` |
 | cu_*/e2e_* 工具面（06） | `openhands-tools.md` | 已完成（2026-08-09 第三个消费方：MCP server 形态，cu_* 控制小脑 + e2e_* 观测闭环，不注册） | `src/openhands-tools/` |
 | OCR 感知引擎（07） | `ocr.md` | 已完成（2026-08-09 双通道：TS PaddleOCR + Python winrt，独立零依赖不注册） | `src/ocr/` |
+| screen 工具服务（08） | `screen-tools.md`（主）+ `screen-mcp.md`（引擎子文档） | 已完成（2026-08-09 消费层 + 自研引擎，vision 复用 src/ocr/，不注册——computer-use 未注册拍板，供子 agent 经 MCP 使用） | `src/screen-tools/` + `src/screen-mcp/` |
 | computer-use（屏幕操作引擎） | `computer-use/`（`engine.md` + `openhands-shell.md` + `brain-dashboard.md`） | 当前（进行中，D8 大脑走 ACP 解耦目标架构版，见 plans/） | `built-in-cli/computer-use/` + `src/openhands-client/` |
 | 项目规范检查 | `check.md` | 已完成 | `built-in-cli/check/` |
 | 可移植 check | `portable-check.md` | 已完成 | `built-in-cli/check/` |

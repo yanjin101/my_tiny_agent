@@ -21,6 +21,7 @@
   "dependencies": {
     "@earendil-works/pi-tui": "^0.81.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "koffi": "^2.16.3",
     "onnxruntime-node": "1.20.1",
     "tsx": "^4.0.0",
     "zod": "^3.23.0"

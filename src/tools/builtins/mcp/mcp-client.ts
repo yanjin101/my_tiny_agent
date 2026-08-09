@@ -8,6 +8,9 @@
  *   - 子进程 stdin/stdout 走 JSON-RPC，每行一个 JSON 消息
  *   - 请求带递增 id；响应按 id 匹配 resolve/reject
  *   - initialize 成功后必须发 notifications/initialized
+ *
+ * 复用（08 screen-tools 消费层）：re-export 协议类型/常量，供 ScreenMcpBridge
+ *   单点 import（src/screen-tools/screen-bridge.ts）。
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -24,6 +27,9 @@ import {
   type MCPToolInfo,
   type McpServerConfig,
 } from "./types.ts";
+
+// 08 screen-tools 消费层复用：协议类型/常量单点 re-export（供 screen-bridge.ts import）
+export { MCP_PROTOCOL_VERSION, type McpServerConfig, type MCPToolInfo, type CallToolResult } from "./types.ts";
 
 /** MCP 调用错误（带错误码，供 mcp_call 工具映射 ERR_ 码） */
 export class McpClientError extends Error {

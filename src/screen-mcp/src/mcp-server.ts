@@ -1,0 +1,741 @@
+// =============================================================================
+// src/screen-mcp/src/mcp-server.ts — stdio MCP server（小脑工具通道）
+// 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/mcp-server.ts（参考源 = MYPI_REF），
+//   适配：vision import 改 ../ocr/*（复用 07 已移植 src/ocr/，不重复移植 vision 层）。
+// 工具面 = SCREEN_TOOLS（11 个契约，对齐 openhand_service/tools/types.ts）。
+// 实现分层（design §4/§5）：
+//   - screen_perceive：截图（GDI）→ win OCR（Python 子进程，英文准）→ 消化摘要
+//   - screen_perceive_region：区域截图 → Paddle det+批量 rec（中文准）→ 双通道合并
+//   - 确定性原语（标题/激活/布局/清遮挡/输入）：Win32 FFI 直调，不依赖 OCR
+// =============================================================================
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { stdin, stdout } from "node:process";
+
+import { contentFingerprint, diffRows, inferContentRect, rowFingerprint, ScreenshotCache, type ContentRect } from "./cache.ts";
+import { digestPerceive, LOW_CONF_THRESHOLD } from "./digest.ts";
+import type { CmdResult, OcrBlock, PerceiveResult, UiElement, WindowTitleResult } from "./types.ts";
+import { IOU_THRESHOLD, mergeOcrTexts, qualityScore, rectIou } from "../../ocr/merge.ts";
+import { scaleRgbaNearest, unionLowConfBox } from "../../ocr/upscale.ts";
+import { PaddleOcr } from "../../ocr/paddle.ts";
+import { winOcrAvailable, WinOcrServer } from "../../ocr/win-ocr.ts";
+import {
+  captureScreenRegion,
+  captureWindow,
+  getForegroundHwnd,
+  getScreenSize,
+  getWorkArea,
+  getWindowRect,
+  getWindowTitle,
+  keyPress,
+  listWindows,
+  mouseClick,
+  setForegroundWindow,
+  setWindowPos,
+  showWindow,
+  typeText,
+  VK,
+} from "./win32/ffi.ts";
+import { GdiCaptureSession } from "./win32/capture-session.ts";
+
+/** 截图辅助（design 2.5）：优先会话复用（消除 GDI 上下文重建），失败回退一次性捕获 */
+function captureWithSession(ctx: ScreenToolContext, x: number, y: number, w: number, h: number): Buffer {
+  if (ctx.captureSession) {
+    const bmp = ctx.captureSession.capture(x, y, w, h);
+    if (bmp) return bmp;
+  }
+  return captureScreenRegion(x, y, w, h);
+}
+
+// ---------------------------------------------------------------------------
+// MCP 协议（JSON-RPC 2.0 over stdio）
+// ---------------------------------------------------------------------------
+
+interface McpRequest {
+  id?: number | string | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+interface ToolCallParams {
+  name: string;
+  arguments?: Record<string, unknown>;
+}
+
+function send(obj: unknown): void {
+  stdout.write(JSON.stringify(obj) + "\n");
+}
+
+function respond(id: number | string | null | undefined, result: unknown): void {
+  if (id === undefined || id === null) return; // 通知（无 id）不响应
+  send({ jsonrpc: "2.0", id, result });
+}
+
+function respondError(id: number | string | null | undefined, code: number, message: string): void {
+  if (id === undefined || id === null) return;
+  send({ jsonrpc: "2.0", id, error: { code, message } });
+}
+
+// ---------------------------------------------------------------------------
+// 工具实现
+// ---------------------------------------------------------------------------
+
+export interface ScreenToolContext {
+  /** Paddle 引擎（懒加载单例） */
+  getPaddle(): Promise<PaddleOcr>;
+  /** 截图缓存（指纹命中不重跑 OCR） */
+  cache: ScreenshotCache;
+  /** 常驻 win OCR 进程（S12，null = 环境不可用，Paddle 兜底） */
+  winOcr: WinOcrServer | null;
+  /** GDI 截图会话（design 2.5，null = 会话不可用，回退一次性捕获） */
+  captureSession: GdiCaptureSession | null;
+}
+
+/** 临时目录（截图落盘供 win-ocr.py 读取；不硬编码） */
+function ensureTempDir(): string {
+  const dir = join(process.cwd(), ".mypi", "temp");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// ---------------------------------------------------------------------------
+// S10 自动放大重识别（P1.3：低置信/低响应区域 2x 放大再跑 Paddle）
+// ---------------------------------------------------------------------------
+
+/**
+ * 屏幕区域 2x 放大重识别（S10）：截图 → 像素放大 2x → Paddle det+rec → 屏幕坐标块。
+ * 放大后 det 从 8px 字 → 16px，检测/识别率显著提升（design §4.5）。
+ */
+async function ocrUpscaledScreen(
+  ctx: ScreenToolContext,
+  screenBox: { x: number; y: number; w: number; h: number },
+  scale = 2,
+): Promise<OcrBlock[]> {
+  const bmp = captureWithSession(ctx, screenBox.x, screenBox.y, screenBox.w, screenBox.h);
+  const { decodeBmp } = await import("../../ocr/bmp.ts");
+  const img = decodeBmp(bmp);
+  if (img.width === 0 || img.height === 0) return [];
+  const big = scaleRgbaNearest(img.rgba, img.width, img.height, scale);
+  const blocks = await ctx.getPaddle().then((p) => p.ocrRgba(big.rgba, big.width, big.height));
+  // 坐标还原：放大图内坐标 / scale + 屏幕区域偏移
+  return blocks.map((b) => ({
+    text: b.text,
+    x: Math.round(b.x / scale + screenBox.x),
+    y: Math.round(b.y / scale + screenBox.y),
+    w: Math.round(b.w / scale),
+    h: Math.round(b.h / scale),
+    conf: b.conf,
+  }));
+}
+
+/**
+ * 低置信块替换（S10）：第一轮合并结果中 conf < 阈值的 paddle 块
+ * → 并集放大重识别 → **质量择优替换**（放大结果 qualityScore 高于原块才替换，
+ *   防"图形区被高置信乱码顶替"——放大后 conf 高但文本仍乱码时保留原块与 low_conf 信号）。
+ * 返回最终元素表（放大无结果/无质量提升时原样返回——best-effort，不阻塞）。
+ */
+async function retryLowConf(
+  ctx: ScreenToolContext,
+  merged: UiElement[],
+  offset: { x: number; y: number },
+  imgW: number,
+  imgH: number,
+): Promise<UiElement[]> {
+  const lowConfElems = merged.filter((e) => e.source === "paddle" && e.conf !== undefined && e.conf < LOW_CONF_THRESHOLD);
+  if (lowConfElems.length === 0) return merged;
+  const box = unionLowConfBox(lowConfElems, imgW, imgH);
+  if (!box) return merged;
+  const up = await ocrUpscaledScreen(ctx, {
+    x: offset.x + box.x,
+    y: offset.y + box.y,
+    w: box.w,
+    h: box.h,
+  });
+  if (up.length === 0) return merged;
+  // 放大结果还原为截图内坐标（减去屏幕偏移）
+  const upLocal: UiElement[] = up.map((b) => ({
+    ...b,
+    x: b.x - offset.x,
+    y: b.y - offset.y,
+    kind: "text",
+    source: "paddle" as const,
+  }));
+  // 质量择优替换：每个放大块找 IoU 最大的低置信块，放大块质量分更高才替换
+  const replaced = new Map<UiElement, UiElement>();
+  for (const upEl of upLocal) {
+    let bestLow: UiElement | null = null;
+    let bestIou = 0;
+    for (const low of lowConfElems) {
+      if (replaced.has(low)) continue;
+      const iou = rectIou(upEl, low);
+      if (iou > bestIou) {
+        bestIou = iou;
+        bestLow = low;
+      }
+    }
+    if (bestLow && bestIou > IOU_THRESHOLD) {
+      const upScore = qualityScore(upEl.text, upEl.conf).score;
+      const lowScore = qualityScore(bestLow.text, bestLow.conf).score;
+      if (upScore > lowScore) {
+        replaced.set(bestLow, upEl);
+      }
+    }
+  }
+  if (replaced.size === 0) return merged;
+  const result = merged.filter((e) => !replaced.has(e));
+  for (const upEl of replaced.values()) result.push(upEl);
+  result.sort((a, b) => a.y - b.y || a.x - b.x);
+  return result;
+}
+
+/** 全图/窗口感知：截图 → Paddle v6 + win OCR 并行（S9）→ IoU 择优合并 → 消化摘要 */
+async function perceiveFull(
+  ctx: ScreenToolContext,
+  args: Record<string, unknown>,
+): Promise<PerceiveResult> {
+  const targetHwnd = args.target_hwnd !== undefined ? Number(args.target_hwnd) : undefined;
+  const roi = String(args.roi ?? "auto");
+  const focus = targetHwnd !== undefined ? `window:${targetHwnd}` : "fullscreen";
+
+  // design 2.6 ROI content：有内容区记忆（或显式 content）时，只 OCR 内容区——
+  // 省工具栏/状态栏 OCR 量 + 给 LLM 干净输入（间接收益：决策准 → 少感知）。
+  if (targetHwnd !== undefined) {
+    const rect = getWindowRect(targetHwnd);
+    if (rect) {
+      const contentRect = roi === "content"
+        ? ctx.cache.getContentRect(focus, rect.width, rect.height)
+        : (roi === "window" ? null : ctx.cache.getContentRect(focus, rect.width, rect.height)); // auto
+      if (contentRect) {
+        const result = await perceiveContent(ctx, targetHwnd, focus, contentRect);
+        // content 感知后更新记忆（内容区可能漂移）
+        if (result.ok && result.targets.length >= 3) {
+          const newRect = inferContentRect(result.targets, rect.width, rect.height);
+          if (newRect) ctx.cache.setContentRect(focus, newRect, rect.width, rect.height);
+        }
+        return result;
+      }
+    }
+  }
+
+  // 截图（GDI）：窗口级用 PrintWindow，全屏用 BitBlt（实际屏幕尺寸）
+  let bmp: Buffer;
+  let origin = { x: 0, y: 0 }; // 截图左上角的屏幕坐标（行带截图/放大偏移用）
+  if (targetHwnd !== undefined) {
+    const rect = getWindowRect(targetHwnd);
+    if (!rect) return { ok: false, window_focus: focus, no_progress: false, consecutive_same: 0, content_changed: true, elements_count: 0, ocr_count: 0, blank_region: true, errHits: [], texts: [], targets: [], error: `ERR_SCREEN_MCP_WINDOW: 窗口 ${targetHwnd} rect 获取失败` };
+    bmp = captureWindow(targetHwnd, rect.width, rect.height);
+    origin = { x: rect.x, y: rect.y };
+  } else {
+    const { getScreenSize } = await import("./win32/ffi.ts");
+    const size = getScreenSize();
+    bmp = captureWithSession(ctx, 0, 0, size.width, size.height);
+  }
+
+  // 缓存指纹
+  const { decodeBmp } = await import("../../ocr/bmp.ts");
+  const img = decodeBmp(bmp);
+  const fp = contentFingerprint(img.rgba);
+  const cached = ctx.cache.get(focus, fp);
+  if (cached) return cached as PerceiveResult;
+
+  // design 2.1-2.2 行级 diff：整图指纹 miss（内容变了）→ 比较行指纹，
+  // 只 OCR 变化行带，未变行复用上次结果（滚动/局部变化场景数量级提速）。
+  const rowFps = rowFingerprint(img.rgba, img.width, img.height);
+  const baseline = ctx.cache.getRowBaseline(focus);
+  const changed = diffRows(rowFps, baseline?.fingerprints ?? null);
+  if (changed !== null && changed.length > 0 && baseline) {
+    const merged = await ocrChangedRows(ctx, changed, img, origin, baseline.elements as UiElement[] | undefined);
+    if (merged) {
+      const result = digestPerceive({ elements: merged, focus });
+      ctx.cache.set(focus, fp, result);
+      ctx.cache.setRowBaseline(focus, rowFps, result, merged);
+      return result;
+    }
+    // ocrChangedRows 失败（行带截图/识别异常）→ 回退全量（不阻断）
+  }
+
+  // S9 全并行：Paddle v6 + win OCR 同时跑（S12：win 走常驻进程，无 Python 启动）
+  // design 2.4：放大重试与 win OCR 并行——放大 promise 链式依赖 Paddle（首轮输出即知
+  //   低置信块），Paddle 完成后立即启动放大，与尚未完成的 win OCR 并行，主链路无
+  //   "合并后再放大"的额外串行段。
+  const shotPath = join(ensureTempDir(), `screen-mcp-perceive-${Date.now()}.bmp`);
+  writeFileSync(shotPath, bmp);
+  let offset = { x: 0, y: 0 };
+  if (targetHwnd !== undefined) {
+    const rect = getWindowRect(targetHwnd);
+    if (rect) offset = { x: rect.x, y: rect.y };
+  }
+  const paddleP = ctx.getPaddle().then((p) => p.ocrRgba(img.rgba, img.width, img.height));
+  const winP = ctx.winOcr ? ctx.winOcr.ocr(shotPath) : Promise.resolve({ ok: false, lines: [] });
+  // 放大 promise：依赖 paddleP（低置信块坐标），完成后立即启动放大，与 winP 并行
+  const upP = paddleP.then((paddle) => {
+    const lowConfPaddle = paddle.filter((e) => e.conf !== undefined && e.conf < LOW_CONF_THRESHOLD);
+    const box = unionLowConfBox(lowConfPaddle, img.width, img.height);
+    if (!box) return [] as OcrBlock[];
+    return ocrUpscaledScreen(ctx, { x: offset.x + box.x, y: offset.y + box.y, w: box.w, h: box.h });
+  });
+  const [paddle, win, up] = await Promise.all([paddleP, winP, upP]);
+  const winLines = win.ok ? win.lines : [];
+
+  // IoU 区域择优合并（S9）：Paddle 中文/英文 + win 小字英文，重叠块择优
+  const merged = mergeOcrTexts(paddle, winLines);
+  // design 2.4：放大结果（与 win OCR 并行取得）→ 质量择优替换低置信块
+  //   （坐标：up 是屏幕坐标，减 offset 还原为截图内坐标；与 retryLowConf 内部逻辑一致）
+  let finalElems = merged;
+  if (up.length > 0) {
+    const upLocal: UiElement[] = up.map((b) => ({
+      ...b,
+      x: b.x - offset.x,
+      y: b.y - offset.y,
+      kind: "text",
+      source: "paddle" as const,
+    }));
+    // 质量择优替换：放大块找 IoU 最大的低置信块，放大块质量分更高才替换
+    const lowConfElems = merged.filter((e) => e.source === "paddle" && e.conf !== undefined && e.conf < LOW_CONF_THRESHOLD);
+    const replaced = new Map<UiElement, UiElement>();
+    for (const upEl of upLocal) {
+      let bestLow: UiElement | null = null;
+      let bestIou = 0;
+      for (const low of lowConfElems) {
+        if (replaced.has(low)) continue;
+        const iou = rectIou(upEl, low);
+        if (iou > bestIou) {
+          bestIou = iou;
+          bestLow = low;
+        }
+      }
+      if (bestLow && bestIou > IOU_THRESHOLD) {
+        const upScore = qualityScore(upEl.text, upEl.conf).score;
+        const lowScore = qualityScore(bestLow.text, bestLow.conf).score;
+        if (upScore > lowScore) {
+          replaced.set(bestLow, upEl);
+        }
+      }
+    }
+    if (replaced.size > 0) {
+      finalElems = merged.filter((e) => !replaced.has(e));
+      for (const upEl of replaced.values()) finalElems.push(upEl);
+      finalElems.sort((a, b) => a.y - b.y || a.x - b.x);
+    }
+  }
+  const result = digestPerceive({ elements: finalElems, focus });
+  ctx.cache.set(focus, fp, result);
+  ctx.cache.setRowBaseline(focus, rowFps, result, finalElems);
+  return result;
+}
+
+/**
+ * design 2.2 变化行 OCR：只截变化行带识别，与未变行基线结果合并。
+ * 返回合并后的元素列表；任一步失败返回 null（调用方回退全量）。
+ * 坐标换算：基线结果是窗口/全屏相对坐标（0 起），行带截图也用相对坐标（不叠加 origin）——
+ * 合并后元素坐标保持相对坐标系，digest 与现状一致。
+ */
+async function ocrChangedRows(
+  ctx: ScreenToolContext,
+  changedRows: number[],
+  img: { rgba: Uint8Array; width: number; height: number },
+  origin: { x: number; y: number },
+  baselineElements: UiElement[] | undefined,
+): Promise<UiElement[] | null> {
+  try {
+    const rowH = 32; // 与 rowFingerprint 默认一致（design 2.1 可配 SCREEN_MCP_ROW_H）
+    const { decodeBmp } = await import("../../ocr/bmp.ts");
+    const { mergeOcrTexts } = await import("../../ocr/merge.ts");
+
+    // 合并相邻变化行 → 连续带（减少截图次数：相邻行并成一块）
+    const bands: Array<{ y0: number; y1: number }> = [];
+    for (const r of changedRows) {
+      const y0 = r * rowH;
+      const y1 = Math.min(img.height, y0 + rowH);
+      const last = bands[bands.length - 1];
+      if (last && y0 <= last.y1 + 1) last.y1 = y1;
+      else bands.push({ y0, y1 });
+    }
+
+    const changedBlocks: UiElement[] = [];
+    for (const band of bands) {
+      const h = band.y1 - band.y0;
+      // 行带截图（屏幕绝对坐标：origin + 相对偏移）；Buffer 直传 win OCR（design 2.3，不落盘）
+      const bandBmp = captureWithSession(ctx, origin.x, band.y0, img.width, h);
+      const bandImg = decodeBmp(bandBmp);
+      const [paddle, win] = await Promise.all([
+        ctx.getPaddle().then((p) => p.ocrRgba(bandImg.rgba, bandImg.width, bandImg.height)),
+        ctx.winOcr ? ctx.winOcr.ocr(bandBmp) : Promise.resolve({ ok: false, lines: [] }),
+      ]);
+      const winLines = win.ok ? win.lines : [];
+      const merged = mergeOcrTexts(paddle, winLines);
+      // 行带元素坐标还原到窗口相对坐标（带 y 偏移）
+      for (const blk of merged) {
+        changedBlocks.push({ ...blk, y: blk.y + band.y0, x: blk.x });
+      }
+    }
+
+    // 基线元素（未变行）保留——用完整 elements（非 digest 截断的 targets，code-review 🟡1）
+    const keep: UiElement[] = (baselineElements ?? [])
+      .filter((t) => {
+        const row = Math.floor(t.y / rowH);
+        return !changedRows.includes(row);
+      })
+      .map((t) => ({ text: t.text, x: t.x, y: t.y, w: t.w, h: t.h, kind: t.kind ?? "text", source: t.source ?? "win" }));
+    const mergedAll = [...keep, ...changedBlocks];
+    return mergedAll.length > 0 ? mergedAll : null;
+  } catch (e) {
+    console.error(`[screen-mcp] ocrChangedRows 失败，回退全量: ${(e as Error)?.message}`);
+    return null;
+  }
+}
+
+/**
+ * design 2.6 ROI content：只 OCR 窗口内容区（相对窗口坐标 → 屏幕坐标截图）。
+ * 返回 digest；元素坐标保持窗口相对（与 perceiveFull window 模式一致，小脑无需区分）。
+ */
+async function perceiveContent(
+  ctx: ScreenToolContext,
+  targetHwnd: number,
+  focus: string,
+  contentRect: ContentRect,
+): Promise<PerceiveResult> {
+  const rect = getWindowRect(targetHwnd);
+  if (!rect) return digestPerceive({ elements: [], focus }); // rect 拿不到 → 空结果（回退由调用方处理）
+  const screenX = rect.x + contentRect.x;
+  const screenY = rect.y + contentRect.y;
+
+  const bmp = captureWithSession(ctx, screenX, screenY, contentRect.w, contentRect.h);
+  const { decodeBmp } = await import("../../ocr/bmp.ts");
+  const img = decodeBmp(bmp);
+  const fp = contentFingerprint(img.rgba);
+  // content 缓存独立 key（避免与整窗口缓存互相覆盖；digest focus 保持 window: 语义——内容变化信号按窗口）
+  const cacheKey = `${focus}:content`;
+  const cached = ctx.cache.get(cacheKey, fp);
+  if (cached) return cached as PerceiveResult;
+
+  const shotPath = join(ensureTempDir(), `screen-mcp-content-${Date.now()}.bmp`);
+  writeFileSync(shotPath, bmp);
+  const [paddleBlocks, win] = await Promise.all([
+    ctx.getPaddle().then((p) => p.ocrRgba(img.rgba, img.width, img.height)),
+    ctx.winOcr ? ctx.winOcr.ocr(shotPath) : Promise.resolve({ ok: false, lines: [] }),
+  ]);
+  const winLines = win.ok ? win.lines : [];
+  const merged = mergeOcrTexts(paddleBlocks, winLines);
+  const finalElems = await retryLowConf(ctx, merged, { x: screenX, y: screenY }, img.width, img.height);
+  // 元素坐标还原为窗口相对（减窗口原点）
+  const localElems = finalElems.map((e) => ({ ...e, x: e.x - rect.x, y: e.y - rect.y }));
+  const result = digestPerceive({ elements: localElems, focus });
+  ctx.cache.set(cacheKey, fp, result);
+  return result;
+}
+
+/** 区域聚焦感知：区域截图 → Paddle + win OCR 并行（S9）→ IoU 择优合并 */
+async function perceiveRegion(
+  ctx: ScreenToolContext,
+  args: Record<string, unknown>,
+): Promise<PerceiveResult> {
+  const x = Number(args.x ?? 0);
+  const y = Number(args.y ?? 0);
+  const width = Number(args.width ?? 100);
+  const height = Number(args.height ?? 100);
+  const focus = `region:${x},${y},${width}x${height}`;
+
+  // 参数校验（防止非法 Bitmap）
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || width > 4096 || height > 4096) {
+    return { ok: false, window_focus: focus, no_progress: false, consecutive_same: 0, content_changed: true, elements_count: 0, ocr_count: 0, blank_region: true, errHits: [], texts: [], targets: [], error: `ERR_SCREEN_MCP_REGION: 非法区域 ${x},${y},${width}x${height}` };
+  }
+
+  const bmp = captureWithSession(ctx, x, y, width, height);
+  const { decodeBmp } = await import("../../ocr/bmp.ts");
+  const img = decodeBmp(bmp);
+  const fp = contentFingerprint(img.rgba);
+  const cached = ctx.cache.get(focus, fp);
+  if (cached) return cached as PerceiveResult;
+
+  // S9 全并行：Paddle 聚焦 + win OCR 同区域（S12：win 走常驻进程）
+  const shotPath = join(ensureTempDir(), `screen-mcp-region-${Date.now()}.bmp`);
+  writeFileSync(shotPath, bmp);
+  const [paddleBlocks, win] = await Promise.all([
+    ctx.getPaddle().then((p) => p.ocrRgba(img.rgba, img.width, img.height)),
+    ctx.winOcr ? ctx.winOcr.ocr(shotPath) : Promise.resolve({ ok: false, lines: [] }),
+  ]);
+  const winLines = win.ok ? win.lines : [];
+
+  const merged = mergeOcrTexts(paddleBlocks, winLines);
+  // S10 自动放大：低置信块 → 2x 放大重识别替换（区域截图 offset = 区域原点）
+  const finalElems = await retryLowConf(ctx, merged, { x, y }, img.width, img.height);
+  const result = digestPerceive({ elements: finalElems, focus });
+  ctx.cache.set(focus, fp, result);
+  return result;
+}
+
+/** 确定性原语：窗口标题（GetWindowTextW，毫秒级，不依赖 OCR） */
+function windowTitle(hwnd: number): WindowTitleResult {
+  const title = getWindowTitle(hwnd);
+  const rect = getWindowRect(hwnd);
+  return { cmd: "window_title", ok: title !== null, hwnd, title, rect };
+}
+
+/** 确定性原语：窗口列表（S11，对齐 nuphus desktop_windows_list——顶层 x/y/width/height 字段，toWindows 兼容） */
+function windowsList(): { windows: Array<Record<string, unknown>> } {
+  const windows = listWindows().map((w) => ({
+    hwnd: w.hwnd,
+    title: w.title ?? "",
+    x: w.rect?.x ?? 0,
+    y: w.rect?.y ?? 0,
+    width: w.rect?.width ?? 0,
+    height: w.rect?.height ?? 0,
+    visible: w.visible,
+  }));
+  return { windows };
+}
+
+/** 确定性原语：屏幕尺寸（S11，对齐 nuphus desktop_screen_size） */
+function screenSize(): { width: number; height: number } {
+  return getScreenSize();
+}
+
+/** 确定性原语：移动窗口（S11，对齐 nuphus desktop_window_move；x/y 可为 -32000 移屏外） */
+function windowMove(args: Record<string, unknown>): CmdResult {
+  const hwnd = Number(args.hwnd);
+  const x = Number(args.x ?? 0);
+  const y = Number(args.y ?? 0);
+  const rect = getWindowRect(hwnd);
+  const width = rect?.width ?? 800;
+  const height = rect?.height ?? 600;
+  const ok = setWindowPos(hwnd, x, y, width, height);
+  return { cmd: "window_move", ok, hwnd, x, y };
+}
+
+/** 确定性原语：激活窗口（SetForegroundWindow + 前台校验重试 ≤2 + 点击兜底，坑 17） */
+function actWindow(hwnd: number, attempts = 2): CmdResult {
+  let ok = false;
+  for (let i = 0; i <= attempts && !ok; i++) {
+    setForegroundWindow(hwnd);
+    // 前台校验（GetForegroundWindow 对比）
+    const fg = getForegroundHwnd();
+    ok = fg === hwnd;
+    if (!ok) {
+      // 前台锁：先 ShowWindow 再重试
+      showWindow(hwnd, 9); // SW_RESTORE
+      setForegroundWindow(hwnd);
+      const fg2 = getForegroundHwnd();
+      ok = fg2 === hwnd;
+    }
+    if (!ok) {
+      // 坑 17 点击兜底：API 激活失败 → 模拟点击窗口中心（注入事件被当作用户输入，
+      // 突破 Windows 前台锁——后台进程 SetForegroundWindow 被拒时唯一有效路径）
+      const rect = getWindowRect(hwnd);
+      if (rect) {
+        const cx = Math.round(rect.x + rect.width / 2);
+        const cy = Math.round(rect.y + Math.min(rect.height / 2, 80)); // 点标题栏附近
+        mouseClick(cx, cy);
+        // 点击后再试 SetForegroundWindow + 校验
+        setForegroundWindow(hwnd);
+        const fg3 = getForegroundHwnd();
+        ok = fg3 === hwnd;
+      }
+    }
+  }
+  return { cmd: "act", ok, hwnd };
+}
+
+/** 确定性原语：归还前台 */
+function backWindow(hwnd: number): CmdResult {
+  return actWindow(hwnd);
+}
+
+/** 确定性原语：布局（SetWindowPos 二列或三列——坑 62-3：高度用工作区非全屏） */
+function layoutWindows(args: Record<string, unknown>): CmdResult {
+  const leftHwnd = Number(args.left_hwnd);
+  const rightHwnd = Number(args.right_hwnd);
+  const midHwnd = Number(args.mid_hwnd ?? 0); // 三列：mid = 观测页/中间窗口
+  const wa = getWorkArea(); // 工作区（排除任务栏），坑 62-3
+  const H = wa.height;
+  if (midHwnd) {
+    const okL = setWindowPos(leftHwnd, 0, 0, 640, H);
+    const okM = setWindowPos(midHwnd, 640, 0, 640, H);
+    const okR = setWindowPos(rightHwnd, 1280, 0, wa.width - 1280, H);
+    // 三列窗口不重叠（0-640 / 640-1280 / 1280-2560），无需置顶——置顶 mid 会把
+    // VS Code（小脑操作目标）挤下去。z-order 不影响不重叠窗口的可见性（坑 64 修正）。
+    return { cmd: "layout_windows", ok: okL && okM && okR, left_hwnd: leftHwnd, mid_hwnd: midHwnd, right_hwnd: rightHwnd, mode: "3col" };
+  }
+  const half = Math.floor(wa.width / 2);
+  const okL = setWindowPos(leftHwnd, 0, 0, half, H);
+  const okR = setWindowPos(rightHwnd, half, 0, wa.width - half, H);
+  return { cmd: "layout_windows", ok: okL && okR, left_hwnd: leftHwnd, right_hwnd: rightHwnd, mode: "2col" };
+}
+
+/** 确定性原语：清遮挡（把覆盖目标中心且标题不含关键词的全屏窗口移出屏幕） */
+function clearObstacles(args: Record<string, unknown>): CmdResult {
+  const targetHwnd = Number(args.target_hwnd);
+  const targetKeyword = String(args.target_keyword ?? "");
+  const windows = listWindows();
+  const target = windows.find((w) => w.hwnd === targetHwnd);
+  if (!target || !target.rect) {
+    return { cmd: "clear_obstacles", ok: false, obstacles_found: 0, moved: [], error: "ERR_SCREEN_MCP_TARGET: 目标窗口未找到" };
+  }
+  const cx = target.rect.x + target.rect.width / 2;
+  const cy = target.rect.y + target.rect.height / 2;
+  const moved: Array<{ hwnd: number; title: string }> = [];
+  for (const w of windows) {
+    if (w.hwnd === targetHwnd || !w.rect || !w.visible) continue;
+    const title = w.title ?? "";
+    if (title.includes(targetKeyword)) continue;
+    // 只移接近全屏的窗口（≥90% 屏幕面积），普通窗口绝不碰
+    const isFullscreen = w.rect.width >= 2304 && w.rect.height >= 1296; // 2560*0.9 x 1440*0.9
+    if (!isFullscreen) continue;
+    const covers = w.rect.x <= cx && cx <= w.rect.x + w.rect.width && w.rect.y <= cy && cy <= w.rect.y + w.rect.height;
+    if (covers) {
+      setWindowPos(w.hwnd, -32000, -32000, w.rect.width, w.rect.height);
+      moved.push({ hwnd: w.hwnd, title: title.slice(0, 40) });
+    }
+  }
+  return { cmd: "clear_obstacles", ok: true, obstacles_found: moved.length, moved };
+}
+
+/** 确定性原语：点击（SetCursorPos + mouse_event） */
+function click(args: Record<string, unknown>): CmdResult {
+  const x = Number(args.x ?? 0);
+  const y = Number(args.y ?? 0);
+  mouseClick(x, y);
+  return { cmd: "click", ok: true, x, y };
+}
+
+/** 确定性原语：键盘翻页（PageDown/PageUp，滚动用） */
+function scrollPage(args: Record<string, unknown>): CmdResult {
+  const x = Number(args.x ?? 0);
+  const y = Number(args.y ?? 0);
+  const hwnd = Number(args.hwnd);
+  const direction = args.direction === "up" ? "up" : "down";
+  // 先点击聚焦目标区域，再翻页
+  mouseClick(x, y);
+  keyPress(direction === "up" ? VK.PAGEUP : VK.PAGEDOWN);
+  return { cmd: "scroll_page", ok: true, x, y, hwnd, direction, confirm_with: "screen_perceive" };
+}
+
+/** 确定性原语：热键（ctrl,shift,v 逗号分隔） */
+function hotkey(args: Record<string, unknown>): CmdResult {
+  const keys = String(args.keys ?? "").split(",").map((k) => k.trim().toLowerCase());
+  const modifiers: number[] = [];
+  let main: number | null = null;
+  for (const k of keys) {
+    if (k === "ctrl" || k === "control") modifiers.push(VK.CONTROL);
+    else if (k === "shift") modifiers.push(VK.SHIFT);
+    else if (k === "alt") modifiers.push(VK.MENU);
+    else if (k === "win") modifiers.push(VK.LWIN);
+    else if (k.length === 1) {
+      main = k.toUpperCase().charCodeAt(0);
+    } else if (k === "pageup") main = VK.PAGEUP;
+    else if (k === "pagedown") main = VK.PAGEDOWN;
+    else if (k === "enter" || k === "return") main = 0x0d;
+    else if (k === "tab") main = 0x09;
+    else if (k === "escape" || k === "esc") main = 0x1b;
+  }
+  if (main === null) return { cmd: "hotkey", ok: false, error: "ERR_SCREEN_MCP_KEY: 无法解析按键" };
+  keyPress(main, modifiers);
+  return { cmd: "hotkey", ok: true, keys: String(args.keys) };
+}
+
+/** 确定性原语：输入文本（逐字符 40ms 间隔防丢字符；enter 参数控制是否回车——S11 消费层 cmdType 逐字符纯输入用） */
+async function typeTextCmd(args: Record<string, unknown>): Promise<CmdResult> {
+  const text = String(args.text ?? "");
+  await typeText(text);
+  if (args.enter !== false) {
+    keyPress(0x0d); // 默认回车；send:"none" 语义（消费层逐字符输入）传 enter:false
+  }
+  return { cmd: "type", ok: true, chars: text.length };
+}
+
+// ---------------------------------------------------------------------------
+// 工具注册 + MCP 主循环
+// ---------------------------------------------------------------------------
+
+export interface ScreenTools {
+  [name: string]: (args: Record<string, unknown>) => Promise<unknown>;
+}
+
+/** 启动 stdio MCP server（阻塞直到 stdin 关闭） */
+export async function startMcpServer(): Promise<void> {
+  const rl = createInterface({ input: stdin, output: stdout, terminal: false });
+
+  // Paddle 懒加载单例 + 常驻 win OCR（S12：环境不可用则 null，Paddle 兜底）
+  // + GDI 截图会话（design 2.5：会话复用省上下文重建；启动失败回退一次性捕获）
+  let paddlePromise: Promise<PaddleOcr> | null = null;
+  const winOcr = winOcrAvailable() ? new WinOcrServer() : null;
+  const captureSession = new GdiCaptureSession(null); // 屏幕 DC 会话（全屏/区域/行带）
+  const sessionOk = captureSession.start();
+  if (!sessionOk) console.error("[screen-mcp] GdiCaptureSession 启动失败，回退一次性截图捕获");
+  const ctx: ScreenToolContext = {
+    getPaddle: () => {
+      if (!paddlePromise) paddlePromise = PaddleOcr.create();
+      return paddlePromise;
+    },
+    cache: new ScreenshotCache(),
+    winOcr,
+    captureSession: sessionOk ? captureSession : null,
+  };
+
+  const tools: ScreenTools = {
+    screen_perceive: async (args) => perceiveFull(ctx, args),
+    screen_perceive_region: async (args) => perceiveRegion(ctx, args),
+    screen_act: async (args) => actWindow(Number(args.hwnd)),
+    screen_back: async (args) => backWindow(Number(args.hwnd)),
+    screen_window_title: async (args) => windowTitle(Number(args.hwnd)),
+    screen_layout_windows: async (args) => layoutWindows(args),
+    screen_clear_obstacles: async (args) => clearObstacles(args),
+    screen_click: async (args) => click(args),
+    screen_scroll_page: async (args) => scrollPage(args),
+    screen_hotkey: async (args) => hotkey(args),
+    screen_type: async (args) => typeTextCmd(args),
+    // S11：确定性原语（消费层 nuphus 替换，对齐 desktop_windows_list/screen_size/window_move）
+    screen_windows_list: async () => windowsList(),
+    screen_screen_size: async () => screenSize(),
+    screen_window_move: async (args) => windowMove(args),
+  };
+
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let req: McpRequest;
+    try {
+      req = JSON.parse(line) as McpRequest;
+    } catch {
+      continue;
+    }
+    const { id, method, params } = req;
+
+    if (method === "initialize") {
+      respond(id, {
+        protocolVersion: params?.protocolVersion ?? "2024-11-05",
+        capabilities: { tools: {} },
+        serverInfo: { name: "screen-mcp", version: "0.1.0" },
+      });
+      continue;
+    }
+    if (method === "notifications/initialized") continue;
+    if (method === "tools/list") {
+      const { SCREEN_TOOLS } = await import("./types.ts");
+      respond(id, { tools: [...SCREEN_TOOLS] });
+      continue;
+    }
+    if (method === "tools/call") {
+      const p = (params ?? {}) as unknown as ToolCallParams;
+      const handler = tools[p.name];
+      if (!handler) {
+        respondError(id, -32602, `ERR_SCREEN_MCP_UNKNOWN_TOOL: 未知工具 ${p.name}（tools/list 查看）`);
+        continue;
+      }
+      try {
+        const result = await handler(p.arguments ?? {});
+        send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify({ ok: false, error: msg }) }] } });
+      }
+      continue;
+    }
+    respondError(id, -32601, `ERR_SCREEN_MCP_METHOD: 未知方法 ${method}`);
+  }
+
+  // stdin 关闭（MCP client 退出）→ 释放常驻 win OCR 子进程 + 截图会话
+  winOcr?.close();
+  captureSession.stop();
+}

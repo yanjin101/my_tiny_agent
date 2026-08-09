@@ -124,11 +124,12 @@ my_tiny_agent/
 │   ├── dev-workflows/     开发工作流定义
 │   └── devlogs/           开发踩坑记录
 ├── built-in-cli/           ← 内置 CLI 工具集（CLI Harness 标准）
-│   └── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
-│       ├── package.json       独立包（@mypi/check）
-│       ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
-│       ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
-│       └── src/               types / config / runner / checkers / formats
+│   ├── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）
+│   │   ├── package.json       独立包（@mypi/check）
+│   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
+│   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
+│   │   └── src/               types / config / runner / checkers / formats
+│   └── window-facts/       ← Win32 窗口事实源 CLI（ctypes 只读：list/active/self-test，screen 工具服务确定性通道，2026-08-09 移植）
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
 │   ├── index.ts            装配/入口（memory 恢复 → createTools(注入) → Agent → TUI → hooks）
 │   ├── agent.ts            Agent React Loop
@@ -145,6 +146,8 @@ my_tiny_agent/
 │   ├── openhands-serve/    大脑介入通道 HTTP 常驻端点（第二个消费方；status/events 长轮询/command 注册表分发，node:http 零依赖，2026-08-08 移植）
 │   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三个消费方；cu_* 控制小脑 + e2e_* 观测闭环，不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）
+│   ├── screen-tools/      screen 工具服务消费层（第四个消费方；ScreenMcpBridge + dispatch + MCP stdio/http server，11 个 screen_* 工具，不注册——computer-use 未注册拍板，2026-08-09 移植）
+│   ├── screen-mcp/        screen-mcp 引擎（自研 MCP server：GDI 截图 + Win32 FFI + 14 screen_* 工具 + 截图缓存；vision 层复用 ocr/（同源不重复移植），bin/screen-mcp.js 被 screen-tools spawn，不注册，2026-08-09 移植）
 │   ├── tui/                AppTUI（纯展示层，零业务依赖）
 │   ├── subagent-runtime/   executeSubagent（临时 Agent 实例）
 │   ├── agent-profiles/     角色加载（src/profiles/roles/*.yaml）
@@ -168,7 +171,7 @@ my_tiny_agent/
 > **本项目 = 从旧 mypi 迁移的 tiny agent**：先迁移知识资产（AGENTS.md / skills / project_develop_docs / check 引擎），2026-08-08 起按用户拍板**复制实现 + scope 原语解耦改造**移植 agent 核心接口（src/）。旧 本项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。
 > - **引用方式**：以环境变量 `MYPI_REF` 标注参考源路径（路径值由用户环境提供）；**文档/代码不硬编码参考源路径**（no-user-path 硬规则）。需要对照旧实现时，按 `MYPI_REF` 环境变量定位。
 > - **文档标注**：`project_develop_docs/` 中迁移的历史文档（plans/designs/archive/devlogs/research）内路径指向旧实现——标注「历史参考（参考源 = MYPI_REF）」不逐条改。
-> - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定）。外设移植节奏（2026-08-08 用户拍板）：agent 核心（src/）→ OpenHands 消费层核心骨架（src/openhands-client/）→ 控制面 CLI（src/openhands-cli/，04 已移植）→ 大脑介入通道 serve（src/openhands-serve/，05 已移植）→ cu_*/e2e_* 工具面（src/openhands-tools/，06 已移植，不注册——computer-use 未注册拍板）→ OCR 感知引擎（src/ocr/，07 已移植，独立零依赖不注册）已移植；screen 工具服务（openhand_service 其余 + mcp_service）按需后续阶段移植，computer-use 工具保持未注册。
+> - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定）。外设移植节奏（2026-08-08 用户拍板）：agent 核心（src/）→ OpenHands 消费层核心骨架（src/openhands-client/）→ 控制面 CLI（src/openhands-cli/，04 已移植）→ 大脑介入通道 serve（src/openhands-serve/，05 已移植）→ cu_*/e2e_* 工具面（src/openhands-tools/，06 已移植，不注册——computer-use 未注册拍板）→ OCR 感知引擎（src/ocr/，07 已移植，独立零依赖不注册）→ screen 工具服务（src/screen-tools/ 消费层 + src/screen-mcp/ 引擎，08 已移植，vision 层复用 src/ocr/ 不重复移植，不注册——computer-use 未注册拍板）已移植；screen 工具服务其余（mcp_service 其余工具）按需后续阶段移植，computer-use 工具保持未注册。
 
 ## 机制设计哲学（CLI / skill / hook / MCP / cron 实用性区分）
 

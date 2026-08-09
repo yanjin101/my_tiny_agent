@@ -182,24 +182,25 @@ export async function run() {
     );
   });
 
-  test("命令流：run 每次新建会话（call 级——resetTaskState 清 session_id，不跨 run 复用）", async () => {
+  test("命令流：run 复用会话（2026-08-10 决策变更——resetTaskState 保留 session_id，二次 run 复用同一 kimi 会话省 prefix cache）", async () => {
     const t = makeTransport();
     const { client } = makeClient(t);
-    // 首次 run：新建会话
+    // 首次 run：无既有会话 → 新建
     const first = await client.run();
     assert.ok(first.session_id, "首次 run 分配 session_id");
     const firstId = first.session_id;
     assert.ok(t.calls.some((c) => c.startsWith("sessionNew:")), "首次走 sessionNew");
 
-    // resetTaskState：清任务状态 + session_id（call 级，不保留复用前提）
+    // resetTaskState：任务状态归 IDLE，session_id 保留（复用前提）
     const reset = client.resetTaskState();
     assert.equal(reset.execution_status, Status.IDLE, "任务状态归 IDLE");
-    assert.equal(reset.session_id, null, "session_id 一并清空（call 级，run 总是新建）");
+    assert.equal(reset.session_id, firstId, "session_id 保留（复用同一 kimi 会话）");
 
-    // 第二次 run：仍新建会话（不复用）
+    // 第二次 run：复用既有会话（sessionPrompt 直接发，不再 sessionNew）
     const second = await client.run();
-    assert.notEqual(second.session_id, firstId, "每次 run 新建不同会话 id");
-    assert.equal(t.calls.filter((c) => c.startsWith("sessionNew:")).length, 2, "两次 run 各新建一次");
+    assert.equal(second.session_id, firstId, "二次 run 复用同一会话 id");
+    assert.equal(t.calls.filter((c) => c.startsWith("sessionNew:")).length, 1, "只新建一次（二次复用）");
+    assert.ok(t.calls.some((c) => c.startsWith("sessionPrompt:") && c.includes(firstId!)), "复用走 sessionPrompt 到既有会话");
   });
 
   test("命令流：非法状态命令报错（IDLE 不能 pause / abort）", async () => {

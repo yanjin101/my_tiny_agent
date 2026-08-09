@@ -82,34 +82,69 @@ export class OpenHandsClient {
 
   /** run：IDLE → RUNNING；总是新建会话（小脑 = 一次性执行器，call 级——每次 run 干净推理，不跨 run 复用会话） */
   async run(options: RunOptions = {}): Promise<StateSnapshot> {
-    const s = this.state.get();
+    let s = this.state.get();
+    // FINISHED（大脑已完成，状态同步镜像）→ IDLE（新任务重置，保留 session_id 供复用）——状态机 FINISHED → IDLE 合法
+    if (s.execution_status === Status.FINISHED) {
+      this.commitTransition(s.execution_status, Status.IDLE);
+      s = this.resetTaskState();
+    }
     this.assertStatus(s.execution_status, [Status.IDLE], "run");
     const to = validateTransition(s.execution_status, Status.RUNNING);
 
     const workflowRef = options.workflowRef ?? this.workflowRef;
     const content = workflowRef !== null ? `workflow:${workflowRef}` : options.instruction ?? "";
-    // call 级（定位修正）：每次 run 新建会话（sessionNew），不复用既有 session_id。
-    // 孤儿清理（sessionNew 成功后 prompt 失败 → sessionCancel）。
+    // 会话复用（2026-08-10 决策变更，推翻 08-08 "每次新建"）：state 有 session_id → 复用同一 kimi 会话
+    // （省 LLM prefix cache——wire 累积前缀命中 inputCacheRead；大脑带记忆）；无 → sessionNew。
+    // 复用失败（会话失效）→ fallback sessionNew（孤儿清理同旧逻辑）。
     let session: { sessionId: string } | null = null;
     try {
-      session = await this.transport.sessionNew({
-        cwd: options.workDir,
-        mcpServers: options.mcpServers,
-        agent: {
-          ...(options.model !== undefined ? { model: options.model } : {}),
-          ...(options.sessionMode !== undefined ? { sessionMode: options.sessionMode } : {}),
-        },
-      });
-      await this.transport.sessionPrompt({ sessionId: session.sessionId, content });
-    } catch (e) {
-      if (session !== null) {
-        try {
-          await this.transport.sessionCancel({ sessionId: session.sessionId });
-        } catch {
-          // 清理失败不掩盖原始错误
-        }
+      if (s.session_id !== null) {
+        await this.transport.sessionPrompt({ sessionId: s.session_id, content });
+        session = { sessionId: s.session_id };
+      } else {
+        session = await this.transport.sessionNew({
+          cwd: options.workDir,
+          mcpServers: options.mcpServers,
+          agent: {
+            ...(options.model !== undefined ? { model: options.model } : {}),
+            ...(options.sessionMode !== undefined ? { sessionMode: options.sessionMode } : {}),
+          },
+        });
+        await this.transport.sessionPrompt({ sessionId: session.sessionId, content });
       }
-      throw e;
+    } catch (e) {
+      // 复用失败（会话失效/异常）→ fallback sessionNew（新建后 prompt）
+      if (session === null && s.session_id !== null) {
+        try {
+          session = await this.transport.sessionNew({
+            cwd: options.workDir,
+            mcpServers: options.mcpServers,
+            agent: {
+              ...(options.model !== undefined ? { model: options.model } : {}),
+              ...(options.sessionMode !== undefined ? { sessionMode: options.sessionMode } : {}),
+            },
+          });
+          await this.transport.sessionPrompt({ sessionId: session.sessionId, content });
+        } catch (e2) {
+          if (session !== null) {
+            try {
+              await this.transport.sessionCancel({ sessionId: session.sessionId });
+            } catch {
+              // 清理失败不掩盖原始错误
+            }
+          }
+          throw e2;
+        }
+      } else {
+        if (session !== null) {
+          try {
+            await this.transport.sessionCancel({ sessionId: session.sessionId });
+          } catch {
+            // 清理失败不掩盖原始错误
+          }
+        }
+        throw e;
+      }
     }
 
     this.commitTransition(s.execution_status, to);
@@ -587,11 +622,27 @@ export class OpenHandsClient {
         });
         break;
       case "state_update":
-        // 透传（定位修正）：壳会话状态同步（D-T-4）原样 emit，消费方镜像进 engine.state
+        // D-T-4 状态同步（落地镜像，2026-08-10）：壳会话状态（agent-server 的 execution_status）——
+        // 大脑完成（finished）→ 镜像进 engine.state（RUNNING → FINISHED，状态机合法边）。
+        // 原设计"消费方镜像"无实际消费方（cli/serve 裸 client）——client 作为最简消费方落地；
+        // 同时保留 engine.state_update 透传（消费方仍可订阅原始状态）。
         this.phase.assertCanCommit();
+        if (String(ev.status) === "finished") {
+          const st = this.state.get();
+          if (st.execution_status === Status.RUNNING) {
+            this.commitTransition(st.execution_status, Status.FINISHED);
+            this.state.update({ execution_status: Status.FINISHED });
+            this.events.emitEngine({
+              type: "engine.state",
+              from: st.execution_status,
+              to: Status.FINISHED,
+              at: now(),
+            });
+          }
+        }
         this.events.emitEngine({
           type: "engine.state_update",
-          status: ev.status,
+          status: String(ev.status),
           ...(ev.at !== undefined ? { at: ev.at } : {}),
         });
         break;

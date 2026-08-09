@@ -40,15 +40,16 @@ export class StateStore {
   }
 
   /**
-   * 重置任务状态（call 级，定位修正）：execution_status→IDLE，session_id/workflow/stage/checkpoint/escalation→null。
-   * 小脑 = 一次性执行器——每次 run 总是 sessionNew（不复用会话），故 session_id 一并清空
-   * （保留旧 session_id 无意义：run 不读它）。区别于 cleanup：resetTaskState 只清状态字段，
-   * 不调 transport.close（连接复用，见 Multi-Scope 拆分）。
+   * 重置任务状态（复用设计，2026-08-10 决策变更）：execution_status→IDLE，workflow/stage/checkpoint/escalation→null，
+   * **session_id 保留**（供下次 run 复用同一 kimi 会话——省 LLM prefix cache + 大脑带记忆）。
+   * 推翻 2026-08-08 "小脑一次性执行器"（每次 run 新建会话）：实测重 spawn 每新会话首轮付 34k token 前缀重建
+   * （usage.inputOther），复用会话后续轮次 inputCacheRead 37k 命中——省 token + 省 kimi 冷启动。
+   * 区别于 cleanup：resetTaskState 只清状态字段，不调 transport.close（连接复用，见 Multi-Scope 拆分）。
    */
   resetTaskState(): StateSnapshot {
     return this.update({
       execution_status: Status.IDLE,
-      session_id: null,
+      // session_id 不传 = update 合并保留（复用前提：下次 run 复用同一 kimi 会话）
       workflow_ref: null,
       stage: null,
       checkpoint: null,

@@ -40,21 +40,22 @@
 | **client 调用方式** | transport App 级复用 + client call 级（Multi-Scope 拆分） | §Scope 归属表 |
 | **工具错误源** | `tool_call_terminal` 显式 `errorSource` 标注（transport/tool） | §工具状态文件化 |
 
-## 会话管理策略（小脑 = 一次性执行器）
+## 会话管理策略（2026-08-10 决策变更：一次性执行器 → 会话复用）
 
-**会话生命周期 = call 级**：
+**会话生命周期 = 复用式**（2026-08-10 推翻 08-08"一次性执行器"拍板——实测重 spawn 每新会话首轮付 34k token 前缀重建（usage.inputOther），复用会话首轮 inputOther 34k→128、inputCacheRead 69k+ 命中；且省 kimi 冷启动 ~18s）：
 
 | 维度 | 终态 |
 |------|------|
-| run | **每次新建会话**（干净推理，无历史累积） |
-| resume | 执行完会话销毁；重跑 = 全新 |
-| session_id | 当前 run 的会话引用（一次 run 内有效，非持久身份） |
-| 状态身份 | 一次 run（call 级，随调用结束消失） |
+| run | **优先复用既有会话**（resetTaskState 保留 session_id → sessionPrompt 同一 kimi 会话，历史累积 = 大脑带记忆 + prefix cache 命中）；无会话才 sessionNew |
+| resume | 恢复被暂停会话（既有语义） |
+| session_id | 持久身份（跨 run 保留，供复用；cleanup/abort 才清） |
+| 状态身份 | 会话级（跨 run 复用，kimi wire 累积） |
 
 **OpenHandsClient 命令面调整**：
-- `run`：总是 `sessionNew`（不复用 session_id），run 结束即会话生命周期结束
-- `session_id` 快照字段降级为"当前 run 的会话引用"（一次 run 内有效），非持久身份
-- `resetTaskState` / resume 的"角色级固定会话"语义删除（不再需要跨 run 复用）
+- `run`：state 有 session_id → 复用（sessionPrompt 既有会话）；无 → sessionNew；复用失败（会话失效）→ fallback sessionNew
+- `session_id` 快照字段 = 持久会话引用（resetTaskState 保留，cleanup/abort 清）
+- `resetTaskState`：任务状态归 IDLE + **保留 session_id**（复用前提）
+- 状态同步（D-T-4 落地镜像）：`engine.state_update(finished)` → client 状态机 RUNNING→FINISHED（cli 场景无常驻 client 不镜像——run 复用靠 serve 场景；cli 场景会话复用需后续会话状态查询）
 
 ## 工具状态文件化（Agent 级分区，模式 = goal_memory）
 

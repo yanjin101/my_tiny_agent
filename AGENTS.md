@@ -266,6 +266,7 @@ hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
 - 代码审查 lens（slop/test）→ `code-review` skill
 - 阶段性复盘（阶段完成后的过程/报错/决策/坑复盘 → postmortem + 预防分流）→ `retrospective` skill
 - 项目规范检查（check CLI 用法/检查项/输出解析）→ `check` skill（自包含：用法不依赖本文件，见 `.agents/skills/check/`）
+- 端到端 goal 闭环观测纪律（主 agent 观测者：给 goal 后不介入执行，只观察+用户叫停才介入）→ `e2e-supervision` skill
 
 ## Hooks 必载约束
 

@@ -14,6 +14,8 @@ export interface ServeOptions {
   stateDir: string;
   /** 项目根（OpenHandsTransport workspace.path） */
   projectRoot?: string;
+  /** trace 落盘目录（显式传入才挂 TraceRecorder——记录端 B 壳内小脑链路；不传则不挂） */
+  tracesDir?: string;
   /** 监听端口（默认 17892——区别于旧引擎 HTTP MCP 17891） */
   port?: number;
   /** 监听主机（默认 127.0.0.1） */

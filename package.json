@@ -7,7 +7,8 @@
   "bin": {
     "mytiny": "./src/bin/cli.js",
     "openhands-cli": "./src/openhands-cli/bin.js",
-    "mytiny-service": "./built-in-cli/service/bin.js"
+    "mytiny-service": "./built-in-cli/service/bin.js",
+    "mytiny-trace": "./built-in-cli/trace/bin/trace.js"
   },
   "scripts": {
     "setup": "npm install && npm link",

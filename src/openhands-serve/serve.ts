@@ -6,8 +6,8 @@
 //   主→MA：POST /api/command（决策矩阵命令，注册表分发）
 // 零新依赖：node:http。测试友好：port 0 随机 + clientFactory 注入。
 // 移植自参考源 openhand_service/serve.ts（参考源 = MYPI_REF），裁剪：
-// trace-recorder（computer-use 链路，消费端未移植）/ mcp-config（screen 外设未注册）/
-// allowPrefixes（审批在消费方判定层，适配层不持）。
+// mcp-config（screen 外设未注册）/ allowPrefixes（审批在消费方判定层，适配层不持）。
+// trace-recorder（记录端 B 壳内小脑链路）补移植——tracesDir 显式传入才挂（原项目同款）。
 // =============================================================================
 
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
@@ -15,6 +15,7 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { createOpenHandsClient } from "../openhands-client/index.ts";
 import type { OpenHandsClient, StateSnapshot } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
+import { TraceRecorder } from "../openhands-client/trace-recorder.ts";
 import type { BufferedEvent, CommandHandler, ServeOptions, ServeServer } from "./types.ts";
 
 export type { ServeOptions, ServeServer } from "./types.ts";
@@ -85,6 +86,19 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
   };
   // 订阅 + 保存退订句柄（close 时断开——client 与 serve 同生命周期时无害，防生命周期解耦后 handler/缓冲引用泄漏，agent-9 💭-3）
   const unsubscribe = [client.onEngine(recordEvent), client.onSignal(recordEvent)];
+
+  // 记录端 B（壳内小脑链路）：tracesDir 显式传入才挂（原项目同款——测试可不挂）；recorder 失败隔离不影响 serve 主流程
+  const recorder =
+    options.tracesDir !== undefined
+      ? new TraceRecorder({
+          client,
+          dir: options.tracesDir,
+          ...(options.workflowRef !== undefined ? { workflowVersion: options.workflowRef } : {}),
+        })
+      : null;
+  if (recorder !== null) {
+    log(`[serve] trace recorder 已挂载 → ${options.tracesDir}`);
+  }
 
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -195,6 +209,7 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
         for (const w of [...waiters]) w();
         waiters.clear();
         for (const off of unsubscribe) off(); // 退订事件（防 client 生命周期解耦后引用泄漏）
+        recorder?.dispose(); // 退订 recorder（trace-recorder 与 serve 同生命周期）
         server.close(() => done());
       }),
   };

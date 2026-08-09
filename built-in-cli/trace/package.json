@@ -1,0 +1,10 @@
+{
+  "name": "@mypi/trace",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "mypi trace 消费 CLI — 读取 .mypi/traces/ 的 span 数据，列出/重建 span 树",
+  "bin": {
+    "mytiny-trace": "./bin/trace.js"
+  }
+}

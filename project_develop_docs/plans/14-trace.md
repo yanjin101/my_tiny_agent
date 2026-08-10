@@ -1,4 +1,4 @@
-# Plan: 12-trace — trace 工具面移植（记录端 B 壳内链路 + 消费端 CLI）
+# Plan: 14-trace — trace 工具面移植（记录端 B 壳内链路 + 消费端 CLI）
 
 > 创建日期: 2026-08-10 03:50
 > 场景: trace 工具面是 spec 已定义（specs/trace.md + designs/trace.md，知识资产迁移时进来）但实现只有记录端 A（hook）的遗留——记录端 B（壳内小脑链路）与消费端 CLI（ls/show/html）不在移植节奏清单里。用户拍板"开始"补齐（2026-08-10）：移植参考源 `built-in-cli/trace/`（消费端）+ `openhand_service/trace-recorder.ts`（记录端 B），按"复制实现 + scope 原语解耦改造"约定。价值：大脑可观测性——验证大脑行为直接用 trace（不再翻 kimi wire.jsonl），决策链路可回放。
@@ -28,7 +28,7 @@
 **改动**：
 - `package.json` — bin 加 `mytiny-trace`（指向 built-in-cli/trace/bin/trace.js）
 - `AGENTS.md` — 结构树补 `built-in-cli/trace/` + `src/openhands-client/trace-recorder.ts` 提及
-- `project_develop_docs/specs/project/check.config.json` — module-boundaries 红线（built-in-cli/trace 零依赖；如消费端 import 源为 Node 内置）
+- `project_develop_docs/specs/project/check.config.json` — module-boundaries 红线（built-in-cli/trace 零依赖；已验证消费端仅 import node:fs/path 内置 + 本包类型，无需加红线——本项为"已验证无需登记"）
 
 **不改动**：src/agent.ts / src/llm.ts（记录端 A hook 已覆盖主 agent 内部链路）；src/openhands-client 现有命令逻辑（recorder 是独立订阅，观察者模式接入）
 

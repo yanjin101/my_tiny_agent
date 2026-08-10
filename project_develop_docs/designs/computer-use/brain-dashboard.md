@@ -131,10 +131,10 @@ sequenceDiagram
 2. 壳侧 AgentThoughtChunk 透传（event_service.py thought_callbacks）✅ 接线存在
 3. 观测页实现（brain-dashboard.html v2）✅ 坑 62-1~62-4 修复 + design §4.3 映射
 4. 三页面布局（工作区 1392）✅
-5. 闭环验证：小脑实时渲染 ✅（状态/工具/时间戳流）；大脑思维链 ⚠️（坑 63：reasoning_content 空，壳/kimi 适配层，非前端 bug）
+5. 闭环验证：小脑实时渲染 ✅（状态/工具/时间戳流）；大脑思维链 ✅（**坑 63 已解决，plan 19 端到端验证：壳 WS StreamingDeltaEvent 24 个/22 个 reasoning_content 非空，观测页 brain-dashboard.html:275 消费渲染**；caveat：thinking 未开启或模型加密思考时 reasoning_content 可能为空 → 面板降级不显示，链路本身通）
 
 **收编待办（2026-08-10 D2 推翻后，plan 16-brain-dashboard 实施）**：
 - 观测页 HTML 复制进 `src/openhands-serve/static/brain-dashboard.html`（本项目资产）
 - serve 加：静态托管 /api/sessions（client.list()）/api/sessions/{id}/events（transport 映射壳 events/search）
 - 观测页 REST 改走本项目 serve 同源；WS 直连壳（SHELL_BASE_URL env 注入）
-- 坑 63：大脑思维链 reasoning_content 空——验证 kimi acp 对 reasoning 模型是否发 thinking.delta，或换 kimi 原生 reasoning 模型
+- 坑 63：大脑思维链 reasoning_content 空——**已解决（plan 19，2026-08-10）**：端到端实测 kimi acp 发 thinking.delta（config `[thinking] enabled=true` 生效），壳 WS StreamingDeltaEvent.reasoning_content 非空；caveat 见 §8 已实现 5

@@ -52,7 +52,7 @@
 D8 后大脑是壳内会话，思考经壳 WS `agent_thought_chunk` 实时流出（kimi `thinking.delta` → ACP → 壳 → WS）：
 - 渲染：增量文本流按事件分块展示（长思考可折叠）
 - 辅助着色：`agent_message_chunk`（大脑决策/结论）与 `tool_call`（brain-control 介入动作）区分类型
-- 壳侧前置：AgentThoughtChunk 透传（openhands-shell.md §7，D8 待办 1）
+- 壳侧前置：AgentThoughtChunk 透传（openhands-shell.md §7，D8 待办 1）——**已验证（plan 19，2026-08-10）**：端到端链路通（kimi thinking.delta → ACP agent_thought_chunk → 壳 AgentThoughtChunk → StreamingDeltaEvent.reasoning_content → 壳 WS → 观测页）；消费层补 `thought_chunk` 投影（TransportEvent）
 
 ## 3. 边界与外部依赖
 
@@ -78,6 +78,6 @@ D8 后大脑是壳内会话，思考经壳 WS `agent_thought_chunk` 实时流出
 
 ## 5. 待办/开放问题
 
-- **D8 前置**：大脑 = 壳内被管会话 + 壳 AgentThoughtChunk 透传（openhands-shell.md §10 待办 1/3）——观测页依赖这两项落地
+- ~~**D8 前置**：大脑 = 壳内被管会话 + 壳 AgentThoughtChunk 透传（openhands-shell.md §10 待办 1/3）——观测页依赖这两项落地~~ → **已完成（plan 19，2026-08-10）**：端到端实测壳 WS 发布 StreamingDeltaEvent——第 2 轮 24 个中 22 个 reasoning_content 非空（大脑思考）+ 2 个 content-only（回复增量，与 🟡-1"content 通道独立存在"互证）；观测页 brain-dashboard.html 消费同一事件渲染大脑思考面板；消费层 parseWsEvent 补 `StreamingDeltaEvent → thought_chunk` 投影 + commands 透传 `engine.agent_thought`（transport-openhands.test 17 绿）。验证证据 `.mypi/temp/verify-thought-result-nonempty.json` + `verify-thought-result.json`（临时，不入库）
 - 多会话并行时大脑/小脑归属：按会话选择器切换（多大脑场景后续扩展）
 - **阶段 3 目标（2026-08-10 登记）**：openhands-sdk 最终 **import 为本项目依赖**（infra 类代码收编，不裸 REST/WS 消费 SDK 内部能力）——"外部引用不搬代码"是阶段性决策（先搞好业务层机制），非永久；当前保持外部引用，登记为演进目标

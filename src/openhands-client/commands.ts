@@ -608,6 +608,15 @@ export class OpenHandsClient {
           text: ev.text,
         });
         break;
+      case "thought_chunk":
+        // 透传（plan 19）：大脑思考增量（壳 StreamingDeltaEvent.reasoning_content）原样
+        // emit，消费方（观测/复盘）按需消费——思考是否产出取决于 kimi 模型，非每次都有
+        this.phase.assertCanEmitSignal();
+        this.events.emitEngine({
+          type: "engine.agent_thought",
+          text: ev.text,
+        });
+        break;
       case "request_permission":
         // 透传（定位修正）：审批决策上移消费方（ToolStateTracker），适配层原样 emit
         this.phase.assertCanCommit();

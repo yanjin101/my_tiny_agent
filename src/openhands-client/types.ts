@@ -151,6 +151,8 @@ export type EngineEvent =
     }
   /** 小脑回复文本（透传，定位修正——escalate 解析上移消费方） */
   | { type: "engine.agent_message"; text: string }
+  /** 大脑思考增量（透传——壳 StreamingDeltaEvent.reasoning_content → thought_chunk → engine.agent_thought，消费方（观测/复盘）按需消费；思考是否产出取决于 kimi 模型，非每次都有） */
+  | { type: "engine.agent_thought"; text: string }
   /** 工具审批请求（透传，定位修正——审批决策上移消费方 ToolStateTracker） */
   | { type: "engine.request_permission"; tool_call_id: string; tool_name: string; raw_input?: string }
   /** 工具结果载体（透传，定位修正——finish 工具 observation 原样 emit，消费方判定） */
@@ -204,6 +206,13 @@ export type TransportEvent =
       errorMessage?: string;
     }
   | { kind: "agent_message_chunk"; text: string }
+  | {
+      /** 壳 StreamingDeltaEvent.reasoning_content 投影——大脑思考增量。链路：kimi thinking.delta
+       *  → ACP agent_thought_chunk（acp-adapter events-map.ts）→ 壳 AgentThoughtChunk（acp_agent.py）
+       *  → StreamingDeltaEvent → WS → 本项目（端到端验证见 brain-dashboard spec §5） */
+      kind: "thought_chunk";
+      text: string;
+    }
   | {
       kind: "observation";
       tool_name: string;

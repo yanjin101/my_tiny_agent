@@ -381,6 +381,16 @@ export class OpenHandsTransport implements ITransport {
       case "agent_message_chunk":
       case "AgentMessageChunkEvent":
         return { kind: "agent_message_chunk", text: String(ev.text ?? ev.message ?? "") };
+      case "StreamingDeltaEvent": {
+        // 壳 StreamingDeltaEvent 双通道：content（回复增量）/ reasoning_content（思考增量，
+        // ACP AgentThoughtChunk 透传链）。reasoning 非空 → thought_chunk；content 通道本层
+        // 不投影（增量属 transient UX 通道，最终回复经 MessageEvent 聚合投影 agent_message_chunk）
+        const rc = ev.reasoning_content;
+        if (typeof rc === "string" && rc.length > 0) {
+          return { kind: "thought_chunk", text: rc };
+        }
+        return null;
+      }
       case "usage":
       case "UsageEvent":
         return {

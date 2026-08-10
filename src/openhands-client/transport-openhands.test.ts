@@ -331,6 +331,29 @@ export async function run() {
     assert.equal(ev.text, "OK");
   });
 
+  test("WS：StreamingDeltaEvent → thought_chunk（reasoning_content 投影，AgentThoughtChunk 透传链）", async () => {
+    const { transport, wsInstances } = makeTransport({ "/api/conversations": { id: "conv-1" } });
+    await transport.sessionNew({});
+    const received: unknown[] = [];
+    transport.onEvent((e) => received.push(e));
+    // 真实壳 wire 形态（sockets.py _send_event：model_dump exclude_none）：
+    //   事件带 computed_field kind（类名），无 type 字段；空字段缺席（不显式发 null）
+    wsInstances[0]!.emit({ kind: "StreamingDeltaEvent", content: null, reasoning_content: "用户" });
+    // 仅回复增量（reasoning_content 缺席，exclude_none）→ 不投影
+    wsInstances[0]!.emit({ kind: "StreamingDeltaEvent", content: "2" });
+    // 空串思考 → 不投影
+    wsInstances[0]!.emit({ kind: "StreamingDeltaEvent", content: null, reasoning_content: "" });
+    // 同帧双通道（content + reasoning 同发）→ 只投影 reasoning，content 丢弃（增量最终经 MessageEvent 聚合）
+    wsInstances[0]!.emit({ kind: "StreamingDeltaEvent", content: "x", reasoning_content: "y" });
+    assert.equal(received.length, 2, "reasoning 非空才投影（共 2 条：用户 / y）");
+    assert.equal((received[0] as { kind: string }).kind, "thought_chunk");
+    assert.deepEqual(
+      received.map((e) => (e as { text: string }).text),
+      ["用户", "y"],
+      "同帧双通道只投影 reasoning，content 丢弃",
+    );
+  });
+
   test("WS：observation 投影 + 未知事件忽略（action 不投影）", async () => {
     const { transport, wsInstances } = makeTransport({ "/api/conversations": { id: "conv-1" } });
     await transport.sessionNew({});
@@ -381,6 +404,9 @@ export async function run() {
       status: "success",
     });
     assert.ok(events.includes("engine.tool_call"), "工具事件投影 engine.tool_call");
+    // plan 19：大脑思考增量透传（StreamingDeltaEvent → thought_chunk → engine.agent_thought）
+    ws!.emit({ kind: "StreamingDeltaEvent", content: null, reasoning_content: "思考片段" });
+    assert.ok(events.includes("engine.agent_thought"), "思考增量投影 engine.agent_thought");
   });
 
   // ---------------------------------------------------------------------------

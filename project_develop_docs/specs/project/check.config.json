@@ -37,7 +37,7 @@
         "profiles",
         "test"
       ],
-      "requireAgentMd": false
+      "requireAgentMd": true
     },
     "hooksStructure": {
       "enabled": true,
@@ -408,7 +408,10 @@
         "protocolVersion: \"2024-11-05\"",
         "options.protocolVersion ?? \"2024-11-05\"",
         "params?.protocolVersion ?? \"2024-11-05\"",
-        "> 创建日期:"
+        "> 创建日期:",
+        "research/20",
+        "2024-11-05",
+        "2025-06-18"
       ],
       "datePattern": "\\d{4}-\\d{2}-\\d{2}",
       "severity": "warning"

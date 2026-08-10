@@ -167,6 +167,7 @@ Spec → Design → Plan → Implement → Review → Verify
 1. 写代码 → 2. 写测试 → 3. 写自测试命令（如 `npm run verify`）
 4. 自测试命令检查**所有**原始目标，不只最后改的那个
 5. 验证不通过 → 停止提交，修好再继续
+6. **check 必须 `--strict` 判绿**（error 时退出码非 0，可机械拦截）——`npm run verify` 已内置 `check -- --strict`；手跑 check 判绿同样加 `--strict`（坑 67：默认 check error 时 exit 恒 0，"全绿"假象）
 
 ## 对话纪律
 

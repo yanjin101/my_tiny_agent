@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/cli.ts — 控制面 CLI 主逻辑（纯逻辑，可测试）
+// src/openhands-mcp/cli.ts — 控制面 CLI 主逻辑（纯逻辑，可测试）
 // 移植自参考源 openhand_service/cli.ts（参考源 = MYPI_REF），适配：
 //   - 门面签名 03 修正（createOpenHandsClient({dir, workflowRef?, transport?})，无 allowPrefixes）
 //   - spawn/mcp-config/readWorkflowVersion 完全裁剪（tool-service 未移植外设，用户拍板）
@@ -30,7 +30,7 @@ function parseArgs(args: string[]): { positionals: string[]; flags: Record<strin
           parsed = JSON.parse(raw) as Record<string, unknown>;
         } catch {
           const e = new Error("--json 参数非法 JSON");
-          (e as { code?: string }).code = "ERR_OPENHANDS_CLI_INVALID_PARAMS";
+          (e as { code?: string }).code = "ERR_OPENHANDS_MCP_INVALID_PARAMS";
           throw e;
         }
         for (const [k, v] of Object.entries(parsed)) {
@@ -87,7 +87,7 @@ export async function runCli(args: string[], options: CliOptions): Promise<CliRe
   const registry = buildRegistry(options);
   const entry = registry.get(cmd);
   if (entry === undefined) {
-    return err("ERR_OPENHANDS_CLI_UNKNOWN_CMD", `未知命令: ${cmd}（help 查看命令表）`);
+    return err("ERR_OPENHANDS_MCP_UNKNOWN_CMD", `未知命令: ${cmd}（help 查看命令表）`);
   }
 
   try {
@@ -103,7 +103,7 @@ export async function runCli(args: string[], options: CliOptions): Promise<CliRe
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     const code =
-      e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_CLI";
+      e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_MCP";
     return err(code, message);
   }
 }

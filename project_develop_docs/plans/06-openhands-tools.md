@@ -5,7 +5,7 @@
 > 状态：已完成（2026-08-09 全部验收标准达成；对抗式审查 agent-12 1🔴+4🟡+9💭 + agent-13 1🔴+5🟡+7💭 已处置，审查报告落盘 audits/2026-08-09-openhands-tools-review.md；cu_run 契约拍板=路径读取注入全文）
 > 关联 spec: `project_develop_docs/specs/modules/openhands-tools.md`
 > 关联 design: `project_develop_docs/designs/openhands-tools.md`
-> Blocked by: `project_develop_docs/plans/05-openhands-serve.md`（已完成）——消费方模式已定，tools 对齐复用
+> Blocked by: 05-openhands-serve（serve 2026-08-10 移除归档，见 `project_develop_docs/archive/serve-removed-2026-08-10/05-openhands-serve.md`）——消费方模式已定，tools 对齐复用
 
 ## 变更范围
 
@@ -20,7 +20,7 @@
 
 **改动**：`src/test/run-all.ts` 注册 tools 测试；`AGENTS.md` 结构树补 `src/openhands-tools/`；`project_develop_docs/` 索引（designs/README）
 
-**不改动**：`src/openhands-client/` 核心逻辑（只消费门面）；`src/openhands-cli/` / `src/openhands-serve/`；screen 工具服务链路（dispatch/digest/layout/screen-bridge/throttle/types/mcp-client/entry 等 13 文件——computer-use 链路裁剪，spec 拍板）；`package.json` dependencies（SDK/zod 已装，零新增）
+**不改动**：`src/openhands-client/` 核心逻辑（只消费门面）；`src/openhands-mcp/` / `src/openhands-serve/`；screen 工具服务链路（dispatch/digest/layout/screen-bridge/throttle/types/mcp-client/entry 等 13 文件——computer-use 链路裁剪，spec 拍板）；`package.json` dependencies（SDK/zod 已装，零新增）
 
 ## 验收标准（必填，可验证）
 

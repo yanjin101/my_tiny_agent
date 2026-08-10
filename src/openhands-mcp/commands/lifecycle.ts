@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/commands/lifecycle.ts — 生命周期命令（run/resume/pause/interrupt/status/abort/cleanup）
+// src/openhands-mcp/commands/lifecycle.ts — 生命周期命令（run/resume/pause/interrupt/status/abort/cleanup）
 // 语义对齐参考源 cli.ts；run 裁剪 spawn（tool-service 未移植外设，用户拍板完全裁剪）。
 // =============================================================================
 

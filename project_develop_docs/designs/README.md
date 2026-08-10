@@ -71,7 +71,7 @@ project_develop_docs/      → (文档目录，非源码架构)
 | self-discipline 布局保护审批 | `self-discipline.md` | 已完成（2026-08-09 guardrail LLM 审大脑动作，LOW 放行 / 越界 escalate，主 agent 只观测） | `src/openhands-client/guardrail.ts` + `approval.ts` |
 | shell-self-discipline 壳侧约束 | `shell-self-discipline.md` | 已完成（2026-08-09 REST 下发 confirmation_policy + security_analyzer；⚠️ **已归档**——ACP 形态不消费壳确认链，对壳 sdk 类型会话有效；代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`，文档保留双形态结论） | `project_develop_docs/archive/shell-guardrail-2026-08-09/` |
 | acp-hook（ACP 审批 hook） | `acp-hook.md` | 实施中（2026-08-09 定义完成：guardrail 判定 + monkey-patch 指令；端到端注入 agent-server 待后续） | `src/openhands-client/acp-hook.ts` |
-| OpenHands 控制面 CLI（04） | `openhands-cli.md` | 已完成（2026-08-08 首个消费方：注册表分发 + --flag/--json 双输入） | `src/openhands-cli/` |
+| OpenHands 控制面 CLI（04） | `openhands-mcp.md` | 已完成（2026-08-08 首个消费方：注册表分发 + --flag/--json 双输入） | `src/openhands-mcp/` |
 | 大脑介入通道 serve（05） | `openhands-serve.md` | 已完成（2026-08-08 第二个消费方：status/events 长轮询/command 注册表） | `src/openhands-serve/` |
 | cu_*/e2e_* 工具面（06） | `openhands-tools.md` | 已完成（2026-08-09 第三个消费方：MCP server 形态，cu_* 控制小脑 + e2e_* 观测闭环，不注册） | `src/openhands-tools/` |
 | OCR 感知引擎（07） | `ocr.md` | 已完成（2026-08-09 双通道：TS PaddleOCR + Python winrt，独立零依赖不注册） | `src/ocr/` |

@@ -22,7 +22,7 @@
 - `project_develop_docs/specs/project/check.config.json` — module-boundaries 红线：built-in-cli/service 零依赖（如需）
 - 环境：`.mypi/service/`（pid 文件落点）
 
-**不改动**：src/screen-tools（入口已就位，service 只管拉起）；src/openhands-cli（保持不依赖 service，08 裁剪延续）；src/（service 不 import 业务模块）
+**不改动**：src/screen-tools（入口已就位，service 只管拉起）；src/openhands-mcp（保持不依赖 service，08 裁剪延续）；src/（service 不 import 业务模块）
 
 ## 验收标准（必填，可验证）
 

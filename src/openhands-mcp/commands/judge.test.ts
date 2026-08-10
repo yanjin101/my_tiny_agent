@@ -1,5 +1,5 @@
 // =============================================================================
-// 测试：judge 验证命令（openhands-cli/commands/judge.ts）
+// 测试：judge 验证命令（openhands-mcp/commands/judge.ts）
 // 覆盖（plan 21 验收，A 方案——trace 唯一证据）：
 //   1 spawn 分支（无 --session → sessionOps.newSession + sendMessage）
 //   2 复用分支（--session → 直接 sendMessage，无 newSession）
@@ -78,7 +78,7 @@ export async function run() {
     );
   };
 
-  console.log("\n📦 openhands-cli judge（独立验证 agent 命令）");
+  console.log("\n📦 openhands-mcp judge（独立验证 agent 命令）");
 
   interface FakeCalls {
     newSession: number;

@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/main.ts — 控制面 CLI 入口（被 bin.js 经 tsx spawn）
+// src/openhands-mcp/main.ts — 控制面 CLI 入口（被 bin.js 经 tsx spawn）
 // 环境变量：
 //   OPENHANDS_STATE_DIR   状态目录（默认 {cwd}/.mypi/openhands——用户拍板，弃 computer-use 遗留命名）
 //   OPENHANDS_BASE_URL    设了则用 OpenHandsTransport（真实壳，生产接入），否则 InMemory

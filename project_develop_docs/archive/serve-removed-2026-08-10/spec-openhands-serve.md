@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-08 17:40
 > 场景: openhands-client 核心骨架（02/03）+ 首个消费方 CLI（04）落地后，第二个消费方——主 agent（大脑）经 HTTP 常驻端点长轮询读被管会话事件、经 POST 命令操控。参考源 = MYPI_REF（`openhand_service/serve.ts` + `serve.test.ts`），按"复制实现 + 适配层解耦"移植。
+> **状态: 已移除（2026-08-10 用户拍板）**——serve 模块无用户拍板（主 agent 依据"移植清单有 serve 名字"自行设计的 spec/design/plan，spec 决策表无 serve 模块本身的用户原话）。用户拍板："把serve模块移除 使用agent-server"——serve 职责回归 agent-server（壳）+ openhands-client 消费层：观测/介入走 openhands-cli（消费层封装，直连壳里的 kimi runtime），监督/委派走 subagent-mcp（直连消费层）。本 spec 保留作历史记录（模块名规则见 `specs/project/check.config.json` module-structure 扩展 + AGENTS.md 硬规则）。
 
 ## 业务场景
 

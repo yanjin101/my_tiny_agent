@@ -33,7 +33,7 @@
 - **skill 教"手动拉起 agent server"**——坑 51 复现路径，明确不做；skill 只写"用 service start/stop"
 - **third-party 目录放 agent server**——agent-server 是外部 SDK 非本仓库资产
 - **serve/brain-link/e2e 服务定义**——无真实消费方（B1：先管 screen-tools + agent-server，其余按需加）
-- **tool-service.ts**（spawn 工具服务到 run 会话）——openhands-cli 保持不依赖 service（08 裁剪延续），service 独立存在
+- **tool-service.ts**（spawn 工具服务到 run 会话）——openhands-mcp 保持不依赖 service（08 裁剪延续），service 独立存在
 - **mcp-config**（壳工具面转发）——壳链路，无消费方
 
 ## 约束
@@ -66,7 +66,7 @@
 
 | # | 决策点 | 选项 | 选择 | 为什么（含排除理由） |
 |---|--------|------|------|----------------------|
-| 1 | 放置 | src/openhands-cli 加命令 / **built-in-cli/service 独立 CLI** | **独立 CLI** | openhands-cli 是 OpenHands 控制面（连壳），service 是本地进程管理（工具服务），语义不同；独立命令面 `mytiny-service` |
+| 1 | 放置 | src/openhands-mcp 加命令 / **built-in-cli/service 独立 CLI** | **独立 CLI** | openhands-mcp 是 OpenHands 控制面（连壳），service 是本地进程管理（工具服务），语义不同；独立命令面 `mytiny-service` |
 | 2 | agent-server | 搬代码 / **外部引用** / skill 拉起 | **外部引用** | OpenHands SDK 是外部 Python 包（参考源 `python -m openhands.agent_server`）；skill 拉起 = 坑 51。**阶段性**：先搞业务层机制（消费层已建），最后 import infra 类代码（阶段 3，2026-08-10 用户澄清"不造轮子 ≠ 不 import SDK"） |
 | 3 | 服务范围 | B1（screen+agent-server）/ B2（全部 4 个） | **B1** | 用户选 B1：serve/brain/e2e 无消费方，不做闲置服务定义 |
 | 4 | 平台 | 仅 Win32 / 跨平台 | **仅 Win32** | taskkill /T + Start-Process + PowerShell 是 Windows 机制；本项目环境 = Windows |

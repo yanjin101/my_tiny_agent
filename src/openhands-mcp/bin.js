@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * openhands-cli 全局命令入口包装器（Windows cmd / PowerShell / bash 通用）
+ * openhands-mcp 全局命令入口包装器（Windows cmd / PowerShell / bash 通用）
  * 用 tsx 直接运行 TypeScript 源码，免去编译步骤（对齐 src/bin/cli.js mytiny 模式）。
  * 安装方式（全局命令）：
  *   npm run setup    # 在项目根执行（npm install && npm link）
- * 之后在任意目录终端敲 openhands-cli 即可操控被管会话。
+ * 之后在任意目录终端敲 openhands-mcp 即可操控被管会话。
  */
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-// 本文件位于 <项目根>/src/openhands-cli/bin.js → dir = <项目根>/src/openhands-cli
+// 本文件位于 <项目根>/src/openhands-mcp/bin.js → dir = <项目根>/src/openhands-mcp
 const dir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(dir, "..", "..");
 
@@ -19,7 +19,7 @@ const tsxBin = join(projectRoot, "node_modules", ".bin", "tsx");
 
 const result = spawnSync(
   tsxBin,
-  [join(projectRoot, "src", "openhands-cli", "main.ts"), ...process.argv.slice(2)],
+  [join(projectRoot, "src", "openhands-mcp", "main.ts"), ...process.argv.slice(2)],
   { stdio: "inherit", shell: true }
 );
 

@@ -1,5 +1,5 @@
 // =============================================================================
-// 测试：控制面 CLI（openhands-cli）
+// 测试：控制面 CLI（openhands-mcp）
 // 覆盖（plan 04 闭环验证目标）：
 //   1 命令 → JSON 输出（{status:"ok",data} / {status:"error",code,message}）
 //   2 help --json 契约：version:"1.0"/cli/description/base_dir/commands + 16 命令名 + params 键无 --
@@ -38,7 +38,7 @@ export async function run() {
     );
   };
 
-  console.log("\n📦 openhands-cli (OpenHands 控制面 CLI)");
+  console.log("\n📦 openhands-mcp (OpenHands 控制面 CLI)");
 
   const snap = (over: Partial<StateSnapshot> = {}): StateSnapshot => ({
     version: 1,
@@ -148,7 +148,7 @@ export async function run() {
     // 顶层无 ok 包裹（scanner.ts 顶层 JSON.parse as CLIHelpResponse——04 三审 🔴-1）
     assert.equal("status" in d, false, "help 输出顶层 CLIHelpResponse，无 status 包裹");
     assert.equal(d.version, "1.0");
-    assert.equal(d.cli, "openhands-cli");
+    assert.equal(d.cli, "openhands-mcp");
     assert.ok(d.description.length > 0);
     assert.equal(d.base_dir, "D:/proj");
     const names = d.commands.map((c) => c.name);
@@ -282,13 +282,13 @@ export async function run() {
   // 6. 错误码
   // ---------------------------------------------------------------------------
 
-  test("未知命令 → ERR_OPENHANDS_CLI_UNKNOWN_CMD + exitCode 1", async () => {
+  test("未知命令 → ERR_OPENHANDS_MCP_UNKNOWN_CMD + exitCode 1", async () => {
     const calls: string[] = [];
     const r = await runCli(["bogus"], makeOptions(calls));
     assert.equal(r.exitCode, 1);
     const d = JSON.parse(r.out) as { status: string; code: string; message: string };
     assert.equal(d.status, "error");
-    assert.equal(d.code, "ERR_OPENHANDS_CLI_UNKNOWN_CMD");
+    assert.equal(d.code, "ERR_OPENHANDS_MCP_UNKNOWN_CMD");
   });
 
   test("navigate 缺 event_id → ERR_MISSING_EVENT_ID", async () => {
@@ -309,10 +309,10 @@ export async function run() {
     assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_GOAL_OBJECTIVE");
   });
 
-  test("--json 非法 JSON → ERR_OPENHANDS_CLI_INVALID_PARAMS", async () => {
+  test("--json 非法 JSON → ERR_OPENHANDS_MCP_INVALID_PARAMS", async () => {
     const r = await runCli(["run", "--json", "{bad"], makeOptions([]));
     assert.equal(r.exitCode, 1);
-    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_CLI_INVALID_PARAMS");
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_MCP_INVALID_PARAMS");
   });
 
   test("--flag 无值 → 键存在无值（undefined），不传参数给 client", async () => {
@@ -330,10 +330,10 @@ export async function run() {
     assert.deepEqual(calls, ["run:{}", "close"]);
   });
 
-  test("goal --max-iterations 非数字 → ERR_OPENHANDS_CLI_INVALID_PARAMS", async () => {
+  test("goal --max-iterations 非数字 → ERR_OPENHANDS_MCP_INVALID_PARAMS", async () => {
     const r = await runCli(["goal", "start", "--objective", "x", "--max-iterations", "abc"], makeOptions([]));
     assert.equal(r.exitCode, 1);
-    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_CLI_INVALID_PARAMS");
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_MCP_INVALID_PARAMS");
   });
 
   test("client 抛错 → 错误透传 JSON + 退出码 1", async () => {
@@ -348,7 +348,7 @@ export async function run() {
     assert.equal(r.exitCode, 1);
     const d = JSON.parse(r.out) as { status: string; code: string; message: string };
     assert.equal(d.status, "error");
-    assert.equal(d.code, "ERR_OPENHANDS_CLI");
+    assert.equal(d.code, "ERR_OPENHANDS_MCP");
     assert.ok(d.message.includes("boom"));
   });
 
@@ -391,6 +391,6 @@ export async function run() {
   });
 
   await Promise.all(tests);
-  console.log(`  openhands-cli: ${passed} 通过, ${failed} 失败`);
-  if (failed > 0) throw new Error(`openhands-cli 测试失败 ${failed} 项`);
+  console.log(`  openhands-mcp: ${passed} 通过, ${failed} 失败`);
+  if (failed > 0) throw new Error(`openhands-mcp 测试失败 ${failed} 项`);
 }

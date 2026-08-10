@@ -10,7 +10,7 @@
 ## 变更范围
 
 - 新增 13 个 `src/{模块}/agent.md`：
-  - 有 spec + reviewer：openhands-cli / openhands-tools / screen-tools / screen-mcp / hooks / subagent-runtime
+  - 有 spec + reviewer：openhands-mcp / openhands-tools / screen-tools / screen-mcp / hooks / subagent-runtime
   - 有 spec 无 reviewer：tools（tool-system-v2）/ memory / tui（tool-system-v2 相关）
   - 无独立 spec 纯 README：compaction / cli-harness / agent-profiles / helpers
 - 修改：`check.config.json`（requireAgentMd false → true——全部模块有 agent.md 后强制）
@@ -43,7 +43,7 @@
 ### Step 1: AgentSwarm 并行委托（6 组 coder subagent）
 
 - 分组：
-  - G1：openhands-cli + openhands-tools（有 spec + reviewer，素材最全）
+  - G1：openhands-mcp + openhands-tools（有 spec + reviewer，素材最全）
   - G2：screen-tools + screen-mcp（有 spec）
   - G3：hooks + subagent-runtime（有 spec）
   - G4：tools + memory（有 spec/README）

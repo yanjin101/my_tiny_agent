@@ -18,7 +18,7 @@
 | 等信号方式 = **调用方定时轮询**（plan 24） | 监督桥 bash while 循环查询（多 task_id——一个监督者轮询多个执行者）；serve GET 单次查询立即返（无挂起） |
 | 监督者会话 = **复用同一实例**（plan 24） | 检查模式 session 持久化（文件）→ 复用；单实例，壳会话不堆积 |
 | 监督者证据 = **软约束自取**（plan 24） | 监督任务书写"你有 trace 工具，检查主 agent 近期行为作证据再判定"；serve 不注入证据 |
-| **judge/steer 拆两版本**（plan 25） | **judge = 验证裁决**（openhands-cli judge 命令：trace 唯一证据 + verdict JSON，语义正确保留）；**steer = 监督纠偏**（serve 监督端点 + 监督桥：提醒文本）——端点/常量/响应字段从 judge 命名解耦为 steer；runSubagent 骨架通用，两角色共用 |
+| **judge/steer 拆两版本**（plan 25） | **judge = 验证裁决**（openhands-mcp judge 命令：trace 唯一证据 + verdict JSON，语义正确保留）；**steer = 监督纠偏**（serve 监督端点 + 监督桥：提醒文本）——端点/常量/响应字段从 judge 命名解耦为 steer；runSubagent 骨架通用，两角色共用 |
 | 提醒形态 = 文本 | 端点返回 `{reminder?: string}`（文本），类似 check 提醒 |
 | 判断权 = 主 agent | steer 只提醒、bash 只传输、serve 端点只组装——判定在主 agent |
 

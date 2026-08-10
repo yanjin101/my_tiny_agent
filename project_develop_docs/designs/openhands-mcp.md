@@ -1,18 +1,18 @@
-# openhands-cli 设计
+# openhands-mcp 设计
 
 > 创建日期: 2026-08-08 20:20
 > 场景: openhands-client 核心骨架落地后，首个消费方——控制面 CLI（CLI Harness 标准），主 agent（大脑）经命令行操控被管会话
-> 关联 spec: `project_develop_docs/specs/modules/openhands-cli.md`
+> 关联 spec: `project_develop_docs/specs/modules/openhands-mcp.md`
 
 ## 目标终态
 
-`src/openhands-cli/` 是一个自包含的控制面 CLI 模块：大脑在终端敲 `openhands-cli <command>` 操控 openhands-client 被管会话，命令经**注册表**分发到 handler，handler 经门面 `createOpenHandsClient`（call 级实例 + App 级 transport 复用）执行并返回 `StateSnapshot`，统一 JSON 输出。模块纯逻辑（runCli 注入 clientFactory/log），可测不依赖真实壳。
+`src/openhands-mcp/` 是一个自包含的控制面 CLI 模块：大脑在终端敲 `openhands-mcp <command>` 操控 openhands-client 被管会话，命令经**注册表**分发到 handler，handler 经门面 `createOpenHandsClient`（call 级实例 + App 级 transport 复用）执行并返回 `StateSnapshot`，统一 JSON 输出。模块纯逻辑（runCli 注入 clientFactory/log），可测不依赖真实壳。
 
 ## 架构
 
 ```
 ┌─────────────┐   argv    ┌──────────────────────────────────────────┐
-│ 大脑/用户    │ ────────► │ src/openhands-cli/                        │
+│ 大脑/用户    │ ────────► │ src/openhands-mcp/                        │
 └─────────────┘           │  bin.js ─► runCli(args, CliOptions)       │
                           │    │                                      │
                           │    ▼                                      │
@@ -52,7 +52,7 @@ graph TD
 ## 类型定义（先于实现）
 
 ```typescript
-// src/openhands-cli/types.ts — 模块类型单一事实源
+// src/openhands-mcp/types.ts — 模块类型单一事实源
 import type { OpenHandsClient } from "../openhands-client/index.ts";
 
 export interface CliOptions {
@@ -107,7 +107,7 @@ export interface CliHelp {
 | 模块职责 | 不属于本模块的 |
 |---------|---------------|
 | 命令路由（注册表分发）+ 参数解析（--flag/--json） | 命令执行逻辑（openhands-client 状态机/读写模型） |
-| JSON 输出契约 + ERR_OPENHANDS_CLI_* 错误码 | 审批判定（ToolStateTracker，消费方判定层，serve/cu_* 再挂） |
+| JSON 输出契约 + ERR_OPENHANDS_MCP_* 错误码 | 审批判定（ToolStateTracker，消费方判定层，serve/cu_* 再挂） |
 | Transport 选择（OPENHANDS_BASE_URL → OpenHandsTransport） | 屏幕工具服务进程管控（tool-service，未移植外设） |
 | 全局 bin 入口（package.json bin + cmd 三件套） | screen MCP 配置（mcp-config） |
 
@@ -124,7 +124,7 @@ sequenceDiagram
     participant C as client(call级)
     participant S as agent-server
 
-    U->>B: openhands-cli run --workflow wf.md
+    U->>B: openhands-mcp run --workflow wf.md
     B->>R: runCli(["run","--workflow","wf.md"], opts)
     R->>RG: 查 "run" handler
     RG-->>R: command-run handler

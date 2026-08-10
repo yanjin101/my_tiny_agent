@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * service 全局命令入口包装器（Windows cmd / PowerShell / bash 通用）
- * 用 tsx 直接运行 TypeScript 源码，免去编译步骤（对齐 src/openhands-cli/bin.js 模式）。
+ * 用 tsx 直接运行 TypeScript 源码，免去编译步骤（对齐 src/openhands-mcp/bin.js 模式）。
  * 用法：
  *   node built-in-cli/service/bin.js start|stop|status|help --json
  * 环境变量：

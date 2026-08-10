@@ -222,7 +222,7 @@
         {
           "exe": "tsx",
           "args": [
-            "src/openhands-cli/main.ts"
+            "src/openhands-mcp/main.ts"
           ]
         },
         {

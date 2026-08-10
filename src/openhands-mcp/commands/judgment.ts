@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/commands/judgment.ts — 判定/收尾命令（confirm/finish/fork/navigate）
+// src/openhands-mcp/commands/judgment.ts — 判定/收尾命令（confirm/finish/fork/navigate）
 // 双支持：navigate 的 event_id 既可用位置参数（navigate <id>）也可用 --json 键（{"event_id":"..."}）。
 // =============================================================================
 

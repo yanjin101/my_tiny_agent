@@ -1,10 +1,10 @@
-# agent.md: openhands-cli（模块 AI 开发指南——进模块先读）
+# agent.md: openhands-mcp（模块 AI 开发指南——进模块先读）
 
 > 创建日期: 2026-08-10 10:30
 > 场景: openhands-client 的首个消费方——主 agent（大脑）经命令行操控被管会话的控制面 CLI（CLI Harness 标准）。给开发本模块的 AI：先读本文件，再读 spec 决策表；纯适配层消费，不做业务判定。
 > 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
-> 关联 spec: `project_develop_docs/specs/modules/openhands-cli.md`（决策表/Scope 原语——本文件引用不复制）
-> 关联 README: `src/openhands-cli/README.md`（外部认知——API/用法）
+> 关联 spec: `project_develop_docs/specs/modules/openhands-mcp.md`（决策表/Scope 原语——本文件引用不复制）
+> 关联 README: `src/openhands-mcp/README.md`（外部认知——API/用法）
 
 ## 模块世界观（Scope 归属——状态怎么组织）
 
@@ -30,9 +30,9 @@
 1. 新增命令只加注册表项，分发函数零命令名 if 分支（可 grep `if (cmd ===` 验证仅 help 别名特判）
 2. help --json 必须**顶层输出**（不 ok() 包裹）——scanner 顶层 JSON.parse as CLIHelpResponse 直接消费（04 三审 🔴-1）
 3. 命令结束必须 close client（close() 只关连接不改状态；WS keep-alive 否则进程挂起——04 三审 🔴-2）
-4. 无值 flag = undefined（勿误判 "true"）；--json 非法 JSON → ERR_OPENHANDS_CLI_INVALID_PARAMS
+4. 无值 flag = undefined（勿误判 "true"）；--json 非法 JSON → ERR_OPENHANDS_MCP_INVALID_PARAMS
 5. 位置参数与 --json 键双支持（goal action / navigate event_id），缺值 → ERR_MISSING_*
-6. 错误码 `ERR_OPENHANDS_CLI_*` 前缀（UNKNOWN_CMD / INVALID_PARAMS / 兜底）；judge 命令专属命名空间 `ERR_JUDGE_*`（VERDICT_MALFORMED / TIMEOUT / TRACE_UNAVAILABLE）+ `ERR_MISSING_JUDGE_*`（缺参）——plan 20/21 登记（judge 证据 = trace 分析唯一，A 方案：失败报 TRACE_UNAVAILABLE 不降级注入路径）
+6. 错误码 `ERR_OPENHANDS_MCP_*` 前缀（UNKNOWN_CMD / INVALID_PARAMS / 兜底）；judge 命令专属命名空间 `ERR_JUDGE_*`（VERDICT_MALFORMED / TIMEOUT / TRACE_UNAVAILABLE）+ `ERR_MISSING_JUDGE_*`（缺参）——plan 20/21 登记（judge 证据 = trace 分析唯一，A 方案：失败报 TRACE_UNAVAILABLE 不降级注入路径）
 7. 无 tool-service/mcp-config import（spawn 裁剪，run 不做屏幕工具服务 spawn）
 8. 跨模块只 import openhands-client 门面（`../openhands-client/index.ts`），门面不反向（ESM 环）
 9. 路径经 env 注入（OPENHANDS_STATE_DIR 默认 {cwd}/.mypi/openhands / OPENHANDS_BASE_URL），不硬编码盘符/主目录（no-user-path）
@@ -40,8 +40,8 @@
 
 ## 文档地图
 
-- spec: `project_develop_docs/specs/modules/openhands-cli.md`（决策表 10 条/Scope 原语/测试接缝）
-- design: `project_develop_docs/designs/openhands-cli.md`（终态：注册表分发 + help 契约）
-- README: `src/openhands-cli/README.md`（外部认知）
+- spec: `project_develop_docs/specs/modules/openhands-mcp.md`（决策表 10 条/Scope 原语/测试接缝）
+- design: `project_develop_docs/designs/openhands-mcp.md`（终态：注册表分发 + help 契约）
+- README: `src/openhands-mcp/README.md`（外部认知）
 - 审查专家: `.agents/agents/openhandscli-reviewer.md`（spec 决策表对照 + 已知坑）+ `openhandscli-doc-reviewer.md`（文档/流程）
-- 测试: `src/openhands-cli/openhands-cli.test.ts`（mock clientFactory：路由/透传/契约/错误码）
+- 测试: `src/openhands-mcp/openhands-mcp.test.ts`（mock clientFactory：路由/透传/契约/错误码）

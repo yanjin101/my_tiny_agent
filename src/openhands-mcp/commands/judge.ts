@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/commands/judge.ts — judge 验证命令（spec judge-agent.md / design v1）
+// src/openhands-mcp/commands/judge.ts — judge 验证命令（spec judge-agent.md / design v1）
 // 主 agent 手动触发：spawn/resume judge kimi 会话 → 注入验收标准 + 确定性证据
 // （trace 分析——唯一证据源，A 方案）→ 轮询到 finished → 读 verdict → JSON 解析校验输出。
 // 判定权在 judge（LLM）与消费方（主 agent）——CLI 只组装证据 + 解析 verdict，不做语义判定。
@@ -160,7 +160,7 @@ export function judgeCommands(): CliCommand[] {
         const timeoutRaw = ctx.flags["timeout"];
         const timeout = timeoutRaw !== undefined ? Number(timeoutRaw) : 300;
         if (Number.isNaN(timeout) || timeout < 1) {
-          return err("ERR_OPENHANDS_CLI_INVALID_PARAMS", "--timeout 必须是 ≥1 的数字");
+          return err("ERR_OPENHANDS_MCP_INVALID_PARAMS", "--timeout 必须是 ≥1 的数字");
         }
         const workdir = ctx.flags["workdir"] ?? process.cwd();
 

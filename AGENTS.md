@@ -154,9 +154,8 @@ my_tiny_agent/
 │   ├── hooks/              observe-only 事件订阅（仅装配层 import）
 │   ├── memory/             AgentStore（{cwd}/.mypi/agents）+ EngramStore（engram.md）
 │   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport）
-│   ├── openhands-cli/      OpenHands 控制面 CLI（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植）
-│   ├── openhands-serve/    大脑介入通道 HTTP 常驻端点（第二个消费方；status/events 长轮询/command 注册表分发 + static/ 观测页托管 + sessions/events 消费层端点，node:http 零依赖，2026-08-08 移植，观测页收编 2026-08-10）
-│   ├── openhands-tools/    cu_*/e2e_*/subagent_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环 + subagent_* 大脑委派 subagent（subagent-mcp，http 8127 service 管理，2026-08-10），不注册——computer-use 未注册拍板，2026-08-09 移植）
+│   ├── openhands-mcp/      OpenHands 控制面 CLI（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植）
+│   ├── openhands-tools/    cu_*/e2e_*/steer_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环 + steer_* 大脑委派 subagent（steer-mcp，http 8127 service 管理，2026-08-10；术语表 2026-08-10 统一：subagent-mcp → steer mcp = subagent mcp + steer 业务逻辑），不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）
 │   ├── screen-tools/      screen 工具服务消费层（第四个消费方；ScreenMcpBridge + dispatch + MCP stdio/http server，11 个 screen_* 工具，不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── screen-mcp/        screen-mcp 引擎（自研 MCP server：GDI 截图 + Win32 FFI + 14 screen_* 工具 + 截图缓存；vision 层复用 ocr/（同源不重复移植），bin/screen-mcp.js 被 screen-tools spawn，不注册，2026-08-09 移植）
@@ -183,7 +182,7 @@ my_tiny_agent/
 > **本项目 = 从旧 mypi 迁移的 tiny agent**：先迁移知识资产（AGENTS.md / skills / project_develop_docs / check 引擎），2026-08-08 起按用户拍板**复制实现 + scope 原语解耦改造**移植 agent 核心接口（src/）。旧 本项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。
 > - **引用方式**：以环境变量 `MYPI_REF` 标注参考源路径（路径值由用户环境提供）；**文档/代码不硬编码参考源路径**（no-user-path 硬规则）。需要对照旧实现时，按 `MYPI_REF` 环境变量定位。**文件级映射**（本项目模块 ↔ 参考源具体文件）见 `project_develop_docs/参考源映射表.md`——开发前查表定位，不靠记忆/grep。
 > - **文档标注**：`project_develop_docs/` 中迁移的历史文档（plans/designs/archive/devlogs/research）内路径指向旧实现——标注「历史参考（参考源 = MYPI_REF）」不逐条改。
-> - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定）。外设移植节奏（2026-08-08 用户拍板）：agent 核心（src/）→ OpenHands 消费层核心骨架（src/openhands-client/）→ 控制面 CLI（src/openhands-cli/，04 已移植）→ 大脑介入通道 serve（src/openhands-serve/，05 已移植）→ cu_*/e2e_* 工具面（src/openhands-tools/，06 已移植，不注册——computer-use 未注册拍板）→ OCR 感知引擎（src/ocr/，07 已移植，独立零依赖不注册）→ screen 工具服务（src/screen-tools/ 消费层 + src/screen-mcp/ 引擎，08 已移植，vision 层复用 src/ocr/ 不重复移植，不注册——computer-use 未注册拍板）→ App 级进程管理（built-in-cli/service/，09 已移植，start/stop/status + taskkill 进程树，管 screen-tools 常驻 + agent-server 外部引用）已移植；screen 工具服务其余（mcp_service 其余工具）按需后续阶段移植，computer-use 工具保持未注册。
+> - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定）。外设移植节奏（2026-08-08 用户拍板）：agent 核心（src/）→ OpenHands 消费层核心骨架（src/openhands-client/）→ 控制面 CLI（src/openhands-mcp/，04 已移植）→ ~~大脑介入通道 serve（src/openhands-serve/，05 已移植；**2026-08-10 用户拍板移除**——无用户拍板 + 职责回归 agent-server/消费层，文档归档 archive/serve-removed-2026-08-10/）~~ → cu_*/e2e_* 工具面（src/openhands-tools/，06 已移植，不注册——computer-use 未注册拍板）→ OCR 感知引擎（src/ocr/，07 已移植，独立零依赖不注册）→ screen 工具服务（src/screen-tools/ 消费层 + src/screen-mcp/ 引擎，08 已移植，vision 层复用 src/ocr/ 不重复移植，不注册——computer-use 未注册拍板）→ App 级进程管理（built-in-cli/service/，09 已移植，start/stop/status + taskkill 进程树，管 screen-tools 常驻 + agent-server 外部引用）已移植；screen 工具服务其余（mcp_service 其余工具）按需后续阶段移植，computer-use 工具保持未注册。**服务托管（2026-08-10 用户拍板）**：openhands-mcp 是 service、agent-server 也是 service，都由 service manager 管理；steer mcp 由 openhands-mcp 托管（术语表登记）。
 
 ## 机制设计哲学（CLI / skill / hook / MCP / cron 实用性区分）
 

@@ -1,7 +1,7 @@
 # Plan: 25-judge-steer-split — judge/steer 拆两版本（验证裁决 vs 监督纠偏）
 
 > 创建日期: 2026-08-10 18:30
-> 场景: 用户拍板拆两版本——"3我说要拆开两个版本啊"（方向 3）。judge 英文原语 = 裁决，但监督桥要的是**纠偏**（steer）——当前 `/api/judge/check` 监督端点名字带 judge 语义却是监督纠偏，judge 一词混用验证裁决 + 监督纠偏两场景。拆分：**judge = 验证裁决**（openhands-cli judge 命令：trace 唯一证据 + verdict JSON——语义正确保留）；**steer = 监督纠偏**（serve 监督端点 + 监督桥：提醒文本——从 judge 命名解耦）。runSubagent 骨架保持通用（拆的是命名与端点，非骨架）。
+> 场景: 用户拍板拆两版本——"3我说要拆开两个版本啊"（方向 3）。judge 英文原语 = 裁决，但监督桥要的是**纠偏**（steer）——当前 `/api/judge/check` 监督端点名字带 judge 语义却是监督纠偏，judge 一词混用验证裁决 + 监督纠偏两场景。拆分：**judge = 验证裁决**（openhands-mcp judge 命令：trace 唯一证据 + verdict JSON——语义正确保留）；**steer = 监督纠偏**（serve 监督端点 + 监督桥：提醒文本——从 judge 命名解耦）。runSubagent 骨架保持通用（拆的是命名与端点，非骨架）。
 > 状态：已完成（2026-08-10 委托 coder 实现（agent.md 作任务书）+ 主 agent 验收（抽查 + 残留清理：subagent-mcp 描述/README/brain-subagent 文档）+ 双路对抗式审查 2🟡+5💭 全处置（404 测试补/spec 重写对齐/plan 清单补记/mock 改名）+ 全量 verify 全绿（serve 36 + judge 25 + check 25/25））
 > 关联 spec: `project_develop_docs/specs/modules/subagent-bridge.md`（决策表"命名现状"→ 拆两版本 + 端点/响应字段 steer）
 > 关联 design: `project_develop_docs/designs/subagent-bridge.md`（v2：端点/常量/响应字段 steer 命名，骨架保持通用）
@@ -23,7 +23,7 @@
   - `project_develop_docs/specs/modules/brain-subagent.md` + `designs/brain-subagent.md`（正文"一个 judge 轮询多个执行者"残留 → 监督者（steer）+ 旧路径 `/api/judge/check` → `/api/steer/check`；决策表用户原话引用保留）
   - spec/design 已同步（本 plan 前置完成）
 - **实现方式：委托 coder subagent**（agent.md 作任务书）→ 主 agent 验收（抽查 serve 端点/桥 + spec/design 同步）
-- **不改动**：runSubagent 骨架（通用，judge/steer 共用——零改动）；judge 命令（验证裁决保留——`src/openhands-cli/commands/judge.ts` 零改动）；subagent-mcp **工具契约**（name/schema 零改动；description 监督语义残留清理见变更范围）；异步 subagent 端点（`/api/subagent/start` 通用，无 judge 语义）；壳/kimi 宿主
+- **不改动**：runSubagent 骨架（通用，judge/steer 共用——零改动）；judge 命令（验证裁决保留——`src/openhands-mcp/commands/judge.ts` 零改动）；subagent-mcp **工具契约**（name/schema 零改动；description 监督语义残留清理见变更范围）；异步 subagent 端点（`/api/subagent/start` 通用，无 judge 语义）；壳/kimi 宿主
 
 ## 验收标准（必填，可验证）
 

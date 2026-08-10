@@ -11,7 +11,7 @@
 
 ### 什么要做
 
-- `src/openhands-tools/` 模块（消费方独立目录，与 openhands-cli/serve 对称）+ 测试
+- `src/openhands-tools/` 模块（消费方独立目录，与 openhands-mcp/serve 对称）+ 测试
 - **cu_* 工具面（brain-link，11 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）/ cu_review（goal_memory 复盘，resolve 白名单防 `../` 逃逸）
 - **e2e_* 工具面（e2e-mcp，4 工具）**：e2e_spawn（官方 goal 循环启动）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 - **http-mcp.ts**：MCP streamable-http 传输层（共享，brain-link/e2e-mcp 两用）
@@ -43,7 +43,7 @@
 
 | 决策 | 内容 | 理由（用户原话 / 决策过程） | 落点 |
 |------|------|--------------------------|------|
-| 模块命名/放置 | `src/openhands-tools/`（消费方独立目录） | 目录即信息：与 openhands-cli（命令面）/openhands-serve（HTTP 通道）对称，tools = 工具面形态 | §功能范围 |
+| 模块命名/放置 | `src/openhands-tools/`（消费方独立目录） | 目录即信息：与 openhands-mcp（命令面）/openhands-serve（HTTP 通道）对称，tools = 工具面形态 | §功能范围 |
 | 注册策略 | **不注册到工具面** | 用户拍板"computer-use 工具保持未注册"（AGENTS.md 移植节奏）；移植骨架 + 测试可跑，接入按需 | §功能范围 |
 | screen 链路裁剪 | 13 文件完全裁剪 | computer-use 链路核心（screen-mcp 引擎/Python 外设未移植），延续 CLI/serve"裁剪不背债"拍板 | §Out of Scope |
 | SKILL.md 模板 | **内联为模块常量**（非外部资产读取） | 参考源读 computer-use 模块 SKILL.md（本项目无此资产）；内联避免外部依赖，测试可断言"闭环流程"字样 | §Out of Scope |

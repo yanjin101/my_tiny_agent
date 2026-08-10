@@ -4,7 +4,7 @@
 // 抽象为通用骨架——judge 命令 = 验证配置（trace 证据 + verdict 解析留在 judge）；
 // serve 监督端点 = 监督配置（监督任务书 + 提醒解析留在 serve）。
 // 复用边界：不重复实现会话管理/轮询；判定逻辑（verdict/提醒语义）留在各消费方。
-// 消费方：src/openhands-cli/commands/judge.ts（验证）/ src/openhands-serve/serve.ts（监督端点）
+// 消费方：src/openhands-mcp/commands/judge.ts（验证）/ src/openhands-serve/serve.ts（监督端点）
 // =============================================================================
 
 import { Status, type SessionOps } from "./types.ts";

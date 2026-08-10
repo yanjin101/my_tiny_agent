@@ -7,7 +7,7 @@
 
 ## 0. 一句话（trivial）
 
-主 agent 手动调 `openhands-cli judge`：spawn/resume 一个 judge kimi 会话 → 注入验收标准 + **trace 分析证据**（errHits/工具统计）→ judge 判读 → 输出**结构化 JSON verdict**（pass/fail + 证据 + 缺失），CLI 解析校验后返回——主 agent 程序化消费，不用读自由文本。**judge 只以 trace 为证据（A 方案，2026-08-10 用户复核）**，不注入事件流、不越权 bash/read（消息内纪律软约束提醒）。
+主 agent 手动调 `openhands-mcp judge`：spawn/resume 一个 judge kimi 会话 → 注入验收标准 + **trace 分析证据**（errHits/工具统计）→ judge 判读 → 输出**结构化 JSON verdict**（pass/fail + 证据 + 缺失），CLI 解析校验后返回——主 agent 程序化消费，不用读自由文本。**judge 只以 trace 为证据（A 方案，2026-08-10 用户复核）**，不注入事件流、不越权 bash/read（消息内纪律软约束提醒）。
 
 ## 1. 核心决策（spec 决策表 → 本 design 落点）
 
@@ -71,7 +71,7 @@ verdict 判 pass 仅当 trace 证据显示任务达成；缺任一 → fail + mi
 ## 4. judge CLI 命令（产出类需求 → CLI，硬规则）
 
 ```
-openhands-cli judge --acceptance "<验收标准>" \
+openhands-mcp judge --acceptance "<验收标准>" \
   --trace <traceId> [--session <judge会话id>] \
   [--workdir <cwd>] [--timeout S]
 ```
@@ -81,7 +81,7 @@ openhands-cli judge --acceptance "<验收标准>" \
 ```mermaid
 sequenceDiagram
     participant MA as 主 agent
-    participant CLI as openhands-cli judge
+    participant CLI as openhands-mcp judge
     participant C as openhands-client
     participant J as judge session (kimi acp)
 
@@ -119,11 +119,11 @@ sequenceDiagram
 - 不改官方 goal 循环（spec 决策：不走官方 judge）
 - 不做事件自动触发（spec 决策：手动，watcher 后续）
 - 不新增 agent runtime（judge = kimi acp 复用）
-- openhands-client 封装层加 `sessionOps` 会话直通（newSession/sendMessage/events/finalResponse/status 薄封装，**不改状态机语义**）；CLI 新命令在 openhands-cli/commands/judge.ts + registry 挂载
+- openhands-client 封装层加 `sessionOps` 会话直通（newSession/sendMessage/events/finalResponse/status 薄封装，**不改状态机语义**）；CLI 新命令在 openhands-mcp/commands/judge.ts + registry 挂载
 
 ## 7. 验收标准
 
-1. `openhands-cli judge` 命令注册（help --json 可见）+ CLI Harness 合规
+1. `openhands-mcp judge` 命令注册（help --json 可见）+ CLI Harness 合规
 2. verdict JSON 模板：judge 输出解析（容错提取 + 枚举校验 + MALFORMED 错误码）
 3. 证据组装（A 方案）：`--trace` 必填，trace 分析注入验证消息（含越权纪律段），无事件流注入（单测断言）
 4. 复用：`--session` 复用走 sessionPrompt；无 → sessionNew（单测断言调用序列）

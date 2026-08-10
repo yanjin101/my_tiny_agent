@@ -10,10 +10,10 @@
 ## 变更范围
 
 - 新增/修改文件：
-  - `src/openhands-cli/commands/judge.ts`（移除大脑事件流注入 + `--brain-session`/`--events-limit` 参数；`--trace` 改必填；trace 分析失败 → `ERR_JUDGE_TRACE_UNAVAILABLE`（不降级路径注入）；验证消息模板加"越权纪律"段；trace 证据 >8KB 截断（审查 🟡-2）；轮询 idle 时探测 finalResponse 非空即 break（审查 🟡-3））
-  - `src/openhands-cli/commands/judge.test.ts`（更新：trace fixture + 消息断言无事件流 + truncateEvidence/idle 探测用例；共 23 用例）
-  - `src/openhands-cli/agent.md`（错误码补 TRACE_UNAVAILABLE + trace 唯一证据）
-  - `src/openhands-cli/README.md`（judge 描述 + 错误码同步）
+  - `src/openhands-mcp/commands/judge.ts`（移除大脑事件流注入 + `--brain-session`/`--events-limit` 参数；`--trace` 改必填；trace 分析失败 → `ERR_JUDGE_TRACE_UNAVAILABLE`（不降级路径注入）；验证消息模板加"越权纪律"段；trace 证据 >8KB 截断（审查 🟡-2）；轮询 idle 时探测 finalResponse 非空即 break（审查 🟡-3））
+  - `src/openhands-mcp/commands/judge.test.ts`（更新：trace fixture + 消息断言无事件流 + truncateEvidence/idle 探测用例；共 23 用例）
+  - `src/openhands-mcp/agent.md`（错误码补 TRACE_UNAVAILABLE + trace 唯一证据）
+  - `src/openhands-mcp/README.md`（judge 描述 + 错误码同步）
 - **实现方式：委托 coder subagent**（agent.md 作任务书，plan 21 契约）→ 主 agent 验收（抽查 + 真实冒烟 + idle 误判修复——idle 白名单一行修复属"小修复可自改"决策表范围，已自改 + 补单测）
 - 不改动：openhands-client（sessionOps 保留——judge 会话管理仍用；事件流读取能力保留给其他消费方）；壳/kimi；spec/design 已同步
 
@@ -32,7 +32,7 @@
 - [x] 对抗式审查已执行（审查报告落盘 audits/2026-08-10-judge-trace-only-review.md，2🔴+7🟡+10💭 全处置）
 - [x] postmortem 已落盘 audits/2026-08-10-postmortem-judge-trace-only.md（成对——先审查后复盘，勾前 ls 确认文件真实存在）
 - [x] 文档三件套一致（design 终态无过程残留——A 方案残留全收敛 / plan 验收措辞与实际实现一致）
-- [x] 模块 README 同步（openhands-cli judge 描述 + 错误码）
+- [x] 模块 README 同步（openhands-mcp judge 描述 + 错误码）
 - [x] AGENTS.md 结构树 + 移植节奏同步（如需——无新目录无需，判断留痕）
 
 ## 前置条件
@@ -44,7 +44,7 @@
 
 ### Step 1: judge.ts 改造（trace-only）
 
-- 文件：`src/openhands-cli/commands/judge.ts`
+- 文件：`src/openhands-mcp/commands/judge.ts`
 - 改动：
   - 参数：移除 `--brain-session`/`--events-limit`；`--trace` 必填（缺 → `ERR_MISSING_JUDGE_TRACE`）
   - 证据：仅 loadTraceAnalysis（--trace 必填）；失败 → `ERR_JUDGE_TRACE_UNAVAILABLE`（不再回退路径——judge 无 read 工具，A 方案无 bash/read 越权面）
@@ -53,13 +53,13 @@
 
 ### Step 2: 测试更新
 
-- 文件：`src/openhands-cli/commands/judge.test.ts`
+- 文件：`src/openhands-mcp/commands/judge.test.ts`
 - 改动：消息断言（trace 证据 + 越权纪律 + 无事件流）；缺 --trace → ERR_MISSING_JUDGE_TRACE；删 --brain-session/--events-limit 用例；保留 spawn/复用/解析/超时
 - 验证：`npm run test`（judge 相关）
 
 ### Step 3: 真实冒烟（trace 证据）
 
-- 动作：跑大脑任务落 trace → `openhands-cli judge --acceptance --trace <id>` → verdict（trace 证据驱动）
+- 动作：跑大脑任务落 trace → `openhands-mcp judge --acceptance --trace <id>` → verdict（trace 证据驱动）
 - 验证：verdict 输出记录（落盘 plan 状态行/审计）
 - **冒烟记录（2026-08-10 实测）**：trace `computer-use-c274cf89-a84e-4111-85f3-6091c78aea76`（旧端到端任务，7 spans）→ `judge --acceptance "任务应正常完成（工具调用无致命错误，errHits 若有需评估影响）" --trace computer-use-c274cf89...` → **verdict fail**：trace 分析显示仅 find/echo 只读统计命令（两次 subagent 复述相同计数）、无任何产物生成/文件写入工具调用 → 无法判定任务达成（missing：验收标准空/任务目标未体现/产物交付证据缺失）。evidence.source 全为 trace——A 方案证据收敛生效。**另暴露 idle 误判**（spawn 后状态短暂 idle 被终态快速失败提前返回）→ 修复（idle 入白名单 + 探测 finalResponse）+ 单测。
 

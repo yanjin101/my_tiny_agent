@@ -23,8 +23,8 @@
 
 | 形态 | 生命周期归属 | 载体 | task_id | 用途 |
 |------|-------------|------|---------|------|
-| **CLI 版（主 agent 管理）** | **主 agent 自己管**（发起/等待/消费/重启——监督桥重启义务 = 主 agent 管） | openhands-cli judge / bash curl serve 端点 | 无（主 agent 自己持有上下文） | 主 agent 手动验证 / 监督桥 |
-| **MCP 版（serve/壳管理）** | **serve（openhands-cli 体系）/壳管**（task_id 在 serve/壳侧，大脑只消费） | subagent MCP server（subagent_start/status） | task_id = session_id（壳会话，agent-server 管理） | **大脑委派 subagent** |
+| **CLI 版（主 agent 管理）** | **主 agent 自己管**（发起/等待/消费/重启——监督桥重启义务 = 主 agent 管） | openhands-mcp judge / bash curl serve 端点 | 无（主 agent 自己持有上下文） | 主 agent 手动验证 / 监督桥 |
+| **MCP 版（serve/壳管理）** | **serve（openhands-mcp 体系）/壳管**（task_id 在 serve/壳侧，大脑只消费） | subagent MCP server（subagent_start/status） | task_id = session_id（壳会话，agent-server 管理） | **大脑委派 subagent** |
 
 > 两形态共享 runSubagent 骨架（会话 spawn/复用 + 任务书 + 轮询 + 结论）；区别在生命周期归属（主 agent 自管 vs serve/壳管）与 task 标识（无 id vs session_id）。**大脑用 MCP 版（带 task_id）**——因 judge agent 由 agent-server 管理，会话需 id 追踪。
 

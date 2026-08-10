@@ -281,3 +281,77 @@ sequenceDiagram
 3. **trace 消费端格式耦合**：recorder（src/）与 mytiny-trace（built-in-cli/）共享 span 格式靠"消费端是格式事实源"约定，建议后续加格式 schema 校验
 4. **judge agent 的 JSON 结论未达成**：手动 judge session 只输出了 ls 结果，验证消息模板需强化（待办）
 5. **module-boundaries 覆盖不全**：当前仅 3 条红线（hooks/tui/ocr），screen-tools / openhands-tools 等消费层之间的依赖约束靠自觉——可按需补充
+## 📝 补充分析 2026-08-10 20:10 — openhands 消费层 + subagent 体系关系（serve / subagent CLI / subagent MCP）
+
+> 触发：主 agent 对 serve / subagent CLI / subagent MCP / agent-server / openhands-client 的关系产生混淆，重新画聚焦关系图。
+
+### 一句话
+
+serve（主 agent 侧 HTTP 网关）+ subagent CLI（监督桥 bash 走 serve 端点）+ subagent MCP（大脑直连壳）——**三者底层都复用 openhands-client（sessionOps + runSubagent）**，差异在调用形态（HTTP / CLI bash / MCP 工具）与生命周期归属（主 agent / 主 agent / 壳-serve）。
+
+### 关系图
+
+```mermaid
+graph TD
+    subgraph 主agent侧
+        MA[主agent]
+        OCLI[openhands-cli 控制面命令]
+        BRIDGE[监督桥 bash supervisor-bridge.sh]
+        BB[后台 bash 等 notification]
+    end
+    subgraph 大脑侧
+        BRAIN[大脑 壳内被管会话]
+        SMCP[subagent MCP subagent_start]
+    end
+    subgraph serve网关
+        SERVE[serve 17892]
+        STEER[steer 监督端点]
+        SUBAPI[subagent 异步端点]
+        EVENTS[events 实时事件流]
+        CMD[command 介入命令]
+    end
+    subgraph 消费层
+        OH[openhands-client 门面]
+        RUNSUB[runSubagent 骨架]
+        SOPS[sessionOps 会话直通]
+    end
+    subgraph 壳
+        AS[agent-server 8000]
+        JUDGE[judge 实例]
+        SESS[被管会话]
+    end
+    MA --> OCLI
+    MA --> BRIDGE
+    MA --> BB
+    BRIDGE --> SERVE
+    BB --> SERVE
+    SERVE --> STEER
+    SERVE --> SUBAPI
+    SERVE --> EVENTS
+    SERVE --> CMD
+    OCLI --> OH
+    SERVE --> OH
+    SMCP --> OH
+    OH --> RUNSUB
+    OH --> SOPS
+    OH --> AS
+    AS --> JUDGE
+    AS --> SESS
+    BRAIN --> SMCP
+```
+
+### 关系要点
+
+| 形态 | 调用方 | 入口 | 连接 | 生命周期归属 | task_id |
+|------|--------|------|------|-------------|--------|
+| openhands-cli | 主 agent | 临时命令 | 直连壳 | 主 agent（即用即走） | 无 |
+| serve | 主 agent | HTTP 常驻 | 直连壳 | serve 进程（按需起/杀） | 无（观测+介入） |
+| subagent CLI（监督桥） | 主 agent | bash → curl serve | 经 serve 端点 | 主 agent（短命 task，按需重启） | 无（bash 本地） |
+| subagent MCP | 大脑 | MCP 工具 | 直连壳（不经 serve） | 壳/serve | task_id = session_id |
+
+### 关键区分
+
+- **serve = 主 agent 的观测 + 介入 + 监督 + subagent 的 HTTP 网关**（CLI 版 subagent 走它；serve 挂了 CLI 版不可用）
+- **subagent MCP = 大脑的工具面，直连壳不经 serve**（serve 挂了不影响大脑委派）
+- **judge 实例 = 壳 spawn 的独立 kimi 会话**（serve 和 MCP 都指它——壳统一管控生命周期/审批/事件流）
+- **openhands-client = 唯一消费层基石**：cli / serve / subagent-mcp 三方各自进程内复用（sessionOps + runSubagent），无跨进程耦合

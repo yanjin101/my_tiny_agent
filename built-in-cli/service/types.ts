@@ -45,7 +45,7 @@ export interface ServiceIo {
   fetch(url: string | URL, init?: RequestInit): Promise<Response>;
 }
 
-// ---- help --json 契约类型（对齐 src/openhands-cli/types.ts 的 CliHelp——params 为宽松 JSON Schema 对象，
+// ---- help --json 契约类型（对齐 src/openhands-mcp/types.ts 的 CliHelp——params 为宽松 JSON Schema 对象，
 // 本地复制保持 built-in-cli 独立（不 import src/），scanner 顶层 JSON.parse 直接消费，无 ok() 包裹）----
 
 /** 单个子命令的定义 */

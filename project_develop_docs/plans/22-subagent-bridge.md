@@ -13,7 +13,7 @@
   - `src/openhands-serve/serve.ts`（新增 `POST /api/judge/check` 监督端点：spawn/resume 监督者会话 + 监督任务书 + 轮询结论 + 返回 `{reminder}`）
   - `src/openhands-serve/serve.test.ts`（监督端点测试：mock sessionOps → 有/无提醒 + session 复用 + 错误）
   - `src/openhands-client/`（judge 骨架泛化：`runSubagent` 通用调用——sessionOps 会话 + 任务书 + 轮询 + 输出解析；judge 命令/监督端点复用）
-  - `src/openhands-cli/commands/judge.ts`（改用 runSubagent 骨架——行为不变回归）
+  - `src/openhands-mcp/commands/judge.ts`（改用 runSubagent 骨架——行为不变回归）
   - 监督桥 bash 脚本（`src/openhands-serve/` 或 `.agents/skills/` 下：调端点 + 输出退出 + 头部注释重启义务）
   - 文档：CLI 说明（重启义务写 run_command 描述/README）+ serve/openhands-client README
 - **实现方式：委托 coder subagent**（agent.md 作任务书，plan 22 契约）→ 主 agent 验收（抽查 runSubagent/端点/桥脚本 + 真实端到端监督端点）

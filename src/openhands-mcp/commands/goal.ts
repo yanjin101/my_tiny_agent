@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/commands/goal.ts — goal 循环控制 + 查询命令（goal/list/result）
+// src/openhands-mcp/commands/goal.ts — goal 循环控制 + 查询命令（goal/list/result）
 // goal 双支持：action 既可用位置参数（goal start）也可用 --json 键（{"action":"start"}）。
 // 语义：官方后台自治 goal 循环（壳驱动小脑反复迭代，objective + max_iterations），
 //   goal stop 只停 loop 不删会话（可 resume），result 读最终结论。
@@ -37,7 +37,7 @@ export function goalCommands(): CliCommand[] {
           }
           const maxIterations = ctx.flags["max-iterations"];
           if (maxIterations !== undefined && Number.isNaN(Number(maxIterations))) {
-            return err("ERR_OPENHANDS_CLI_INVALID_PARAMS", "--max-iterations 必须是数字");
+            return err("ERR_OPENHANDS_MCP_INVALID_PARAMS", "--max-iterations 必须是数字");
           }
           const st = await ctx.client.goalStart({
             objective,
@@ -54,7 +54,7 @@ export function goalCommands(): CliCommand[] {
         if (action === "resume") {
           return ok(snapshotData(await ctx.client.goalResume()));
         }
-        return err("ERR_OPENHANDS_CLI_UNKNOWN_CMD", `goal: 未知 action ${action}（start/stop/resume）`);
+        return err("ERR_OPENHANDS_MCP_UNKNOWN_CMD", `goal: 未知 action ${action}（start/stop/resume）`);
       },
     },
     {

@@ -52,7 +52,7 @@
 | 提醒形态 | **文本**（类似本项目 check 提醒机制），非结构化契约 | 用户："3 文本体系即可 类似本项目的check提醒机制" | 功能范围 5 |
 | 判断权 | **主 agent**（steer 只提醒、bash 只传输、不阻断） | 用户："4 是的"（判定权在主 agent，延续"决策权在大脑"原则） | 功能范围 |
 | 命名 | 模块名 **`subagent-bridge`** | 用户 2026-08-10 拍板（候选 supervisor/monitor 排除） | 本 spec |
-| 命名现状 | **拆两版本（2026-08-10 用户拍板，推翻"A 不拆分"）**：**judge = 验证裁决**（openhands-cli judge 命令，trace 唯一证据 + verdict JSON——语义正确，保留现状）；**steer = 监督纠偏**（serve 监督端点 + 监督桥，提醒文本——从 judge 命名解耦：`/api/judge/check` → `/api/steer/check`，`DEFAULT_SUPERVISOR_TASK` → `DEFAULT_STEER_TASK`，响应 `judge_session` → `steer_session`） | 用户："3我说要拆开两个版本啊"；"这个judge的英文原语是什么 是裁决吗 我要的是纠偏 是不是英文单词用的不对"——judge 语义偏裁决，纠偏是 steer | plan 25 / 本 spec |
+| 命名现状 | **拆两版本（2026-08-10 用户拍板，推翻"A 不拆分"）**：**judge = 验证裁决**（openhands-mcp judge 命令，trace 唯一证据 + verdict JSON——语义正确，保留现状）；**steer = 监督纠偏**（serve 监督端点 + 监督桥，提醒文本——从 judge 命名解耦：`/api/judge/check` → `/api/steer/check`，`DEFAULT_SUPERVISOR_TASK` → `DEFAULT_STEER_TASK`，响应 `judge_session` → `steer_session`） | 用户："3我说要拆开两个版本啊"；"这个judge的英文原语是什么 是裁决吗 我要的是纠偏 是不是英文单词用的不对"——judge 语义偏裁决，纠偏是 steer | plan 25 / 本 spec |
 
 ## 测试接缝（Seam，大功能必填）
 

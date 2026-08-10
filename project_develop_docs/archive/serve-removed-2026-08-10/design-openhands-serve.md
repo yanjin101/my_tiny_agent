@@ -3,6 +3,36 @@
 > 创建日期: 2026-08-08 17:50
 > 场景: openhands-client 核心骨架 + CLI 消费方落地后，第二个消费方——主 agent（大脑）经 HTTP 常驻端点介入被管会话（长轮询读事件 + POST 命令操控）。参考源 = MYPI_REF（`openhand_service/serve.ts`），按"复制实现 + 适配层解耦"移植，裁剪 trace-recorder/mcp-config（延续 CLI"裁剪不背债"拍板）。
 > 关联 spec: `project_develop_docs/specs/modules/openhands-serve.md`
+> **状态: 已移除（2026-08-10 用户拍板）**——serve 模块无用户拍板（主 agent 依据"移植清单有 serve"自行设计，spec 决策表无 serve 模块本身用户原话）。用户拍板"把serve模块移除 使用agent-server"。本 design 保留原内容作历史，替代架构见下节。
+
+## ⛔ 移除决策与替代架构（2026-08-10 用户拍板）
+
+**移除原因**：serve 模块无用户拍板（"所有模块名必须在 spec 有用户讨论的定义，不能无中生有"）；用户心智模型（2026-08-10 早前原话）："openhand核心定位是 agent server，状态机为 agent 状态服务，用户与 agent_runtime 间接适配层，openhand 的状态端点是用户的可观测性端点"——**可观测性端点属壳（agent-server）定位**，serve 是多余 HTTP 中间层（openhands-client 消费层已封装壳的 sessionOps + 命令，serve 只是这些能力的 HTTP 包装）。
+
+**职责替代映射**（全部通过 openhands-client 消费层封装使用壳里的 kimi agent runtime）：
+
+| serve 职责 | 替代（使用 agent-server + openhands-client 消费层） | 落点 |
+|-----------|------------------------------------------------|------|
+| 观测（`/api/status` + `/api/events` 长轮询） | openhands-cli 增强（事件观察命令，消费层订阅）——主 agent 直连壳观察 kimi 会话 | openhands-cli |
+| 介入（`/api/command` 9 命令） | openhands-cli（已有 run/resume/pause/confirm/finish/...，直连壳） | openhands-cli（无改动） |
+| 异步 subagent（`/api/subagent/start` + 查询） | 大脑 → subagent-mcp（直连消费层，已有）；主 agent → openhands-cli（CLI 版 runSubagent） | subagent-mcp / openhands-cli |
+| 监督（`/api/steer/check` + supervisor-bridge.sh） | **openhands-cli 新增 `steer` 命令**（复用 runSubagent 骨架 + 监督任务书 + 提醒解析，plan 25 已拆 steer 语义）；supervisor-bridge.sh 改调 openhands-cli steer | openhands-cli |
+| 观测页（`static/` + `/api/sessions` 消费层端点） | 待定（D2 收编资产去处——壳静态目录 / 独立托管，用户确认后定） | 待定 |
+| 会话列表（`/api/sessions`） | 壳 API 直连（`conversations/search` + `events/search`，已实测可用） | 壳 API |
+
+**模块名规则（新硬规则，2026-08-10 用户拍板）**："所有模块名必须在 spec 有用户讨论的定义，不能无中生有"——`src/{module}/` 必须对应 `specs/modules/{module}.md` 且 spec 决策表"理由（用户原话/决策过程）"列含用户拍板原话。落点：`module-structure` check 扩展（🔒 程序强制）+ AGENTS.md 硬规则表登记；存量违规 audit + baseline 登记。
+
+**移除连带**：
+- 删 `src/openhands-serve/`（serve.ts / serve.test.ts / types.ts / README.md / agent.md / scripts/）
+- `src/test/run-all.ts` 去 serve 测试注册
+- `src/openhands-serve/scripts/supervisor-bridge.sh` 改造（依赖 serve 端点 → openhands-cli steer）
+- AGENTS.md 结构树 / 移植节奏更新；terminology.md（serve 词条若有）
+- 各 plan/audits 历史保留（标注历史参考）
+- service 无影响（serve 未注册）
+
+**边界（不改动）**：openhands-client 核心逻辑（消费层封装不动）；壳（agent-server）本身不动；subagent-mcp 工具契约不动（直连壳，无 serve 依赖）；历史文档（plan 05/22/23/24/25、audits）保留标注。
+
+---
 
 ## 目标终态
 

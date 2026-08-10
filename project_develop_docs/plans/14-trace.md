@@ -5,7 +5,7 @@
 > 状态：已完成（2026-08-10 验收达成：trace-recorder 单测 5/5 + 消费端 ls/show/--json/html 冒烟 + e2e 大脑 subagent/tool 落盘回放 + verify 全绿）
 > 关联 spec: `project_develop_docs/specs/trace.md`（记录端 A/B + 消费端三形态定义）
 > 关联 design: `project_develop_docs/designs/trace.md`（「壳内小脑链路记录端」节 + 决策 5/6/7）
-> Blocked by: 04-openhands-cli（已完成）——openhands-client 的 onEngine/onSignal/status 接口已就位，trace-recorder 依赖它
+> Blocked by: 04-openhands-mcp（已完成）——openhands-client 的 onEngine/onSignal/status 接口已就位，trace-recorder 依赖它
 
 ## 变更范围
 

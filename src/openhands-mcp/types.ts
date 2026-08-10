@@ -1,5 +1,5 @@
 // =============================================================================
-// src/openhands-cli/types.ts — openhands-cli 模块类型单一事实源
+// src/openhands-mcp/types.ts — openhands-mcp 模块类型单一事实源
 // OpenHands 控制面 CLI（CLI Harness 标准）——主 agent（大脑）经命令行操控被管会话。
 // 移植自参考源 openhand_service/cli.ts（参考源 = MYPI_REF），适配：
 //   03 门面签名修正（无 allowPrefixes）/ spawn·mcp-config·readWorkflowVersion 裁剪 /

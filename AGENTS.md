@@ -62,6 +62,7 @@
 | 对话纪律（grill-me/读文档） | 📖 | —（交互纪律） |
 | 坑记录必须有"预防"且标注分流去向（🔒 check / 📖 agent.md / 案例） | 🔒 | `pitfall-prevention-split` |
 | 开发流程开工前先认领 plan（状态行"待实施"→"进行中"；一次一个，干完改"已完成"） | 📖 | —（软约束，无法静态检查；ticket 机制见 `plans/README.md` §Plan 推进） |
+| 开发前先读模块 agent.md（进模块先读：`src/{模块}/agent.md` 是 AI 开发指南——世界观/接口/纪律/文档地图；要么自己读，要么委托 coder subagent 读） | 📖 | —（动作不可静态检查；agent.md 合规由 `agent-md-rules` + `requireAgentMd` check 强制；委托流程见 develop-workflow「子模块开发委托」节） |
 
 > 加新规则时先问"能不能进 check"：能则标 🔒（实现写进 `built-in-cli/check/`），不能才标 📖。
 
@@ -171,7 +172,7 @@ my_tiny_agent/
 ## 参考源约定（旧 mypi）
 
 > **本项目 = 从旧 mypi 迁移的 tiny agent**：先迁移知识资产（AGENTS.md / skills / project_develop_docs / check 引擎），2026-08-08 起按用户拍板**复制实现 + scope 原语解耦改造**移植 agent 核心接口（src/）。旧 本项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。
-> - **引用方式**：以环境变量 `MYPI_REF` 标注参考源路径（路径值由用户环境提供）；**文档/代码不硬编码参考源路径**（no-user-path 硬规则）。需要对照旧实现时，按 `MYPI_REF` 环境变量定位。
+> - **引用方式**：以环境变量 `MYPI_REF` 标注参考源路径（路径值由用户环境提供）；**文档/代码不硬编码参考源路径**（no-user-path 硬规则）。需要对照旧实现时，按 `MYPI_REF` 环境变量定位。**文件级映射**（本项目模块 ↔ 参考源具体文件）见 `project_develop_docs/参考源映射表.md`——开发前查表定位，不靠记忆/grep。
 > - **文档标注**：`project_develop_docs/` 中迁移的历史文档（plans/designs/archive/devlogs/research）内路径指向旧实现——标注「历史参考（参考源 = MYPI_REF）」不逐条改。
 > - **复用边界**：方法论/规范/坑记录可复用；代码移植 = **复制实现 + scope 原语解耦改造**（2026-08-08 用户拍板，取代早期"从零重写"约定）。外设移植节奏（2026-08-08 用户拍板）：agent 核心（src/）→ OpenHands 消费层核心骨架（src/openhands-client/）→ 控制面 CLI（src/openhands-cli/，04 已移植）→ 大脑介入通道 serve（src/openhands-serve/，05 已移植）→ cu_*/e2e_* 工具面（src/openhands-tools/，06 已移植，不注册——computer-use 未注册拍板）→ OCR 感知引擎（src/ocr/，07 已移植，独立零依赖不注册）→ screen 工具服务（src/screen-tools/ 消费层 + src/screen-mcp/ 引擎，08 已移植，vision 层复用 src/ocr/ 不重复移植，不注册——computer-use 未注册拍板）→ App 级进程管理（built-in-cli/service/，09 已移植，start/stop/status + taskkill 进程树，管 screen-tools 常驻 + agent-server 外部引用）已移植；screen 工具服务其余（mcp_service 其余工具）按需后续阶段移植，computer-use 工具保持未注册。
 

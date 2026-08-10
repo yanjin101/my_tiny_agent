@@ -123,4 +123,4 @@ SHELL_GUARDRAIL_ENABLED   # 默认 true；false 跳过配置（built-in 不受�
 - ~~壳 security_analyzer 请求体格式~~ ✅ 已确认（PatternSecurityAnalyzer，kind 判别 + high_patterns tuple，实测下发成功）
 - **ACP hook（当前形态的约束通道）**：改壳 `request_permission` 回调（acp_agent.py:1410 auto-approve → 我们的 guardrail 判定/转发主 agent）——fork openhands-sdk 单方法，约束 kimi ACP 会话 built-in 工具。见 plans/13-acp-hook
 - ~~shell-guardrail 约束 ACP built-in~~ ✅ 归档：ACP 形态不消费（🔴-1），代码移 archive，文档保留双形态结论（对壳 sdk 类型会话有效）
-- guardrail LLM 真实接入（env GUARDRAIL_MODEL）——延续 11 待办
+- ~~guardrail LLM 真实接入（env GUARDRAIL_MODEL）~~ ✅ 归档（2026-08-10，用户拍板待办冻结；shell-guardrail 保持确定性配置注入，spec 保留 guardrail 设计结论）

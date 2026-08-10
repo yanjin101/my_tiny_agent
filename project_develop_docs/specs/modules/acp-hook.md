@@ -113,4 +113,4 @@ export function acpHookPatchCode(opts?: AcpHookOptions): string;
 
 - monkey-patch 实际注入（agent-server 启动入口 patch）——端到端验证：ACP 会话 manual → 大脑调 bash（布局命中）→ 被 reject
 - 布局保护规则初始内容（复用归档模式）——端到端场景设计时定
-- guardrail LLM 真实接入（env GUARDRAIL_MODEL）——延续 11 待办（hook 先用确定性规则）
+- ~~guardrail LLM 真实接入（env GUARDRAIL_MODEL）~~ ✅ 归档（2026-08-10，用户拍板待办冻结；hook 保持确定性规则，spec 保留 guardrail 设计结论）

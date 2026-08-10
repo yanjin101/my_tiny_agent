@@ -116,6 +116,6 @@ GUARDRAIL_RULES     # 布局保护规则文本（可选，safety_experiences 注
 
 ## 待办/开放问题
 
-- guardrail LLM 实际接入（env GUARDRAIL_MODEL + 真实 LLM 调用）——先 mock 可测，真实 LLM 后续
+- ~~guardrail LLM 实际接入（env GUARDRAIL_MODEL + 真实 LLM 调用）~~ ✅ 归档（2026-08-10，用户拍板待办冻结；保持 mock 注入可测，spec 保留 guardrail 设计结论）
 - guardrail 规则（布局保护 safety_experiences）初始内容——端到端场景设计时定
 - ACP request_permission 是否被 kimi acp server 触发（大脑工具调用 → 审批请求）——端到端实测验证

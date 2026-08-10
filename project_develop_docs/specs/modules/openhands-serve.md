@@ -36,7 +36,7 @@
 ## 约束
 
 - **依赖方向**：openhands-serve → openhands-client（import 门面/transport）；门面不反向依赖（ESM 环消除，保持）
-- **Scope 原语**：client 实例 = **App 级无状态句柄**（serve 常驻持有，状态在 engine.state 文件 call 级恢复，无跨 run 状态累积）；事件缓冲/waiters = **App 级**（进程 lifetime，长轮询必需）；每次 run = 新会话（小脑一次性执行器，design 继承）
+- **Scope 原语**：client 实例 = **App 级无状态句柄**（serve 常驻持有，状态在 engine.state 文件——任务状态每轮恢复、会话身份跨 run 复用，无跨 run 任务状态累积）；事件缓冲/waiters = **App 级**（进程 lifetime，长轮询必需）；run 复用既有会话（小脑会话复用，design 继承）
 - **no-user-path**：路径经环境变量注入（`OPENHANDS_STATE_DIR` / `OPENHANDS_BASE_URL`），不硬编码盘符/主目录
 - **错误码**：`ERR_XXX` 明确（`ERR_OPENHANDS_SERVE_*` 前缀）
 - **测试**：mock clientFactory 注入 + 真实 HTTP（port 0）+ fetch 断言，不依赖真实壳/网络

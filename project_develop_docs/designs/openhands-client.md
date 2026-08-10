@@ -1,7 +1,7 @@
-# Design: openhands-client 定位修正（适配层薄 + 小脑一次性执行器 + 工具状态文件化）
+# Design: openhands-client 定位修正（适配层薄 + 会话复用 + 工具状态文件化）
 
 > 创建日期: 2026-08-08 03:30
-> 场景: 02 移植后定位校准（用户拍板 2026-08-08）——OpenHandsClient 不是业务引擎，是**纯适配层**（复用 OpenHands SDK 状态机，为不同消费方提供统一命令面）；小脑 = **一次性执行器**（call 级，不跨 run 复用会话）；工具状态 = **工具自身持久化文件**（Agent 级分区，模式 = 大脑 goal_memory/pitfalls）。
+> 场景: 02 移植后定位校准（用户拍板 2026-08-08）——OpenHandsClient 不是业务引擎，是**纯适配层**（复用 OpenHands SDK 状态机，为不同消费方提供统一命令面）；小脑 = **会话复用**（角色级固定会话：session_id 持久身份跨 run 复用，任务状态每轮重置，用户 2026-08-08 22:30 拍板）；工具状态 = **工具自身持久化文件**（Agent 级分区，模式 = 大脑 goal_memory/pitfalls）。
 > 关联 spec: `project_develop_docs/specs/modules/openhands-client.md`
 > 替代: `project_develop_docs/designs/openhands-client.md`（02 版核心骨架，本版为定位修正）
 > 依据: `research/2026-08-08-0310-openhands-command-extension.md`（OpenHands 架构）+ `research/2026-08-03-0154-openhands-agent-sdk.md`（SDK 状态机/EventLog）+ kimi `service-design.md`（Scope 原语方法论）
@@ -24,7 +24,7 @@
                                │ Transport（可插拔：InMemory / OpenHands RPC）
 ┌──────────────────────────────▼─────────────────────────────────────┐
 │ agent_runtime（小脑 = kimi acp 等）——被管 agent                     │
-│   · 小脑会话 = 一次性（call 级）：每次 run 干净推理，执行完销毁       │
+│   · 小脑会话 = 复用式（角色级固定）：session_id 持久跨 run 复用         │
 │   · 工具使用状态 ≠ session：持久化在工具自身文件（Agent 级分区）      │
 └────────────────────────────────────────────────────────────────────┘
 ```
@@ -35,14 +35,14 @@
 |------|------|------|
 | **定位** | openhands-client = 纯适配层（薄）——复用 OpenHands SDK 状态机，为消费方提供统一命令面；状态端点是用户的可观测性端点 | §边界 |
 | **判定权** | no_progress→STUCK / 审批 / escalate 解析全部在消费方 | §工具状态 |
-| **小脑语义** | 一次性执行器（call 级）：每次 run 干净推理，会话不跨 run 复用 | §会话管理 |
+| **小脑语义** | 会话复用（角色级固定会话）：session_id 持久身份跨 run 复用（历史累积 + prefix cache 命中）；任务状态每轮重置 | §会话管理 |
 | **工具状态归属** | 工具使用状态在**工具自身持久化文件**（Agent 级分区），不在 session | §工具状态 |
 | **client 调用方式** | transport App 级复用 + client call 级（Multi-Scope 拆分） | §Scope 归属表 |
 | **工具错误源** | `tool_call_terminal` 显式 `errorSource` 标注（transport/tool） | §工具状态文件化 |
 
-## 会话管理策略（2026-08-10 决策变更：一次性执行器 → 会话复用）
+## 会话管理策略（终态：角色级固定会话复用）
 
-**会话生命周期 = 复用式**（2026-08-10 推翻 08-08"一次性执行器"拍板——实测重 spawn 每新会话首轮付 34k token 前缀重建（usage.inputOther），复用会话首轮 inputOther 34k→128、inputCacheRead 69k+ 命中；且省 kimi 冷启动 ~18s）：
+**会话生命周期 = 复用式**——小脑 = 角色级固定会话（用户 2026-08-08 拍板，specs/computer-use/session-reuse.md）：session_id 持久身份跨 run 复用，任务状态每轮重置。实测依据：重 spawn 每新会话首轮付 34k token 前缀重建（usage.inputOther），复用会话首轮 inputOther 34k→128、inputCacheRead 69k+ 命中；且省 kimi 冷启动 ~18s。
 
 | 维度 | 终态 |
 |------|------|
@@ -83,7 +83,7 @@
   → 消费方 ToolStateTracker 订阅事件流（适配层透传）
   → 判定：no_progress 计数 / errHits 提取 / 审批决策 / escalate 解析
   → 结果写工具状态文件（{root}/.mypi/tools/<tool>/…）
-  → 不写 session（call 级会话已销毁，状态不能随它死）
+  → 不写 session（工具状态 = Agent 级记忆，不随会话身份/任务轮次存亡）
 ```
 
 **错误源区分（调用层 vs 返回内容）**：消费方判定工具状态时，必须区分两层错误——否则"工具调用失败"与"工具返回错误内容"混为一谈，踩坑记录/重试策略都会错：
@@ -122,14 +122,14 @@ tool_call_terminal: {
 |---------|---------------|
 | 适配层：状态机 + 命令封装 + 事件透传 | 不做 no_progress/审批/escalate 判定（上移消费方） |
 | 消费方：判定 + 工具状态文件管理 | 不感知 Transport 细节（经适配层事件流） |
-| 工具状态文件：Agent 级分区持久化 | 不写 session（call 级会话已销毁）；不做运行时判定 |
+| 工具状态文件：Agent 级分区持久化 | 不写 session（工具状态是 Agent 级记忆，不随会话存亡）；不做运行时判定 |
 | e2e/brain client：per-goal/per-target 实例 | 不做 App 级单例（反模式）；不做 session 级复用 |
 
 ## Scope 归属表（service-design 原语）
 
 | 组件 | 拥有状态 | 状态身份 | Scope | lifetime |
 |------|---------|---------|-------|----------|
-| OpenHandsClient（适配层） | engine.state + facts.jsonl（状态机快照） | 一次 run（call 级） | **Session**（会话生命周期） | 一次 run（新建→执行→销毁） |
+| OpenHandsClient（适配层） | engine.state + facts.jsonl（状态机快照 + **持久 session_id**） | 会话身份（session_id 持久跨 run；任务状态每轮重置） | **Session**（会话生命周期） | 跨 run 复用（角色级固定，cleanup/abort 才清） |
 | 工具状态文件 | no_progress/errHits/踩坑 | 工具名 | **Agent**（keyed by 工具名） | 跨 session 存活（工具生命周期） |
 | ToolStateTracker（消费方） | 判定中间状态 | 一次 run | **Session**（随消费方实例） | 一次 run |
 | E2eClient / BrainClient | 观测/控制上下文 | goalId / target 名 | **Session**（keyed by goalId/target） | 一次 goal/target（spawn→result/cleanup） |
@@ -137,12 +137,12 @@ tool_call_terminal: {
 
 **反模式对照（本次消除）**：
 - ❌ App 级 `Map<goalId, client>` / 模块级 `let brainClient`（e2e-mcp:131）→ ✅ App 工厂 + Session 实例
-- ❌ 会话状态跨 run 复用（session-reuse）→ ✅ call 级（每次 run 新建/销毁）
+- ❌ 任务状态跨 run 残留（旧 run 的 running 阻塞新 run，坑 50）→ ✅ 任务状态每轮重置（resetTaskState），会话身份（session_id）持久跨 run 复用
 - ❌ 工具状态写 session（随会话销毁丢失）→ ✅ 工具自身持久化文件（Agent 级）
 
 ## 关键流程
 
-### 小脑一次 run（call 级，工具状态文件化）
+### 小脑一次 run（会话复用，任务状态每轮重置）
 
 ```mermaid
 sequenceDiagram
@@ -151,23 +151,25 @@ sequenceDiagram
     participant R as agent_runtime（小脑）
     participant T as 工具状态文件（{root}/.mypi/tools/<tool>/）
 
-    C->>A: run()（干净推理，sessionNew）
-    A->>R: sessionNew + prompt（创建一次性会话）
+    C->>A: run()（复用会话——state 有 session_id 则 sessionPrompt）
+    A->>R: sessionPrompt（既有会话，历史累积 + prefix cache 命中）
     R-->>A: tool_call 事件（透传）
     A-->>C: engine.* / signal.*（原样 emit，零判定）
     C->>C: ToolStateTracker 判定（no_progress/errHits/审批）
     C->>T: 写工具状态（Agent 级分区，跨 session 存活）
     R-->>A: agent_message / terminal
     A-->>C: 事件流继续透传
-    C->>A: cleanup()（会话销毁，call 级生命周期结束）
-    A->>R: close（一次性会话结束）
-    Note over C,T: 工具状态已持久化到文件，不随会话销毁
+    C->>A: resetTaskState（任务状态归 IDLE，session_id 保留）
+    Note over A,R: 会话身份不销毁——下次 run 继续复用
+    Note over C,T: 工具状态已持久化到文件，不随任务轮次销毁
 ```
+
+**复用失败兜底**：sessionPrompt 抛错（会话失效）→ fallback sessionNew（新建会话）；孤儿清理同旧逻辑。
 
 ## 设计原则
 
 - **适配层薄**：只做状态机复用 + 命令封装 + 事件透传，零业务判定（OpenHands 定位）
 - **业务层厚**：判定权在消费方（ToolStateTracker / E2eClient / BrainClient）
-- **状态域隔离**：call 级会话状态（Session）≠ 工具状态（Agent 级文件）——不混写
+- **状态域隔离**：会话状态（Session，跨 run 复用的会话身份）≠ 工具状态（Agent 级文件）——不混写
 - **Scope 原语**：App 工厂 / Session 实例 / Agent 分区，无 App 级隐式持有
 - **模式复用**：工具状态文件 = 大脑 goal_memory 的既有模式（workflow/pitfalls/audits）

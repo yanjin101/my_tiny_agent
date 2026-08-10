@@ -153,7 +153,7 @@ sequenceDiagram
 ## 设计原则
 
 - **注册表分发（开闭原则）**：`COMMANDS` 为命令名 → `CommandHandler` 的 Record，分发函数只做查表；新增命令 = 注册表加一项，分发零改动（无 `if (name ===` 链）
-- **App 级无状态句柄**：client 实例进程常驻（serve 需要持续 onEngine/onSignal 订阅），但**无跨 run 状态**（状态在 engine.state 文件，每次 run call 级恢复，小脑一次性执行器语义）——持有实例 ≠ 状态泄漏（无 Map 累积）
+- **App 级无状态句柄**：client 实例进程常驻（serve 需要持续 onEngine/onSignal 订阅），但**无跨 run 状态累积**（状态在 engine.state 文件，任务状态每轮恢复、会话身份跨 run 复用，小脑会话复用语义）——持有实例 ≠ 状态泄漏（无 Map 累积）
 - **App 级事件缓冲**：eventBuffer + waiters + seq 属 serve 进程（App 级，进程 lifetime）——长轮询场景事件都在本进程，进程内缓冲即可；close 时唤醒所有 waiters 防悬挂
 - **看门狗混合触发**：实际等待 = min(请求超时, watchdog 30s)——事件到达 notify 立即返回（主通道）；静默到看门狗阈值强制返回一次（防静默故障失联）；请求返回即自然终止，无跨请求计时器纠缠
 - **零新依赖**：node:http 即可；测试友好：port 0 随机 + clientFactory 注入（mock client 记录命令 + 可触发引擎事件）

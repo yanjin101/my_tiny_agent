@@ -46,7 +46,7 @@
 |------|------|--------------------------|------|
 | 模块定位 | **纯适配层**（复用 OpenHands SDK 状态机，为消费方提供统一命令面） | "openhand核心定位是agent server…用户与agent_runtime直接接一个适配层…openhand的状态端点是用户的可观测性端点" | §模块定位 |
 | 判定权 | no_progress→STUCK / 审批 / escalate 解析全部上移消费方 | "适配层薄、业务层厚、判定权在消费方" | §判定边界 |
-| 小脑语义 | **一次性执行器（call 级）**：每次 run 干净推理，会话不跨 run 复用 | "A"（用户选，排除 session-reuse） | §会话管理 |
+| 小脑语义 | **会话复用（角色级固定会话）**：session_id 持久身份跨 run 复用（同一 kimi 会话，历史累积 + prefix cache 命中）；任务状态每轮重置 | "反复创建 session 肯定有问题……初次使用创建但是后面就是 resume 了"（用户 2026-08-08 拍板，见 specs/computer-use/session-reuse.md） | §会话管理 |
 | 工具状态归属 | 工具使用状态在**工具自身持久化文件**（Agent 级分区，模式 = goal_memory/pitfalls），不在 session | "小脑工具状态在于工具本身的持久化文件 而不是session 和大脑的agent持久化踩坑文件类似" | §工具状态 |
 | 移植范围 | 核心骨架（02 已落地）+ 定位修正（本 spec 更新） | 用户拍板 | §功能范围 |
 
@@ -64,9 +64,9 @@
 | 2 | 依赖引入 | 引入 SDK+zod / 不引入 e2e 后续 | 引入 SDK+zod | 用户拍板——为后续 e2e/http-mcp 预留（与原 mypi 根依赖一致）；本次核心骨架不 import（避免死依赖误用） |
 | 3 | 门面 | 保留 cli/serve re-export / 只保留核心 | 只保留核心 | ESM 环（index↔cli、index↔serve、tools→index）违反"基础层不得依赖上层"；本次无消费者，瘦身最干净 |
 | 4 | 模块定位 | 业务引擎（含判定）/ 纯适配层 | 纯适配层 | OpenHands 核心 = agent server（适配层 + 可观测性端点）；工具判定（STUCK/审批/escalate）属消费方业务（决策依据见 research/2026-08-08-0310 + 本次讨论） |
-| 5 | 小脑语义 | session 级复用（session-reuse）/ call 级一次性执行器 | call 级 | 用户拍板"小脑 = 一次性执行器"——每次 run 干净推理，会话不跨 run 复用（决策树当场确认） |
-| 6 | 工具状态归属 | session / 工具自身持久化文件（Agent 级分区） | 工具自身文件 | 小脑 call 级 → 状态存 session 随会话销毁丢失；模式 = 大脑 goal_memory/pitfalls（决策树当场确认） |
-| 7 | client scope | 模块级单例 / App 工厂+Session 实例 / App 工厂+call 级实例 | App 工厂 + call 级实例 | 单例 = 反模式；Session 实例（keyed by goalId）隐含跨调用会话状态，与小脑 call 级矛盾；client 是薄壳，状态机靠 engine.state 文件恢复，用完即弃（决策树当场确认） |
+| 5 | 小脑语义 | session 级复用（session-reuse）/ call 级一次性执行器 | 会话复用 | 用户 08-08 晚拍板"角色级固定会话"（specs/computer-use/session-reuse.md）——每轮新建 = 执行者失忆 + 壳会话堆积（实测 50 个）；复用 = 保留记忆 + prefix cache 命中。08-08 凌晨 spec 登记"call 级一次性执行器"为**已作废决策**，同日 22:30 被 session-reuse.md 推翻 |
+| 6 | 工具状态归属 | session / 工具自身持久化文件（Agent 级分区） | 工具自身文件 | 工具状态是 Agent 级记忆（跨 session 存活），随会话销毁会丢失；模式 = 大脑 goal_memory/pitfalls（决策树当场确认） |
+| 7 | client scope | 模块级单例 / App 工厂+Session 实例 / App 工厂+call 级实例 | App 工厂 + call 级实例 | 单例 = 反模式；client 是薄壳，状态机靠 engine.state 文件恢复（含持久 session_id），用完即弃——会话复用的是 **kimi 会话身份**（engine.state 里持久），不是 client 实例（决策树当场确认） |
 | 8 | 适配层↔消费方通信 | direct call / event | event（透传） | 消费方多个且未知，判定策略各异；适配层宣布事实、消费方关心才订阅（决策树当场确认） |
 | 9 | 命令面形态 | 类方法 / Command 接口+注册表 | 类方法 | 消费方都是模块内部（非第三方扩展点）；命令返回 StateSnapshot（direct call 语义）；OpenHands 依据：控制命令类方法、能力扩展才注册表（决策树当场确认） |
 | 10 | client 调用方式 | 每次新建 client（含重建 transport）/ **transport App 级复用 + client call 级** | transport 复用 + client call 级 | 每次新建重建连接 = 低效；transport 无状态可 App 复用，client 每次只付状态读取代价（Multi-Scope 拆分） |

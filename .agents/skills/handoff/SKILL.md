@@ -81,6 +81,45 @@ whenToUse: 主 agent 上下文快满/准备压缩时、会话结束前、换 age
 | `agent.md` | 模块知识（世界观/接口/纪律） | 不写"正在做什么" |
 | `AGENTS.md` | 项目规则（hot-path） | 不写"这个会话的状态" |
 
-## 完整示例
+## 输出示例（Example）
 
-参考 `.mypi/handoff.md`（当前工作区的交接笔记实例）——按本节模板结构填写，实例展示真实内容形态。
+以下是一份真实实例（工作区干净时的交接笔记形态）——按本节模板结构填写，展示真实内容密度（几百 token，不是完整文档）：
+
+````markdown
+# Handoff（交接笔记）——当前工作状态 + 下一步
+
+> 创建日期: 2026-08-10 11:20
+> 用途: 主 agent 上下文压缩/换 agent 时的无缝接续——新 agent 读本文件 + git log + plan 状态即可恢复上下文，不依赖原 agent 记忆。
+> 维护: 每次开发阶段结束时更新本文件（写"当前到哪 + 下一步"），工作区干净时清空或归档。规范见 `.agents/skills/handoff/SKILL.md`。
+
+## 当前状态（2026-08-10 11:20）
+
+**所有工作已完成并提交，工作区干净**（`git status` 无未提交变更）。最近提交：
+- `bb3de5a` docs(AGENTS.md): 书写原则第 2 条'handoff 先查'（交接笔记接续入口）
+- `6980656` docs(AGENTS.md): 书写原则第 1 条强制'术语表先加载'（中英对照话语体系）
+- `9be906f` docs(workflow): 细化委托软约束——决策表 + 新模块开发顺序
+
+## 已建立的机制（新 agent 必知）
+
+1. **模块 agent.md**（16 个 src/ 模块全覆盖）：进模块先读；`requireAgentMd` + `agent-md-rules` check 强制
+2. **子模块开发委托**：develop-workflow SKILL「子模块开发委托」节（决策表）
+3. **参考源映射表**：`project_develop_docs/参考源映射表.md`
+4. **术语表先加载**：AGENTS.md 书写原则第 1 条（立即读 terminology.md）
+5. **check 25 项**：`npm run check`
+
+## 待办/候选方向（按优先级，用户未拍板）
+
+- **观测页收编后续**：AgentThoughtChunk 透传（壳侧待办，brain-dashboard spec §5）
+- **judge agent JSON 结论模板强化**（e2e 已跑通但结论输出未达成）
+
+## 环境与硬约束
+
+- 中文回答；test-guard hook 拦截"测试命令+管道"——跑 check/test/verify 必须 `> "$TEMP/xxx.log" 2>&1`
+- 不主动 git commit/push（除非用户明确要求）；git 走代理 `-c http.proxy=http://127.0.0.1:7897`
+- no-user-path / no-process-timestamp / 术语表禁用 "turn"（用 run()/round）
+- 服务在跑：agent-server :8000 + screen-tools :8123（service 管理）
+- 参考源：MYPI_REF 为空，实际用 `<参考源路径>`（原项目）；壳 `<openhands-sdk 路径>`
+````
+
+> 示例要点：当前状态（简洁一句 + 最近提交简表）、已建机制（列表指向文档）、待办（带理由）、环境约束（机器特定信息）。实现细节不写（在代码/文档里）。**注意：示例中的机器路径（参考源/壳）用占位符——真实实例才填实际路径（放 .mypi 不入库，no-user-path 硬规则）**。
+````

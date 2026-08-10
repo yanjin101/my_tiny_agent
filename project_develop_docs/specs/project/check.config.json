@@ -393,7 +393,9 @@
         ".sh",
         ".md"
       ],
-      "ignoreFiles": [],
+      "ignoreFiles": [
+        ".agents/skills/handoff/SKILL.md"
+      ],
       "excludeDirs": [
         "built-in-cli/check/experimental"
       ],

@@ -30,6 +30,13 @@ Spec → Design → Plan → Implement → Review → Verify
 
 **进模块先读 agent.md**（三种 md 本体论落地）：开发 `src/{模块}/` 的代码前，先读 `src/{模块}/agent.md`（模块 AI 开发指南：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 条 / 文档地图）——对齐 kimi-code "follow the nearest AGENTS.md"。agent.md 是内部主体自我认知（怎么改），README 是外部认知（怎么用），spec 是契约（决策表）。无 agent.md 的模块 → 先读 spec 决策表 + README + 模块 reviewer 文件（.agents/agents/）。
 
+**子模块开发委托（主 agent 架构统筹 → coder subagent 独立实现）**：大模块/独立子模块的实现，**后台开 coder subagent 完成**，不占主 agent 上下文——主 agent 是架构统筹者，不该被子模块实现细节耗散上下文（subagent-runtime 已就位，implementer 角色 profile 已有）。
+
+- **触发时机**：独立子模块/子任务实现（模块边界清晰、有 agent.md 或 spec/design/plan 契约、主 agent 无需逐行介入）
+- **开法**：`Agent(run_in_background=true, subagent_type=coder)`，prompt 包含：a) **先读 `src/{模块}/agent.md`** 注入模块知识（世界观/接口/纪律/文档地图——自包含指南，subagent 零上下文可独立开发）；无 agent.md → 读 spec 决策表 + README + 模块 reviewer 文件；b) 任务描述（做什么 + 验收标准）；c) "实现 + 测试 + 更新受影响的文档（README/AGENTS.md/spec 同步）"；d) 输出 SubagentResult（改动摘要 + 测试结果）
+- **主 agent 收尾**：subagent 返回后，主 agent 跑 `npm run verify` + 对抗式审查（委托不降低质量门——实现质量由主 agent 验收，不是 subagent 自评）
+- **与对抗式审查的区别**：委托是 Implement 阶段（可写，coder），审查是 Review 阶段（只读，explore）——两者不冲突，委托完必审
+
 **每篇文档顶部必须有**（`doc-completeness` check 强制）：
 ```markdown
 > 创建日期: 2026-07-31 14:30

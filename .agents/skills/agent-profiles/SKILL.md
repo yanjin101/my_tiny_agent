@@ -50,6 +50,17 @@ whenToUse: 启动子 agent、选择业务角色、决定 Capability 权限、处
 - 跨角色任务拆成多个子任务，依次用不同角色
 - 所有角色继承 `base.yaml` 的核心原则
 
+## implementer 启动前置（模块开发委托）
+
+主 agent 委托 implementer（coder subagent）开发子模块时，**prompt 必须包含"先读模块 agent.md"**：
+
+1. 有 `src/{模块}/agent.md` → **先读它**（自包含 AI 开发指南：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 / 文档地图）——零上下文可独立开发
+2. 无 agent.md → 读 spec 决策表 + README + 模块 reviewer 文件（`.agents/agents/{模块}-reviewer.md`）
+3. 实现 + 测试 + 更新受影响文档（README/AGENTS.md/spec 同步）——完成后输出改动摘要 + 测试结果（SubagentResult）
+4. 主 agent 收尾：`npm run verify` + 对抗式审查（委托不降低质量门）
+
+> 对齐 develop-workflow「子模块开发委托」节——委托是 Implement 阶段（可写），对抗式审查是 Review 阶段（只读），委托完必审。
+
 ## 完整文档
 
 详见 `src/profiles/README.md`

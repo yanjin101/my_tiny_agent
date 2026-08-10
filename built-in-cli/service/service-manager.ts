@@ -280,7 +280,10 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
       const envStr = Object.entries(def.env ?? {})
         .map(([k, v]) => `$env:${k}='${v.replace(/'/g, "''")}';`)
         .join("");
-      const psCmd = `${envStr}Start-Process -FilePath '${def.command}' -ArgumentList '${def.args.map((a) => a.replace(/'/g, "''")).join("','")}' -WorkingDirectory '${(def.cwd ?? env.projectRoot).replace(/'/g, "''")}' -WindowStyle Hidden -PassThru | Select-Object -ExpandProperty Id`;
+      // 路径反斜杠处理（坑 77）：powershell -Command 参数经命令行层时 `\` 被吞（ParserError）——
+      // 改用正斜杠（Windows 文件 API 接受正斜杠路径），无 `\` 可被吃；`'` → `''`（powershell 单引号转义）
+      const escPs = (s: string) => s.replace(/\\/g, "/").replace(/'/g, "''");
+      const psCmd = `${envStr}Start-Process -FilePath '${escPs(def.command)}' -ArgumentList '${def.args.map(escPs).join("','")}' -WorkingDirectory '${escPs(def.cwd ?? env.projectRoot)}' -WindowStyle Hidden -PassThru | Select-Object -ExpandProperty Id`;
       const out = io.execSync(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, {
         timeout: 60_000, // Start-Process 本身快，但 PowerShell 首次加载/日志句柄可能慢——放宽
       });

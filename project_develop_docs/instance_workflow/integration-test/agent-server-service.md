@@ -7,9 +7,9 @@
 
 ## 前置条件（环境事实）
 
-- 端口 8000 当前被 PID 17192（python.exe）占用——手动拉起的壳；其 Python 环境未确认（本机 Python 313 `pip show openhands` 未找到，可能是 venv/其他解释器）
+- 端口 8000 当前被 PID 17192（python.exe）占用——手动拉起的壳（判据 E 反对的形态，验证时需停掉由 service 接管）
+- **openhands-sdk 自包含**：`~` 下 openhands-sdk 仓库自带 `.venv`（uv 管理，可 import openhands）——`SERVICE_AGENT_SERVER_PY` 指向其 `.venv` python，`SERVICE_AGENT_SERVER_CWD` 指向仓库根，**无需装包**（用户确认 2026-08-10）
 - `SERVICE_AGENT_SERVER_PY` 未设 → serviceDefs 跳过 agent-server（B1 决策保留）
-- 待确认：PID 17192 的 Python 环境（现环境配置 or 装 openhands 包——外部环境操作需用户确认）
 
 ## 判据表（预期行为 → 可验证判据，机械判定）
 
@@ -29,4 +29,4 @@
 ## 待确认项
 
 1. 判据表 A-F 是否覆盖预期？（补充：start 是否要等 kimi 配置就绪？）
-2. 前置：PID 17192 的 Python 环境处理方式（现环境 vs 装包——需用户确认）
+2. 前置已解：openhands-sdk 自包含 .venv（无需装包）——`SERVICE_AGENT_SERVER_PY` 指向其 python 即可；验证时会停掉手动拉的 PID 17192（判据 E 反对的形态）由 service 接管——确认可动它？

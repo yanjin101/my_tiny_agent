@@ -21,6 +21,8 @@ import {
   type ITransport,
   type RunOptions,
   type ResumeOptions,
+  type SessionInfo,
+  type SessionOps,
   type SignalEvent,
   type StateSnapshot,
   type TransportEvent,
@@ -51,6 +53,8 @@ export class OpenHandsClient {
   private readonly events: EventBus;
   private readonly transport: ITransport;
   private readonly workflowRef: string | null;
+  /** 会话直通（judge/工具面用——不经状态机，操作任意会话；构造器赋值，因字段初始化器早于构造器体） */
+  readonly sessionOps: SessionOps;
 
   constructor(options: OpenHandsClientOptions) {
     this.state = new StateStore({ dir: options.dir });
@@ -59,6 +63,18 @@ export class OpenHandsClient {
     this.events = new EventBus();
     this.transport = options.transport;
     this.workflowRef = options.workflowRef ?? null;
+    this.sessionOps = {
+      newSession: async (opts) =>
+        this.transport.sessionNew({ ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}) }),
+      sendMessage: async (sessionId, content) => this.transport.sessionPrompt({ sessionId, content }),
+      events: async (sessionId, limit) =>
+        this.transport.sessionEventsSearch({ sessionId, ...(limit !== undefined ? { limit } : {}) }),
+      finalResponse: async (sessionId) => this.transport.sessionFinalResponse({ sessionId }),
+      status: async (sessionId) => {
+        const list = await this.transport.sessionListFull();
+        return list.find((c) => c.sessionId === sessionId);
+      },
+    };
     // 恢复完成（读快照 + 挂 Fact 日志已由 StateStore/FactLog 构造完成）→ 进入 live
     this.phase.enterLive();
     this.transport.onEvent((ev) => this.handleTransportEvent(ev));
@@ -556,6 +572,10 @@ export class OpenHandsClient {
   // -------------------------------------------------------------------------
 
   private handleTransportEvent(ev: TransportEvent): void {
+    // 会话隔离（plan 20 🔴-1）：sessionOps 直通的任意会话事件（judge 等）带 sessionId 标签——
+    // 非被管会话事件一律丢弃（防 Fact 日志混入 + RUNNING→FINISHED 状态误翻转）。无标签 = 兼容
+    const mine = this.state.get().session_id;
+    if (ev.sessionId !== undefined && ev.sessionId !== mine) return;
     switch (ev.kind) {
       case "tool_call_start":
         this.phase.assertCanEmitSignal();

@@ -298,6 +298,11 @@ export async function run() {
       received.map((e) => (e as { kind: string }).kind),
       ["agent_message_chunk", "usage", "state_update", "request_permission"],
     );
+    // plan 20 🔴-1：事件带来源会话 id 标签（消费方过滤非被管会话）
+    assert.ok(
+      received.every((e) => (e as { sessionId?: string }).sessionId === "conv-1"),
+      "WS 事件带来源会话 id",
+    );
   });
 
   test("WS：ConversationStateUpdateEvent 真实字段（key+value，execution_status 在 value）", async () => {

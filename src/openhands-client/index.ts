@@ -40,6 +40,8 @@ export type {
   TransportEvent,
   ITransport,
   SessionInfo,
+  ConversationSummary,
+  SessionOps,
   RunOptions,
   ResumeOptions,
   ExecutionStatus,

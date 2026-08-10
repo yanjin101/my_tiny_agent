@@ -551,6 +551,31 @@ export async function run() {
     assert.deepEqual(list, []);
   });
 
+  test("会话隔离（plan 20 🔴-1）：非被管会话事件被过滤（sessionOps 直通不污染状态机）", async () => {
+    const t = makeTransport();
+    const { client } = makeClient(t);
+    const st = await client.run();
+    const mine = st.session_id!;
+    assert.ok(mine, "被管会话已建立");
+
+    const emitted: string[] = [];
+    client.onEngine((e) => emitted.push(e.type));
+
+    // 非被管会话事件（judge 等 sessionOps 直通会话）→ 应被 handleTransportEvent 过滤
+    t.emit({ kind: "tool_call_terminal", tool_call_id: "tc-j", tool_name: "bash", status: "success", sessionId: "judge-other" });
+    t.emit({ kind: "state_update", status: "finished", sessionId: "judge-other" });
+    assert.equal(emitted.filter((e) => e === "engine.tool_call").length, 0, "judge 会话工具事件不投影 engine.tool_call");
+    assert.equal(client.status().execution_status, Status.RUNNING, "judge 会话 finished 不翻转被管会话状态");
+
+    // 被管会话事件 → 正常投影
+    t.emit({ kind: "tool_call_terminal", tool_call_id: "tc-m", tool_name: "screen_perceive", status: "success", sessionId: mine });
+    assert.equal(emitted.filter((e) => e === "engine.tool_call").length, 1, "被管会话工具事件正常投影 engine.tool_call");
+
+    // 无 sessionId 标签（InMemory/旧事件）→ 不过滤（兼容）
+    t.emit({ kind: "agent_message_chunk", text: "hi" });
+    assert.ok(emitted.includes("engine.agent_message"), "无标签事件兼容投影");
+  });
+
   test("事件流：tool_call terminal → Fact 落盘 + engine.tool_call", async () => {
     const t = makeTransport();
     const { client, dir: cdir } = makeClient(t);

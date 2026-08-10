@@ -324,9 +324,11 @@ export class OpenHandsTransport implements ITransport {
     ws.onmessage = (ev: MessageEvent) => {
       const event = this.parseWsEvent(ev.data);
       if (event !== null) {
+        // 会话打标（plan 20 🔴-1）：WS 事件附来源会话 id——状态机消费方据此过滤非被管会话事件
+        const tagged = sessionId !== undefined ? { ...event, sessionId } : event;
         for (const h of [...this.handlers]) {
           try {
-            h(event);
+            h(tagged);
           } catch (e) {
             console.error("[openhands-client] transport handler error:", e);
           }

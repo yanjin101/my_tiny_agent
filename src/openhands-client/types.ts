@@ -120,6 +120,20 @@ export interface AgentFinalResponse {
   response: string;
 }
 
+/** 会话直通命名空间（消费方业务用——judge 验证等，不经状态机，操作任意会话；App 级 transport 无状态复用） */
+export interface SessionOps {
+  /** spawn 新会话（judge 无 MCP 工具面——证据由调用方注入消息，judge 自带 kimi bash/read 验证） */
+  newSession(opts?: { cwd?: string }): Promise<SessionInfo>;
+  /** 向任意会话发消息（send_message + run 一次完成） */
+  sendMessage(sessionId: string, content: string): Promise<{ ok: boolean }>;
+  /** 读任意会话历史事件（judge 读大脑事件流证据） */
+  events(sessionId: string, limit?: number): Promise<unknown[]>;
+  /** 读任意会话最终输出（verdict 载体） */
+  finalResponse(sessionId: string): Promise<AgentFinalResponse>;
+  /** 查任意会话状态（轮询 execution_status 到 finished） */
+  status(sessionId: string): Promise<ConversationSummary | undefined>;
+}
+
 // ---------------------------------------------------------------------------
 // engine.* 事件（design §7——Fact commit 后投影发大脑；Signal 只发不落盘）
 // ---------------------------------------------------------------------------
@@ -184,7 +198,7 @@ export type ApprovalDecision =
 // 集成形态确认后实现（design §11 开放问题），当前提供 InMemoryTransport（transport.ts）。
 // ---------------------------------------------------------------------------
 
-export type TransportEvent =
+export type TransportEvent = (
   | {
       kind: "tool_call_start";
       tool_call_id: string;
@@ -230,7 +244,15 @@ export type TransportEvent =
       kind: "state_update";
       status: string;
       at?: string;
-    };
+    }
+) & { sessionId?: string };
+
+/**
+ * TransportEvent 的 sessionId 标签（plan 20 🔴-1 会话隔离）：
+ * WS 事件来自哪个会话——OpenHandsClient 状态机只消费"被管会话"的事件，
+ * sessionOps 直通的任意会话事件（judge 等）带此标签被 handleTransportEvent 过滤，
+ * 防 Fact 日志混入 + 状态误翻转。InMemory/旧事件无标签 = 不过滤（兼容）。
+ */
 
 export interface SessionInfo {
   sessionId: string;

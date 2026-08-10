@@ -12,6 +12,8 @@ import type { AgentFinalResponse, ConversationSummary, ITransport, SessionInfo, 
 export interface InMemoryTransportOptions {
   failSessionNew?: boolean;
   failPrompt?: boolean;
+  /** 第 N 次 sessionPrompt 失败一次（之后恢复）——测"复用失败 → fallback sessionNew"分支 */
+  failPromptOnCall?: number;
   failCancel?: boolean;
   failResume?: boolean;
   /** 预置的磁盘会话（sessionList 返回） */
@@ -25,6 +27,7 @@ export class InMemoryTransport implements ITransport {
   private nextId = 1;
   private sessions: Set<string>;
   private readonly options: InMemoryTransportOptions;
+  private promptCalls = 0;
 
   constructor(options: InMemoryTransportOptions = {}) {
     this.options = options;
@@ -41,7 +44,9 @@ export class InMemoryTransport implements ITransport {
 
   async sessionPrompt(opts: { sessionId: string; content: string }): Promise<{ ok: boolean }> {
     this.calls.push(`sessionPrompt:${JSON.stringify(opts)}`);
+    this.promptCalls++;
     if (this.options.failPrompt) throw new Error("in-memory sessionPrompt failed");
+    if (this.options.failPromptOnCall === this.promptCalls) throw new Error("in-memory sessionPrompt failed (on-call)");
     return { ok: true };
   }
 

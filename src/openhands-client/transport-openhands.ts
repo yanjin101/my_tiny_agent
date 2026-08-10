@@ -63,7 +63,6 @@ export class OpenHandsTransport implements ITransport {
 
   private handlers: Array<(event: TransportEvent) => void> = [];
   private ws: WebSocket | null = null;
-  private activeSessionId: string | null = null;
 
   constructor(options: OpenHandsTransportOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -114,10 +113,9 @@ export class OpenHandsTransport implements ITransport {
     const data = (await this.request("POST", "/api/conversations", body)) as Record<string, unknown>;
     const id = data?.id ?? data?.conversation_id;
     if (id === undefined || id === null) {
-      throw new Error("[ERR_OPENHANDS_CLIENT_TRANSPORT] sessionNew: 响应无会话 id");
+      throw this.transportError("sessionNew: 响应无会话 id");
     }
     const sessionId = String(id);
-    this.activeSessionId = sessionId;
     this.connectEventsWs(sessionId);
     return { sessionId };
   }
@@ -156,7 +154,7 @@ export class OpenHandsTransport implements ITransport {
     )) as Record<string, unknown>;
     const id = data?.id ?? data?.conversation_id;
     if (id === undefined || id === null) {
-      throw new Error("[ERR_OPENHANDS_CLIENT_TRANSPORT] sessionFork: 响应无会话 id");
+      throw this.transportError("sessionFork: 响应无会话 id");
     }
     return { sessionId: String(id) };
   }
@@ -273,7 +271,7 @@ export class OpenHandsTransport implements ITransport {
     this.handlers.push(handler);
   }
 
-  /** close → 只关连接（App 级无状态，scope 修正：会话删除由 sessionCancel 负责，不依赖 activeSessionId） */
+  /** close → 只关连接（App 级无状态，scope 修正：会话删除由 sessionCancel 负责） */
   async close(): Promise<void> {
     if (this.ws !== null) {
       try {
@@ -290,6 +288,15 @@ export class OpenHandsTransport implements ITransport {
   // -------------------------------------------------------------------------
 
   private connectEventsWs(sessionId: string): void {
+    // 关旧 WS：transport App 级复用时每次 sessionNew 覆盖前必须释放旧连接——
+    // 否则旧会话 WS 永不 close（泄漏 + 双事件流：旧会话迟到事件污染新 run 镜像）。
+    if (this.ws !== null) {
+      try {
+        this.ws.close();
+      } catch {
+        // 关闭失败不掩盖
+      }
+    }
     const url = `${this.wsBaseUrl()}/sockets/events/${sessionId}`;
     let ws: WebSocket;
     try {
@@ -317,7 +324,8 @@ export class OpenHandsTransport implements ITransport {
       }
     };
     ws.onclose = () => {
-      this.ws = null;
+      // 按引用判断——旧 WS 被 close() 时不得清掉新 WS 引用（否则新会话事件流丢失）
+      if (this.ws === ws) this.ws = null;
     };
     ws.onerror = () => {
       // 观察侧：WS 错误不阻断（断线重连预留，真实接入时补）
@@ -424,6 +432,13 @@ export class OpenHandsTransport implements ITransport {
   // HTTP 封装
   // -------------------------------------------------------------------------
 
+  /** 构造带 .code 的 transport 错误（serve 兜底按 .code 透传，不吞错误码） */
+  private transportError(message: string): Error & { code: string } {
+    const err = new Error(`[ERR_OPENHANDS_CLIENT_TRANSPORT] ${message}`) as Error & { code: string };
+    err.code = "ERR_OPENHANDS_CLIENT_TRANSPORT";
+    return err;
+  }
+
   private async request(method: string, path: string, body?: unknown): Promise<unknown> {
     this.calls.push({ method, path, body });
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -436,9 +451,7 @@ export class OpenHandsTransport implements ITransport {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!res.ok) {
-      throw new Error(
-        `[ERR_OPENHANDS_CLIENT_TRANSPORT] openhands request failed: ${res.status} ${method} ${path}`,
-      );
+      throw this.transportError(`openhands request failed: ${res.status} ${method} ${path}`);
     }
     if (res.status === 204) return null;
     const text = await res.text();

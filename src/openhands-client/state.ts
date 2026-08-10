@@ -40,16 +40,20 @@ export class StateStore {
   }
 
   /**
-   * 重置任务状态（复用设计，2026-08-10 决策变更）：execution_status→IDLE，workflow/stage/checkpoint/escalation→null，
+   * 重置任务状态（复用设计）：execution_status→IDLE，workflow/stage/checkpoint/escalation→null，
    * **session_id 保留**（供下次 run 复用同一 kimi 会话——省 LLM prefix cache + 大脑带记忆）。
-   * 推翻 2026-08-08 "小脑一次性执行器"（每次 run 新建会话）：实测重 spawn 每新会话首轮付 34k token 前缀重建
+   * 推翻早期"小脑一次性执行器"（每次 run 新建会话）：实测重 spawn 每新会话首轮付 34k token 前缀重建
    * （usage.inputOther），复用会话后续轮次 inputCacheRead 37k 命中——省 token + 省 kimi 冷启动。
    * 区别于 cleanup：resetTaskState 只清状态字段，不调 transport.close（连接复用，见 Multi-Scope 拆分）。
+   * WAITING/STUCK 时**清空 session_id**（壳会话阻塞在确认点/升级点——保留会死锁：下轮 run 复用后
+   * sessionPrompt 排在挂起确认之后永远不执行）；其余状态（IDLE/FINISHED/error）保留（复用前提）。
    */
   resetTaskState(): StateSnapshot {
+    const keepSession = this.state.execution_status !== Status.WAITING && this.state.execution_status !== Status.STUCK;
     return this.update({
       execution_status: Status.IDLE,
-      // session_id 不传 = update 合并保留（复用前提：下次 run 复用同一 kimi 会话）
+      // WAITING/STUCK → 清空 session_id（防复用死锁）；否则不传 = update 合并保留（复用前提）
+      ...(keepSession ? {} : { session_id: null }),
       workflow_ref: null,
       stage: null,
       checkpoint: null,

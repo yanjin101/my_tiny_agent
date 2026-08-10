@@ -210,7 +210,8 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
         waiters.clear();
         for (const off of unsubscribe) off(); // 退订事件（防 client 生命周期解耦后引用泄漏）
         recorder?.dispose(); // 退订 recorder（trace-recorder 与 serve 同生命周期）
-        server.close(() => done());
+        // 释放 transport 连接（WS）——否则 keep-alive 挂住事件循环、进程不退出（04 审查 🔴-2 同类实证）
+        client.close().finally(() => server.close(() => done()));
       }),
   };
 }

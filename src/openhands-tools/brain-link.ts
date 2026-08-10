@@ -248,8 +248,8 @@ class BrainLinkServer {
       case "cu_run": {
         // 坑 59 修复（参考源）：workflow 路径 → 读文件内容注入 instruction（不靠小脑
         // 自觉读文件——收到 "workflow:<path>" 会空转乱调工具）。workflow 内容拼进 prompt。
-        // 本项目语义（03 定位修正）：小脑 = 一次性执行器（call 级）——run 总是 sessionNew，
-        // 会话不跨 run 复用，无需 resetTaskState（参考源角色级固定会话语义已删）。
+        // 本项目语义（15-session-reuse）：小脑 = 角色级固定会话——run 复用 session_id，
+        // 任务状态每轮重置（run 内部 FINISHED→resetTaskState 处理，消费方无需显式调）。
         if (typeof args.workflow !== "string" || args.workflow.length === 0) {
           throw new Error("cu_run: workflow 必填（workflow 文件路径）");
         }

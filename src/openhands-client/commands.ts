@@ -80,7 +80,7 @@ export class OpenHandsClient {
   // 控制面命令（design §4）
   // -------------------------------------------------------------------------
 
-  /** run：IDLE → RUNNING；总是新建会话（小脑 = 一次性执行器，call 级——每次 run 干净推理，不跨 run 复用会话） */
+  /** run：IDLE → RUNNING；复用既有会话（state 有 session_id → sessionPrompt 同一 kimi 会话；无 → sessionNew；复用失败 fallback sessionNew） */
   async run(options: RunOptions = {}): Promise<StateSnapshot> {
     let s = this.state.get();
     // FINISHED（大脑已完成，状态同步镜像）→ IDLE（新任务重置，保留 session_id 供复用）——状态机 FINISHED → IDLE 合法
@@ -93,7 +93,7 @@ export class OpenHandsClient {
 
     const workflowRef = options.workflowRef ?? this.workflowRef;
     const content = workflowRef !== null ? `workflow:${workflowRef}` : options.instruction ?? "";
-    // 会话复用（2026-08-10 决策变更，推翻 08-08 "每次新建"）：state 有 session_id → 复用同一 kimi 会话
+    // 会话复用（决策变更，推翻早期"每次新建"）：state 有 session_id → 复用同一 kimi 会话
     // （省 LLM prefix cache——wire 累积前缀命中 inputCacheRead；大脑带记忆）；无 → sessionNew。
     // 复用失败（会话失效）→ fallback sessionNew（孤儿清理同旧逻辑）。
     let session: { sessionId: string } | null = null;
@@ -438,7 +438,8 @@ export class OpenHandsClient {
   }
 
   /**
-   * resetTaskState：重置任务状态回 IDLE（call 级——session_id 一并清空，每次 run 总是新建会话）。
+   * resetTaskState：重置任务状态回 IDLE（会话复用——session_id 保留供下次 run 复用；
+   * WAITING/STUCK 时清空 session_id 防复用死锁，见 state.ts）。
    * 与 cleanup 的区别：cleanup 调 transport.close（释放连接）；resetTaskState 只清状态字段（连接复用）。
    */
   resetTaskState(): StateSnapshot {
@@ -622,7 +623,7 @@ export class OpenHandsClient {
         });
         break;
       case "state_update":
-        // D-T-4 状态同步（落地镜像，2026-08-10）：壳会话状态（agent-server 的 execution_status）——
+        // D-T-4 状态同步（落地镜像）：壳会话状态（agent-server 的 execution_status）——
         // 大脑完成（finished）→ 镜像进 engine.state（RUNNING → FINISHED，状态机合法边）。
         // 原设计"消费方镜像"无实际消费方（cli/serve 裸 client）——client 作为最简消费方落地；
         // 同时保留 engine.state_update 透传（消费方仍可订阅原始状态）。

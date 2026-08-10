@@ -77,7 +77,7 @@ src/openhands-tools/
 | `subagent_start` | **异步**委派 subagent（spawn/复用 judge 实例 + 注入任务书即返 task_id=session_id；生命周期归 serve/壳管） | `task`（任务书，必填）/ `session?`（复用会话 id） |
 | `subagent_status` | 查询 subagent 状态（单次查询不挂起：finished → output / error / running） | `task_id`（必填） |
 
-> 大脑 workflow：`subagent_start {task}` → `Bash(run_in_background=true)` 起后台 bash 等完成信号（bash 内 curl serve `GET /api/subagent/{task_id}` 单次查询 + while 循环定时轮询——一个 judge 轮询多个执行者，plan 24）→ bash 退出 → notification 注入大脑 loop → 大脑感知 → `subagent_status`/处置结果 → 回传。两形态区别（CLI 版主 agent 自管 / MCP 版 serve·壳管）见 `src/openhands-serve/README.md`「大脑 subagent 委派」节。
+> 大脑 workflow：`subagent_start {task}` → `Bash(run_in_background=true)` 起后台 bash 等完成信号（bash 内 curl serve `GET /api/subagent/{task_id}` 单次查询 + while 循环定时轮询——一个监督者（steer）轮询多个执行者，plan 24）→ bash 退出 → notification 注入大脑 loop → 大脑感知 → `subagent_status`/处置结果 → 回传。两形态区别（CLI 版主 agent 自管 / MCP 版 serve·壳管）见 `src/openhands-serve/README.md`「大脑 subagent 委派」节。
 
 ## 核心 API
 

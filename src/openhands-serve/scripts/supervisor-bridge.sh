@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # supervisor-bridge.sh — 监督桥 v2（subagent-bridge，plan 24 演进）
-# 用途：主 agent 自律监督（一个 judge 监督多个 agent 执行者）——对每个执行者
+# 用途：主 agent 自律监督（一个监督者（steer）监督多个 agent 执行者）——对每个执行者
 #   task_id **定时轮询**完成状态（serve GET /api/subagent/{task_id} 单次查询立即返，
 #   无挂起——plan 24 去超时挂起）→ 处理完一个继续下一个 → 全部完成退出（宿主 task
 #   终止 → <notification> 注入主 agent loop，事件驱动唤醒，主 agent 不阻塞等待）。
@@ -11,12 +11,12 @@
 #      finished + 输出非空 → "SUPERVISOR_REMINDER: <task_id>: <output>"（执行者结论/
 #      监督者提醒文本——主 agent 感知处置）；finished + 空输出 → 不打扰；error →
 #      "SUPERVISOR_ERROR: <task_id>: <错误>"；处理完一个继续下一个，全部完成 exit 0。
-#   2. 检查模式（--check [session_id]）：调 POST /api/judge/check（serve 内跑监督者
+#   2. 检查模式（--check [session_id]）：调 POST /api/steer/check（serve 内跑监督者
 #      kimi 会话 + 任务书 + 等结论）→ 有提醒输出提醒 / 无提醒空输出 / 错误输出错误
-#      → exit 0（plan 22 原始形态保留）。
+#      → exit 0（plan 22 原始形态保留；plan 25 从 judge 命名解耦——steer = 监督纠偏）。
 # 会话复用（监督者单实例——壳会话不堆积）：检查模式第一次 spawn（无 session 记录）后
-#   把返回的 judge_session 持久化到 ${SUPERVISOR_SESSION_FILE}（默认 .mypi/temp/
-#   supervisor-session），后续复用该 session 调 /api/judge/check {session}——监督者
+#   把返回的 steer_session 持久化到 ${SUPERVISOR_SESSION_FILE}（默认 .mypi/temp/
+#   supervisor-session），后续复用该 session 调 /api/steer/check {session}——监督者
 #   同一实例，kimi 历史累积监督标准，不并发（用户拍板单实例）。
 # 重启义务（软约束，务必遵守）：监督桥是短命 task（一轮轮询/一次检查）——主 agent
 #   处理完提醒后【必须重启监督桥】，否则失去监督（一轮提醒一轮监督 = 持续监督的实现）。
@@ -59,7 +59,7 @@ for arg in "$@"; do
   ARGS+=("${arg}")
 done
 
-# --- 轮询模式：多 task_id 定时轮询（plan 24：一个 judge 轮询多个执行者） ---
+# --- 轮询模式：多 task_id 定时轮询（plan 24：一个监督者（steer）轮询多个执行者） ---
 if [ "${MODE}" = "poll" ]; then
   TASK_LIST=("${ARGS[@]}")
   if [ "${#TASK_LIST[@]}" -eq 0 ]; then
@@ -133,7 +133,7 @@ process.stdin.on('end', () => {
   exit 0
 fi
 
-# --- 检查模式（--check）：POST /api/judge/check（监督者会话复用，plan 22 原始形态） ---
+# --- 检查模式（--check）：POST /api/steer/check（监督者会话复用，plan 22 原始形态；plan 25 从 judge 命名解耦——steer = 监督纠偏） ---
 # 会话复用：--check 参数 > env SUPERVISOR_SESSION > 会话文件（第一次 spawn 后记录）
 SESSION="${SESSION_ARG}"
 if [ -z "${SESSION}" ]; then
@@ -149,7 +149,7 @@ if [ -n "${SESSION}" ]; then
   BODY="{\"session\":\"${ESC}\"}"
 fi
 
-RES="$(curl -s -m 320 -X POST "${BASE_URL}/api/judge/check" -H 'Content-Type: application/json' -d "${BODY}" 2>/dev/null)"
+RES="$(curl -s -m 320 -X POST "${BASE_URL}/api/steer/check" -H 'Content-Type: application/json' -d "${BODY}" 2>/dev/null)"
 CURL_EXIT=$?
 if [ ${CURL_EXIT} -ne 0 ]; then
   # 超时（exit 28）≠ 连接失败：端点侧 subagent 300s 预算内未返回（监督会话可能卡住），
@@ -177,13 +177,13 @@ process.stdin.on('end', () => {
 });
 " 2>/dev/null)"
 
-# 会话复用：第一次 spawn（无 session 记录）→ 把 judge_session 持久化到文件（单实例，壳会话不堆积）
+# 会话复用：第一次 spawn（无 session 记录）→ 把 steer_session 持久化到文件（单实例，壳会话不堆积）
 if [ -z "${SESSION}" ]; then
   NEW_SESSION="$(printf '%s' "${RES}" | node -e "
 let d='';
 process.stdin.on('data', c => d += c);
 process.stdin.on('end', () => {
-  try { console.log(JSON.parse(d).data.judge_session || ''); }
+  try { console.log(JSON.parse(d).data.steer_session || ''); }
   catch { console.log(''); }
 });
 " 2>/dev/null)"

@@ -24,7 +24,7 @@
                          │    ├── GET /api/sessions（会话列表，client.list）│
                          │    ├── GET /api/sessions/{id}/events（历史事件，│
                          │    │   client.sessionEvents）                   │
-                         │    ├── POST /api/judge/check（监督端点，plan 22：│
+                         │    ├── POST /api/steer/check（监督端点，plan 22：│
                          │    │   监督者会话 + runSubagent 骨架 + 提醒）     │
                          │    │                                           │
                          │    ├── eventBuffer（环形 200，App 级）           │

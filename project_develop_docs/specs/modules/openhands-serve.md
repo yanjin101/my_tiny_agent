@@ -19,7 +19,7 @@
   - `GET /static/*` — 观测页静态托管（2026-08-10 D2 收编：观测页归本项目 serve；路径穿越防护 + SHELL_BASE_URL 注入）
   - `GET /api/sessions?limit=N` — 会话列表（观测面板消费层端点，client.list() 投影壳 conversations/search）
   - `GET /api/sessions/{id}/events?limit=N` — 会话历史事件（观测面板消费层端点，client.sessionEvents 投影壳 events/search）
-  - `POST /api/judge/check {task?, session?}` — 监督端点（subagent-bridge，plan 22：监督者 kimi 会话 + 任务书 + 提醒；详见 `specs/modules/subagent-bridge.md`）
+  - `POST /api/steer/check {task?, session?}` — 监督端点（subagent-bridge，plan 22：监督者 kimi 会话 + 任务书 + 提醒；plan 25 从 judge 命名解耦——steer = 监督纠偏；详见 `specs/modules/subagent-bridge.md`）
 - **命令面（9 命令，参考源一致）**：run / resume / pause / interrupt / abort / confirm / finish / cleanup / status
 - **命令分发 = 注册表**（`Record<string, CommandHandler>`，开闭原则：新增命令 = 注册表加一项，分发零改动）
 - **事件缓冲**：环形（最近 200 条）+ waiters 通知 + 看门狗混合触发（默认 30s 静默兜底，请求超时内 min(timeout, watchdog)）

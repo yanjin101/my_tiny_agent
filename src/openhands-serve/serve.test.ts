@@ -6,7 +6,7 @@
 //   3 事件推送通道：command run 后 events 长轮询返回 engine.state（缓冲增量）
 //   4 长轮询：无新事件等超时返回空；有事件即时返回
 //   5 看门狗混合触发：静默到阈值兜底返回；事件到达立即返回（不被延后）
-//   6 监督端点（plan 22 subagent-bridge）：POST /api/judge/check——mock sessionOps →
+//   6 监督端点（plan 22 subagent-bridge）：POST /api/steer/check——mock sessionOps →
 //     有提醒 {reminder} / 无提醒（无字段）/ session 复用（resume）/ 自定义任务书 /
 //     会话终态 error → ERR_SUBAGENT_BRIDGE_SESSION_ERROR / 复用陈旧旧结论不被当本次产出（🟡-2）
 //   7 监督桥 bash（plan 24 v2）：轮询模式（多 task_id 定时轮询 GET /api/subagent/{task_id}——
@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
-import { DEFAULT_SUPERVISOR_TASK, startServe, type ServeServer } from "./serve.ts";
+import { DEFAULT_STEER_TASK, startServe, type ServeServer } from "./serve.ts";
 import { Status } from "../openhands-client/index.ts";
 
 export async function run() {
@@ -47,8 +47,8 @@ export async function run() {
     let engineHandler: ((e: { type: string; at?: string }) => void) | null = null;
     let signalHandler: ((e: { type: string; at?: string }) => void) | null = null;
     const triggerEngine = (type: string) => engineHandler?.({ type, at: new Date().toISOString() });
-    /** 监督会话 mock（POST /api/judge/check 用——测试可配置输出/状态/抛错） */
-    const judgeMock = {
+    /** 监督会话 mock（POST /api/steer/check 用——测试可配置输出/状态/抛错） */
+    const steerMock = {
       finalResponse: "", // 本次产出（sendMessage 后轮询读）
       prevFinalResponse: "", // 复用路径历史旧结论（sendMessage 前读；默认空 = 无历史）
       status: "finished" as string,
@@ -121,34 +121,34 @@ export async function run() {
         calls.push(`sessionEvents:${JSON.stringify(opts ?? {})}`);
         return [{ kind: "ConversationStateUpdateEvent", key: "execution_status", value: { execution_status: "running" } }];
       },
-      // 监督会话直通（POST /api/judge/check 走 runSubagent——openhands-client 骨架，plan 22）
+      // 监督会话直通（POST /api/steer/check 走 runSubagent——openhands-client 骨架，plan 22）
       sessionOps: {
         newSession: async (opts?: { cwd?: string }) => {
           calls.push(`sessionOps.newSession:${JSON.stringify(opts ?? {})}`);
-          if (judgeMock.throwError) throw judgeMock.throwError;
-          return { sessionId: "judge-mock" };
+          if (steerMock.throwError) throw steerMock.throwError;
+          return { sessionId: "steer-mock" };
         },
         sendMessage: async (sid: string, content: string) => {
           // 任务书完整记录（新任务书含证据软约束 >50 字符——截断 50 会截断断言串，2026-08-10 plan 24）
           calls.push(`sessionOps.sendMessage:${sid}:${content.slice(0, 200)}`);
-          if (judgeMock.throwError) throw judgeMock.throwError;
-          judgeMock.sent = true;
+          if (steerMock.throwError) throw steerMock.throwError;
+          steerMock.sent = true;
           return { ok: true };
         },
         finalResponse: async () => {
           calls.push("sessionOps.finalResponse");
-          if (judgeMock.throwError) throw judgeMock.throwError;
+          if (steerMock.throwError) throw steerMock.throwError;
           // 🟡-2 mock 区分前后：sendMessage 前读 = 历史旧结论（prevOutput 基线），后读 = 本次产出
-          return { response: judgeMock.sent ? judgeMock.finalResponse : judgeMock.prevFinalResponse };
+          return { response: steerMock.sent ? steerMock.finalResponse : steerMock.prevFinalResponse };
         },
         status: async (sid: string) => {
           calls.push(`sessionOps.status:${sid}`);
-          if (judgeMock.throwError) throw judgeMock.throwError;
-          return { sessionId: sid, executionStatus: judgeMock.status, title: null };
+          if (steerMock.throwError) throw steerMock.throwError;
+          return { sessionId: sid, executionStatus: steerMock.status, title: null };
         },
       },
     };
-    return { client, calls, triggerEngine, judgeMock };
+    return { client, calls, triggerEngine, steerMock };
   };
 
   const makeServe = async (opts?: { watchdogMs?: number; staticDir?: string; shellBaseUrl?: string }) => {
@@ -350,29 +350,29 @@ export async function run() {
   });
 
   // ---------------------------------------------------------------------------
-  // 监督端点（plan 22 subagent-bridge：POST /api/judge/check）
-  // mock sessionOps（judgeMock）→ 有/无提醒 + session 复用 + 自定义任务书 + 终态 error
+  // 监督端点（plan 22 subagent-bridge：POST /api/steer/check）
+  // mock sessionOps（steerMock）→ 有/无提醒 + session 复用 + 自定义任务书 + 终态 error
   // ---------------------------------------------------------------------------
 
-  const postJudgeCheck = (baseUrl: string, body: Record<string, unknown>) =>
-    fetch(`${baseUrl}/api/judge/check`, {
+  const postSteerCheck = (baseUrl: string, body: Record<string, unknown>) =>
+    fetch(`${baseUrl}/api/steer/check`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 
-  test("监督端点：有提醒 → {reminder, judge_session}（spawn + 默认任务书 + 轮询 + 提醒解析）", async () => {
-    const { serve, calls, judgeMock } = await makeServe();
-    judgeMock.finalResponse = "检测到越界：未遵守 self-discipline 纪律";
-    const res = await postJudgeCheck(serve.baseUrl, {});
+  test("监督端点：有提醒 → {reminder, steer_session}（spawn + 默认任务书 + 轮询 + 提醒解析）", async () => {
+    const { serve, calls, steerMock } = await makeServe();
+    steerMock.finalResponse = "检测到越界：未遵守 self-discipline 纪律";
+    const res = await postSteerCheck(serve.baseUrl, {});
     assert.equal(res.status, 200);
-    const d = (await res.json()) as { ok: boolean; data: { reminder: string; judge_session: string } };
+    const d = (await res.json()) as { ok: boolean; data: { reminder: string; steer_session: string } };
     assert.equal(d.ok, true);
     assert.equal(d.data.reminder, "检测到越界：未遵守 self-discipline 纪律");
-    assert.equal(d.data.judge_session, "judge-mock");
+    assert.equal(d.data.steer_session, "steer-mock");
     assert.ok(calls.some((c) => c.startsWith("sessionOps.newSession")), "无 session → spawn 监督者会话");
     assert.ok(
-      calls.some((c) => c.startsWith(`sessionOps.sendMessage:judge-mock:${DEFAULT_SUPERVISOR_TASK}`)),
+      calls.some((c) => c.startsWith(`sessionOps.sendMessage:steer-mock:${DEFAULT_STEER_TASK}`)),
       "默认监督任务书注入",
     );
     assert.ok(calls.some((c) => c.startsWith("sessionOps.status")), "轮询结论到 finished");
@@ -380,48 +380,48 @@ export async function run() {
   });
 
   test("监督端点：无提醒（空输出）→ 无 reminder 字段（不打扰）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.finalResponse = "";
-    const res = await postJudgeCheck(serve.baseUrl, {});
+    const { serve, steerMock } = await makeServe();
+    steerMock.finalResponse = "";
+    const res = await postSteerCheck(serve.baseUrl, {});
     assert.equal(res.status, 200);
-    const d = (await res.json()) as { ok: boolean; data: { judge_session: string } };
+    const d = (await res.json()) as { ok: boolean; data: { steer_session: string } };
     assert.equal(d.ok, true);
     assert.ok(!("reminder" in d.data), "空输出 = 无提醒（不返回 reminder 字段）");
-    assert.equal(d.data.judge_session, "judge-mock");
+    assert.equal(d.data.steer_session, "steer-mock");
     await serve.close();
   });
 
   test("监督端点：session 复用（resume——无 newSession，任务书发到指定会话）", async () => {
-    const { serve, calls, judgeMock } = await makeServe();
-    judgeMock.finalResponse = "提醒：注意行为边界";
-    const res = await postJudgeCheck(serve.baseUrl, { session: "judge-1" });
+    const { serve, calls, steerMock } = await makeServe();
+    steerMock.finalResponse = "提醒：注意行为边界";
+    const res = await postSteerCheck(serve.baseUrl, { session: "steer-1" });
     assert.equal(res.status, 200);
-    const d = (await res.json()) as { ok: boolean; data: { judge_session: string } };
+    const d = (await res.json()) as { ok: boolean; data: { steer_session: string } };
     assert.equal(d.ok, true);
-    assert.equal(d.data.judge_session, "judge-1");
+    assert.equal(d.data.steer_session, "steer-1");
     assert.ok(!calls.some((c) => c.startsWith("sessionOps.newSession")), "复用不 spawn");
-    assert.ok(calls.some((c) => c.startsWith("sessionOps.sendMessage:judge-1:")), "任务书发到复用会话");
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.sendMessage:steer-1:")), "任务书发到复用会话");
     await serve.close();
   });
 
   test("监督端点：复用会话陈旧旧结论不被当本次产出（🟡-2：prevFinalResponse ≠ finalResponse → 返回新产出）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.prevFinalResponse = "上次的旧提醒（历史结论）";
-    judgeMock.finalResponse = "本次新提醒";
-    const res = await postJudgeCheck(serve.baseUrl, { session: "judge-1" });
+    const { serve, steerMock } = await makeServe();
+    steerMock.prevFinalResponse = "上次的旧提醒（历史结论）";
+    steerMock.finalResponse = "本次新提醒";
+    const res = await postSteerCheck(serve.baseUrl, { session: "steer-1" });
     assert.equal(res.status, 200);
-    const d = (await res.json()) as { ok: boolean; data: { reminder: string; judge_session: string } };
+    const d = (await res.json()) as { ok: boolean; data: { reminder: string; steer_session: string } };
     assert.equal(d.ok, true);
     assert.equal(d.data.reminder, "本次新提醒", "返回本次产出，不是 sendMessage 前读到的历史旧结论");
-    assert.equal(d.data.judge_session, "judge-1");
+    assert.equal(d.data.steer_session, "steer-1");
     await serve.close();
   });
 
   test("监督端点：自定义任务书（body.task 覆盖默认）", async () => {
-    const { serve, calls, judgeMock } = await makeServe();
-    judgeMock.finalResponse = "x";
+    const { serve, calls, steerMock } = await makeServe();
+    steerMock.finalResponse = "x";
     const custom = "你是监督者。自定义任务书（检查行为边界）。";
-    await postJudgeCheck(serve.baseUrl, { task: custom });
+    await postSteerCheck(serve.baseUrl, { task: custom });
     const sendCall = calls.find((c) => c.startsWith("sessionOps.sendMessage:"));
     assert.ok(sendCall !== undefined, "任务书已发送");
     assert.ok(sendCall!.includes(custom), "自定义任务书内容透传");
@@ -429,9 +429,9 @@ export async function run() {
   });
 
   test("监督端点：会话终态 error → ERR_SUBAGENT_BRIDGE_SESSION_ERROR（提前返回不空等）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.status = "error";
-    const res = await postJudgeCheck(serve.baseUrl, {});
+    const { serve, steerMock } = await makeServe();
+    steerMock.status = "error";
+    const res = await postSteerCheck(serve.baseUrl, {});
     assert.equal(res.status, 400);
     const d = (await res.json()) as { ok: boolean; code: string; message: string };
     assert.equal(d.ok, false);
@@ -440,9 +440,23 @@ export async function run() {
     await serve.close();
   });
 
+  test("监督端点：旧路径 /api/judge/check 404（plan 25 验收标准 1——judge 词归还验证裁决，监督语义独立为 steer）", async () => {
+    const { serve } = await makeServe();
+    const res = await fetch(`${serve.baseUrl}/api/judge/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res.status, 404, "旧 judge 监督路径不再存在（防未来手滑加回别名）");
+    const d = (await res.json()) as { ok: boolean; code: string };
+    assert.equal(d.ok, false);
+    assert.equal(d.code, "ERR_OPENHANDS_SERVE_NOT_FOUND");
+    await serve.close();
+  });
+
   // ---------------------------------------------------------------------------
   // 异步 subagent 端点（plan 23 brain-subagent：POST /api/subagent/start + GET /api/subagent/{task_id}）
-  // mock sessionOps（judgeMock）→ start 即返 task_id / 查询 finished→output / running / error / 传输错误
+  // mock sessionOps（steerMock）→ start 即返 task_id / 查询 finished→output / running / error / 传输错误
   // ---------------------------------------------------------------------------
 
   const postSubagentStart = (baseUrl: string, body: Record<string, unknown>) =>
@@ -458,11 +472,11 @@ export async function run() {
     assert.equal(res.status, 200);
     const d = (await res.json()) as { ok: boolean; data: { task_id: string; session_id: string } };
     assert.equal(d.ok, true);
-    assert.equal(d.data.task_id, "judge-mock", "task_id = session_id（壳会话）");
-    assert.equal(d.data.session_id, "judge-mock");
+    assert.equal(d.data.task_id, "steer-mock", "task_id = session_id（壳会话）");
+    assert.equal(d.data.session_id, "steer-mock");
     assert.ok(calls.some((c) => c.startsWith("sessionOps.newSession")), "无 session → spawn");
     assert.ok(
-      calls.some((c) => c.startsWith("sessionOps.sendMessage:judge-mock:子验证")),
+      calls.some((c) => c.startsWith("sessionOps.sendMessage:steer-mock:子验证")),
       "任务书注入",
     );
     await serve.close();
@@ -470,12 +484,12 @@ export async function run() {
 
   test("subagent start：有 session → 复用（无 newSession），任务书发到指定会话", async () => {
     const { serve, calls } = await makeServe();
-    const res = await postSubagentStart(serve.baseUrl, { task: "任务书B", session: "judge-1" });
+    const res = await postSubagentStart(serve.baseUrl, { task: "任务书B", session: "steer-1" });
     assert.equal(res.status, 200);
     const d = (await res.json()) as { ok: boolean; data: { task_id: string } };
-    assert.equal(d.data.task_id, "judge-1", "复用会话 id 即 task_id");
+    assert.equal(d.data.task_id, "steer-1", "复用会话 id 即 task_id");
     assert.ok(!calls.some((c) => c.startsWith("sessionOps.newSession")), "复用不 spawn");
-    assert.ok(calls.some((c) => c.startsWith("sessionOps.sendMessage:judge-1:")), "任务书发到复用会话");
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.sendMessage:steer-1:")), "任务书发到复用会话");
     await serve.close();
   });
 
@@ -492,8 +506,8 @@ export async function run() {
   });
 
   test("subagent start：newSession 抛错 → ERR_SUBAGENT_BRIDGE_SPAWN（错误码原样透传）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.throwError = new Error("壳不可达");
+    const { serve, steerMock } = await makeServe();
+    steerMock.throwError = new Error("壳不可达");
     const res = await postSubagentStart(serve.baseUrl, { task: "x" });
     assert.equal(res.status, 400);
     const d = (await res.json()) as { ok: boolean; code: string; message: string };
@@ -503,10 +517,10 @@ export async function run() {
   });
 
   test("subagent start：sendMessage 抛错 → ERR_SUBAGENT_BRIDGE_SEND", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.throwError = new Error("任务书发送失败");
+    const { serve, steerMock } = await makeServe();
+    steerMock.throwError = new Error("任务书发送失败");
     // 复用路径（session 给）→ 跳过 newSession，throwError 只命中 sendMessage
-    const res = await postSubagentStart(serve.baseUrl, { task: "x", session: "judge-1" });
+    const res = await postSubagentStart(serve.baseUrl, { task: "x", session: "steer-1" });
     assert.equal(res.status, 400);
     const d = (await res.json()) as { ok: boolean; code: string };
     assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_SEND");
@@ -516,51 +530,51 @@ export async function run() {
   const getSubagent = (baseUrl: string, taskId: string) => fetch(`${baseUrl}/api/subagent/${taskId}`);
 
   test("subagent 查询：finished → {status:'finished', output}（finalResponse 读最终输出）", async () => {
-    const { serve, judgeMock, calls } = await makeServe();
-    judgeMock.status = "finished";
-    judgeMock.sent = true; // 模拟 sendMessage 已发（mock finalResponse 区分前后）
-    judgeMock.finalResponse = "验证结论：trace 证据一致";
-    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    const { serve, steerMock, calls } = await makeServe();
+    steerMock.status = "finished";
+    steerMock.sent = true; // 模拟 sendMessage 已发（mock finalResponse 区分前后）
+    steerMock.finalResponse = "验证结论：trace 证据一致";
+    const res = await getSubagent(serve.baseUrl, "steer-mock");
     assert.equal(res.status, 200);
     const d = (await res.json()) as { ok: boolean; data: { status: string; output?: string; session_id: string } };
     assert.equal(d.ok, true);
     assert.equal(d.data.status, "finished");
     assert.equal(d.data.output, "验证结论：trace 证据一致");
-    assert.equal(d.data.session_id, "judge-mock");
-    assert.ok(calls.some((c) => c === "sessionOps.status:judge-mock"), "查壳状态");
+    assert.equal(d.data.session_id, "steer-mock");
+    assert.ok(calls.some((c) => c === "sessionOps.status:steer-mock"), "查壳状态");
     assert.ok(calls.some((c) => c === "sessionOps.finalResponse"), "finalResponse 读输出");
     await serve.close();
   });
 
   test("subagent 查询：running（未完成）→ {status:'running'}（单次查询不传 timeout 立即返）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.status = "running";
+    const { serve, steerMock } = await makeServe();
+    steerMock.status = "running";
     const t0 = Date.now();
-    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    const res = await getSubagent(serve.baseUrl, "steer-mock");
     assert.ok(Date.now() - t0 < 500, `单次查询立即返回（实测 ${Date.now() - t0}ms）`);
     assert.equal(res.status, 200);
     const d = (await res.json()) as { ok: boolean; data: { status: string; session_id: string } };
     assert.equal(d.data.status, "running");
-    assert.equal(d.data.session_id, "judge-mock");
+    assert.equal(d.data.session_id, "steer-mock");
     assert.ok(!("output" in d.data), "running 无 output");
     await serve.close();
   });
 
   test("subagent 查询：终态非 finished（error）→ {status:'error'}（提前返回不空等）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.status = "error";
-    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    const { serve, steerMock } = await makeServe();
+    steerMock.status = "error";
+    const res = await getSubagent(serve.baseUrl, "steer-mock");
     assert.equal(res.status, 200);
     const d = (await res.json()) as { ok: boolean; data: { status: string; session_id: string } };
     assert.equal(d.data.status, "error");
-    assert.equal(d.data.session_id, "judge-mock");
+    assert.equal(d.data.session_id, "steer-mock");
     await serve.close();
   });
 
   test("subagent 查询：status 抛错 → 400 ERR_SUBAGENT_BRIDGE_TRANSPORT（查询路径传输错误）", async () => {
-    const { serve, judgeMock } = await makeServe();
-    judgeMock.throwError = new Error("壳查询失败");
-    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    const { serve, steerMock } = await makeServe();
+    steerMock.throwError = new Error("壳查询失败");
+    const res = await getSubagent(serve.baseUrl, "steer-mock");
     assert.equal(res.status, 400);
     const d = (await res.json()) as { ok: boolean; code: string };
     assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_TRANSPORT");
@@ -742,8 +756,8 @@ export async function run() {
     const { stdout } = await runBridge({
       args: ["--check"],
       respond: (url) =>
-        url.pathname === "/api/judge/check"
-          ? { status: 200, body: { ok: true, data: { reminder: "越界提醒", judge_session: "j1" } } }
+        url.pathname === "/api/steer/check"
+          ? { status: 200, body: { ok: true, data: { reminder: "越界提醒", steer_session: "j1" } } }
           : null,
     });
     assert.ok(stdout.includes("SUPERVISOR_REMINDER: 越界提醒"), "有提醒输出提醒文本");
@@ -754,8 +768,8 @@ export async function run() {
     const { stdout } = await runBridge({
       args: ["--check"],
       respond: (url) =>
-        url.pathname === "/api/judge/check"
-          ? { status: 200, body: { ok: true, data: { judge_session: "j1" } } }
+        url.pathname === "/api/steer/check"
+          ? { status: 200, body: { ok: true, data: { steer_session: "j1" } } }
           : null,
     });
     assert.equal(stdout.trim(), "", "无提醒空输出");
@@ -765,7 +779,7 @@ export async function run() {
     const { stdout } = await runBridge({
       args: ["--check"],
       respond: (url) =>
-        url.pathname === "/api/judge/check"
+        url.pathname === "/api/steer/check"
           ? { status: 400, body: { ok: false, code: "ERR_SUBAGENT_BRIDGE_TIMEOUT", message: "监督会话超时" } }
           : null,
     });
@@ -776,19 +790,19 @@ export async function run() {
   test("监督桥 bash 检查（--check）：会话复用——第一次 spawn 记录 session 文件，后续复用 body.session", async () => {
     const sessionFile = join(mkdtempSync(join(tmpdir(), "bridge-session-")), "supervisor-session");
     const respond = (url: URL) =>
-      url.pathname === "/api/judge/check"
-        ? { status: 200, body: { ok: true, data: { judge_session: "judge-1" } } }
+      url.pathname === "/api/steer/check"
+        ? { status: 200, body: { ok: true, data: { steer_session: "steer-1" } } }
         : null;
-    // 第一次：无 session 记录 → spawn（body 无 session）+ 把 judge_session 写入会话文件
+    // 第一次：无 session 记录 → spawn（body 无 session）+ 把 steer_session 写入会话文件
     const first = await runBridge({ args: ["--check"], env: { SUPERVISOR_SESSION_FILE: sessionFile }, respond });
-    const firstPost = first.requests.find((r) => r.method === "POST" && r.path === "/api/judge/check");
-    assert.ok(firstPost !== undefined, "检查模式调 judge/check");
-    assert.ok(!firstPost!.body.includes("judge-1"), "第一次无 session 记录 → body 不带 session（spawn）");
-    // 第二次：会话文件已有 judge-1 → 复用（body.session 带 judge-1）
+    const firstPost = first.requests.find((r) => r.method === "POST" && r.path === "/api/steer/check");
+    assert.ok(firstPost !== undefined, "检查模式调 steer/check");
+    assert.ok(!firstPost!.body.includes("steer-1"), "第一次无 session 记录 → body 不带 session（spawn）");
+    // 第二次：会话文件已有 steer-1 → 复用（body.session 带 steer-1）
     const second = await runBridge({ args: ["--check"], env: { SUPERVISOR_SESSION_FILE: sessionFile }, respond });
-    const secondPost = second.requests.find((r) => r.method === "POST" && r.path === "/api/judge/check");
-    assert.ok(secondPost !== undefined, "检查模式调 judge/check");
-    assert.ok(secondPost!.body.includes('"session":"judge-1"'), "复用持久化 session（单实例，壳会话不堆积）");
+    const secondPost = second.requests.find((r) => r.method === "POST" && r.path === "/api/steer/check");
+    assert.ok(secondPost !== undefined, "检查模式调 steer/check");
+    assert.ok(secondPost!.body.includes('"session":"steer-1"'), "复用持久化 session（单实例，壳会话不堆积）");
   });
 
   // ---------------------------------------------------------------------------

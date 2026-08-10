@@ -43,7 +43,7 @@
   - notification 自动 `"turn"` 对 agent-server **隐形**（ACP 过滤事件）——大脑需显式上报结果；notification `"turn"` 期间外部 prompt 排队（大脑忙碌）
   - 外部 subagent（serve spawn 的 judge 实例）不在 kimi 引擎 task 体系——事件驱动须"大脑自己起 bash 等 serve 信号"
 - **坑 44/53**：大脑不 sleep+tail 阻塞旁观（用后台 bash + notification）；监督/委派判断权在大脑（bash 只传输）
-- serve 端点（/api/judge/check 同步 + /api/subagent/* 异步）复用 runSubagent 骨架；大脑 workspace 可达 serve（127.0.0.1:17892）+ trace（.mypi/traces/）
+- serve 端点（/api/steer/check 同步 + /api/subagent/* 异步）复用 runSubagent 骨架；大脑 workspace 可达 serve（127.0.0.1:17892）+ trace（.mypi/traces/）
 
 ## 核心决策（必填，防决策走偏）
 
@@ -52,7 +52,7 @@
 | subagent 本体 | **judge 实例**（壳 spawn 独立会话，agent-server 管控） | 用户："b虽然简单但是judge不是通用的 是临时的 这个临时的judge不受agent-server管控 也就看不到审批的过程"——kimi 原生 subagent 临时不受管控、审批不可见；judge 实例壳统一管理（生命周期+审批+事件流可观测） | 功能范围 1 / design |
 | 大脑入口 | **MCP 工具面**（subagent MCP server：subagent_start/subagent_status，带 task_id） | 用户 2026-08-10 拍板："大脑使用mcp版的带task id的"——大脑需要 task_id（= session_id，judge 由 agent-server 管理），MCP 结构化契约（schema + 返回 session_id）比 bash curl 清晰；复用本项目 http MCP 长驻模式 | 功能范围 1 / design |
 | 事件驱动 | **大脑原生 task**（后台 bash 等 serve 完成信号 → notification 注入大脑 loop） | 用户："我倾向原生task"；研究确认被管会话 Bash 后台 → notification 注入被管 loop 成立 | 功能范围 2/3 |
-| 完成信号载体 | serve **异步端点**（start 返回 task_id + GET 单次查询）+ **调用方 bash 定时轮询**（plan 24 推翻"有界挂起"——一个 judge 轮询多个执行者） | 用户："去掉超时挂起定时轮询比较好 因为这样后续可以一个judge judge多个agent执行者 轮询多个agent执行者 处理完一个agent 刚好另一个agent也执行了差不多了也要judge" | 功能范围 2 / plan 24 |
+| 完成信号载体 | serve **异步端点**（start 返回 task_id + GET 单次查询）+ **调用方 bash 定时轮询**（plan 24 推翻"有界挂起"——一个监督者（steer）轮询多个执行者） | 用户："去掉超时挂起定时轮询比较好 因为这样后续可以一个judge judge多个agent执行者 轮询多个agent执行者 处理完一个agent 刚好另一个agent也执行了差不多了也要judge" | 功能范围 2 / plan 24 |
 | 审批可观测 | judge 实例审批/事件流经壳可见（壳统一管理） | 用户选 A 的核心理由 | 功能范围 4 / design |
 
 ## 测试接缝（Seam，大功能必填）
@@ -71,7 +71,7 @@ POST /api/subagent/start
 GET /api/subagent/{task_id}
   resp: { ok: true, data: { status: "running"|"finished"|"error", output?: string, session_id: string } }
         # 单次查询立即返（plan 24 去挂起）：finished 即返 output；running/error 返状态。
-        # 等完成信号由调用方 bash **定时轮询**承担（一个 judge 轮询多个执行者——plan 24）；
+        # 等完成信号由调用方 bash **定时轮询**承担（一个监督者（steer）轮询多个执行者——plan 24）；
         # 本端点只提供"查状态/结果"快照，无挂起、无 timeout 参数。
 
 # subagent MCP server（大脑工具面，http 长驻 service 管理）
@@ -98,5 +98,5 @@ subagent_status { task_id: string } → { status, output? }（**单次查询不�
 ## 待办/开放问题
 
 - 大脑 workflow 的具体形态（skill 文档 vs 大脑 agent.md 纪律）——首个场景先文档化使用规范
-- ~~异步端点的任务存储（serve 内存 task 表？持久化？）~~ → **已定（plan 24）**：serve 不持后台任务（状态直查壳）；task 生命周期 = 壳会话（task_id = session_id）；**调用方 bash 定时轮询**（一个 judge 轮询多个执行者）
+- ~~异步端点的任务存储（serve 内存 task 表？持久化？）~~ → **已定（plan 24）**：serve 不持后台任务（状态直查壳）；task 生命周期 = 壳会话（task_id = session_id）；**调用方 bash 定时轮询**（一个监督者（steer）轮询多个执行者）
 - 大脑委派 subagent 的具体任务场景（子验证/子调研/并行检查）——首个场景先通用委派

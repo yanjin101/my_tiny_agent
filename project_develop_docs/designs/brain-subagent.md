@@ -16,7 +16,7 @@
 | subagent 本体 = judge 实例（壳管控） | serve 异步端点 spawn judge 实例（sessionOps 会话）——agent-server 统一管生命周期/审批/事件流 |
 | 大脑入口 = MCP 工具面（带 task_id） | subagent MCP server（http 长驻，service 管理——复用 screen-tools/brain-control 模式） |
 | 事件驱动 = 大脑原生 task | 大脑 Bash(run_in_background) 后台 bash **定时轮询**完成信号 → notification 注入大脑 loop（kimi 引擎，被管会话支持——研究取证 agent-76；plan 24 去超时挂起） |
-| 完成信号载体 = serve 异步端点 + 调用方定时轮询 | POST /api/subagent/start（快速返回 task_id）+ GET /api/subagent/{task_id}（**单次查询**——定时轮询由调用方 bash 承担，一个 judge 轮询多个执行者，plan 24） |
+| 完成信号载体 = serve 异步端点 + 调用方定时轮询 | POST /api/subagent/start（快速返回 task_id）+ GET /api/subagent/{task_id}（**单次查询**——定时轮询由调用方 bash 承担，一个监督者（steer）轮询多个执行者，plan 24） |
 | 审批可观测 | judge 实例是壳会话——request_permission/事件流经壳可见（既有能力，验证即可） |
 
 ## 2. 架构（大脑委派 subagent 全链路）
@@ -49,7 +49,7 @@ sequenceDiagram
 
 - **位置**：`src/openhands-serve/serve.ts` 新增
 - **`POST /api/subagent/start`**：`{ task, session? }` → spawn judge 实例（无 session → sessionOps.newSession；有 → 复用）→ 注入任务书（sendMessage）→ **立即返回** `{ task_id: session_id, session_id }`（已定：**状态直查壳**，serve 不持后台任务——无 App 级 task 表，无无主状态，符合 Scope 原语；start 只做"spawn + 注入任务书"后即返）
-- **`GET /api/subagent/{task_id}`**：**单次查询立即返**（plan 24 去挂起）——查壳会话状态（sessionOps.status）：finished → finalResponse 读 output 返回 `{status:"finished", output}`；未完成 → `{status:"running"}`；终态非 finished → `{status:"error"}`。无 timeout 参数、无挂起；**定时轮询由调用方 bash 承担**（一个 judge 轮询多个执行者——大脑后台 bash while 循环，plan 24）
+- **`GET /api/subagent/{task_id}`**：**单次查询立即返**（plan 24 去挂起）——查壳会话状态（sessionOps.status）：finished → finalResponse 读 output 返回 `{status:"finished", output}`；未完成 → `{status:"running"}`；终态非 finished → `{status:"error"}`。无 timeout 参数、无挂起；**定时轮询由调用方 bash 承担**（一个监督者（steer）轮询多个执行者——大脑后台 bash while 循环，plan 24）
 - **错误码**：复用 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TRANSPORT——runSubagent 已定义）
 
 ## 4. subagent MCP server（http 长驻，service 管理）

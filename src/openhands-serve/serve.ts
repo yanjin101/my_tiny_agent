@@ -4,7 +4,7 @@
 // CLI 临时，可共存。主 agent 经 HTTP 接入：
 //   MA→主：GET /api/events（Fact 增量长轮询——escalate→WAITING 的 engine.upgrade 落盘可读）
 //   主→MA：POST /api/command（决策矩阵命令，注册表分发）
-//   监督桥：POST /api/judge/check（subagent-bridge——监督者会话 + 任务书 + 提醒，plan 22）
+//   监督桥：POST /api/steer/check（subagent-bridge——监督者会话 + 任务书 + 提醒，plan 22；plan 25 从 judge 命名解耦——steer = 监督纠偏，judge 归还验证裁决）
 // 零新依赖：node:http。测试友好：port 0 随机 + clientFactory 注入。
 // 移植自参考源 openhand_service/serve.ts（参考源 = MYPI_REF），裁剪：
 // mcp-config（screen 外设未注册）/ allowPrefixes（审批在消费方判定层，适配层不持）。
@@ -21,19 +21,19 @@ import { Status } from "../openhands-client/index.ts";
 import type { OpenHandsClient, SessionOps, StateSnapshot } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
 import { TraceRecorder } from "../openhands-client/trace-recorder.ts";
-import type { BufferedEvent, CommandHandler, JudgeCheckRequest, ServeOptions, ServeServer, SubagentStartRequest, SubagentStatusData } from "./types.ts";
+import type { BufferedEvent, CommandHandler, ServeOptions, ServeServer, SteerCheckRequest, SubagentStartRequest, SubagentStatusData } from "./types.ts";
 
 export type { ServeOptions, ServeServer } from "./types.ts";
 
 /** 监督端点等 subagent 结论的有界超时（毫秒；runSubagent 默认同值——显式声明便于文档/测试对齐；
- *  仅 POST /api/judge/check 使用；GET /api/subagent/{task_id} 已去挂起（plan 24），不引用本值） */
+ *  仅 POST /api/steer/check 使用；GET /api/subagent/{task_id} 已去挂起（plan 24），不引用本值） */
 export const SUBAGENT_WAIT_TIMEOUT_MS = 300_000;
 
 /** 默认监督任务书（subagent-bridge spec：监督者会话 prompt——检查主 agent 行为越界；
  *  证据软约束（plan 24）：**serve 不注入证据，监督者自取**——任务书写明监督者有 trace
  *  工具（bash mytiny-trace / read .mypi/traces/），先检查主 agent 近期行为（trace/事件）
  *  作证据再判定是否越界；有则输出提醒文本，无则输出空；body.task 可覆盖） */
-export const DEFAULT_SUPERVISOR_TASK =
+export const DEFAULT_STEER_TASK =
   "你是监督者。你有 trace 工具（bash mytiny-trace / read .mypi/traces/），先检查主 agent 近期行为（trace/事件）作证据，再判定是否越界——有则输出提醒文本，无则输出空。";
 
 /** 监督结论解析（提醒语义，消费方判定——spec：输出空/无内容 = 无提醒）：trim 后空 → undefined（无提醒） */
@@ -49,7 +49,7 @@ export function parseReminder(output: string): string | undefined {
 // 空状态（查询无结果——会话刚 spawn 未就绪）视为非终态。骨架未导出白名单，
 // 本文件按同语义内联（两形态共享状态机枚举，不复制轮询逻辑——查询即返）。
 // plan 24：去超时有界挂起——本端点**单次查询立即返**，定时轮询由调用方
-// （监督桥 bash while 循环，一个 judge 轮询多个执行者）承担，端点不做挂起。
+// （监督桥 bash while 循环，一个监督者（steer）轮询多个执行者）承担，端点不做挂起。
 // ---------------------------------------------------------------------------
 
 /** 非终态白名单（对齐 run-subagent.ts NON_TERMINAL——8 态枚举中可恢复/进行中的状态） */
@@ -329,15 +329,16 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
       return;
     }
 
-    // POST /api/judge/check — 监督端点（subagent-bridge，plan 22）：监督者会话（spawn/resume）+
-    // 监督任务书（默认内置，body.task 可覆盖）+ 轮询结论 + 提醒解析。监督桥 bash 调本端点 →
-    // 有提醒输出 → 宿主 task 终止 → <notification> 注入主 agent loop（事件驱动，不轮询不阻塞）。
+    // POST /api/steer/check — 监督端点（subagent-bridge，plan 22；plan 25 从 judge 命名解耦——steer = 监督纠偏，
+    // judge 词归还验证裁决）：监督者会话（spawn/resume）+ 监督任务书（默认内置，body.task 可覆盖）+
+    // 轮询结论 + 提醒解析。监督桥 bash 调本端点 → 有提醒输出 → 宿主 task 终止 →
+    // <notification> 注入主 agent loop（事件驱动，不轮询不阻塞）。
     // 判定权在主 agent：本端点只组装提醒文本（输出空 = 无提醒），不阻断不判定。
-    if (method === "POST" && path === "/api/judge/check") {
-      // 💭-1 处置：body 用 JudgeCheckRequest 类型化（serve/types.ts 死类型复活——readBody 返回 Record 未引用）
-      const body = (await readBody(req)) as Partial<JudgeCheckRequest>;
+    if (method === "POST" && path === "/api/steer/check") {
+      // 💭-1 处置：body 用 SteerCheckRequest 类型化（serve/types.ts 死类型复活——readBody 返回 Record 未引用）
+      const body = (await readBody(req)) as Partial<SteerCheckRequest>;
       const task =
-        typeof body.task === "string" && body.task.trim().length > 0 ? body.task : DEFAULT_SUPERVISOR_TASK;
+        typeof body.task === "string" && body.task.trim().length > 0 ? body.task : DEFAULT_STEER_TASK;
       const session =
         typeof body.session === "string" && body.session.trim().length > 0 ? body.session : undefined;
       try {
@@ -351,7 +352,7 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
           ok: true,
           data: {
             ...(reminder !== undefined ? { reminder } : {}),
-            judge_session: sessionId,
+            steer_session: sessionId,
           },
         });
       } catch (e) {
@@ -366,7 +367,7 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
     }
 
     // POST /api/subagent/start — 异步 subagent 委派端点（brain-subagent，plan 23）：
-    // body {task, session?} → 无 session → newSession（spawn 壳管控 judge 实例）；有 → 复用 →
+    // body {task, session?} → 无 session → newSession（spawn 壳管控 subagent 实例）；有 → 复用 →
     // sendMessage 注入任务书 → **立即返回** {task_id: session_id, session_id}（后台跑由壳会话
     // 承担，serve 不持后台任务——状态直查壳，无 App 级 task 表，符合 Scope 原语）。
     // 错误码：复用 ERR_SUBAGENT_BRIDGE_SPAWN/SEND（runSubagent 已定义）；task 缺失是
@@ -464,7 +465,7 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
     // GET /api/subagent/{task_id} — 异步 subagent 查询端点（brain-subagent，plan 23；plan 24 去挂起）：
     // 查询接口（大脑的 bash / subagent_status 调用）：**单次查询立即返回**——finished 即返
     // finalResponse output；终态非 finished（error/stuck/deleting）→ error；未完成 → running。
-    // 定时轮询由调用方承担（监督桥 bash while 循环——plan 24：一个 judge 轮询多个执行者，
+    // 定时轮询由调用方承担（监督桥 bash while 循环——plan 24：一个监督者（steer）轮询多个执行者，
     // 处理完一个继续下一个），本端点不做有界挂起（timeout 参数已移除，无 300s 上限/空串校验）。
     // 错误码：查询路径 status()/finalResponse() 抛错 → ERR_SUBAGENT_BRIDGE_TRANSPORT。
     if (method === "GET" && path.startsWith("/api/subagent/")) {

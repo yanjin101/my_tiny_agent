@@ -19,7 +19,8 @@
 
 - 新增**命令** → `COMMANDS` Record 加一项（命令名 → handler，分发零改动——禁止 if/else 链）
 - 新增**观测端点** → serve.ts 路由（node:http 手写 path 匹配；消费层端点复用 client 公开方法，**不碰 transport 私有**）
-- 新增**subagent 端点** → serve.ts 路由（`/api/subagent/*`：start 即返 task_id=session_id / GET 查询**单次查询立即返**——plan 24 去挂起，复用 client.sessionOps 直通；定时轮询由调用方 bash 承担（监督桥 while 循环，一个 judge 轮询多个执行者），**端点不实现轮询逻辑**，plan 23 + plan 24）
+- 新增**subagent 端点** → serve.ts 路由（`/api/subagent/*`：start 即返 task_id=session_id / GET 查询**单次查询立即返**——plan 24 去挂起，复用 client.sessionOps 直通；定时轮询由调用方 bash 承担（监督桥 while 循环，一个监督者（steer）轮询多个执行者），**端点不实现轮询逻辑**，plan 23 + plan 24）
+- 监督端点（已定）→ `POST /api/steer/check`（plan 25 从 judge 命名解耦：**steer = 监督纠偏**（本端点 + 监督桥），**judge = 验证裁决**（openhands-cli judge 命令）——两语义拆开，serve.ts 路由复用 runSubagent 骨架）
 - 新增**静态资源** → `static/` 目录（观测页/未来资产；静态托管自动覆盖）
 - WS 通道**不做**（观测页直连壳，浏览器 WebSocket 不受 CORS 限制）——零新依赖（node:http）
 

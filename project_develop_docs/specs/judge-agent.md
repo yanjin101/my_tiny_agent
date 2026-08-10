@@ -77,16 +77,16 @@
 
 ## 成功标准
 
-- [ ] 大脑 session 执行完成（事件流 finished，已实测通）
-- [ ] judge session 可 spawn、可 resume（复用，kimi 历史累积）
-- [ ] judge 能读大脑会话事件流/trace（工具面）
-- [ ] 主 agent 手动触发 judge 后拿到 verdict（完成/缺什么 + 证据）
-- [ ] 防作弊：judge 判定基于工具证据，不信大脑结论自述
-- [ ] `npm run check` 通过
+- [x] 大脑 session 执行完成（事件流 finished，已实测通）
+- [x] judge session 可 spawn、可 resume（复用，kimi 历史累积）——plan 20 冒烟 spawn + 单测复用分支
+- [x] judge 能读大脑会话事件流/trace（工具面）——plan 20：事件流注入 + trace 分析注入
+- [x] 主 agent 手动触发 judge 后拿到 verdict（完成/缺什么 + 证据）——plan 20 真实冒烟 verdict pass
+- [x] 防作弊：judge 判定基于工具证据，不信大脑结论自述——冒烟 3 条事件流证据（finish 动作/observation/状态）
+- [x] `npm run check` 通过（--strict 全绿）
 
 ## 待办/开放问题
 
 - 大脑执行形态：官方 goal 循环（judge_llm 仍认证失败）vs session 驱动（sessionNew+prompt）——若用官方循环需解决 judge_llm key
-- judge 验证消息的模板（验收标准如何表达，让 judge 知道验证什么）
-- judge 工具面的具体实现（读事件流/trace 的工具：复用原项目 review.ts 还是新建）
+- ~~judge 验证消息的模板（验收标准如何表达，让 judge 知道验证什么）~~ → **已落地（plan 20）**：design §3 验证消息模板 + verdict JSON 结论模板（design §2，`openhands-cli judge` 内置）
+- ~~judge 工具面的具体实现（读事件流/trace 的工具：复用原项目 review.ts 还是新建）~~ → **已落地（plan 20）**：事件流注入 + trace 分析注入（mytiny-trace，替代 review.ts）
 - 自动化触发（watcher 订阅事件流 finished → 自动调 judge）列为后续

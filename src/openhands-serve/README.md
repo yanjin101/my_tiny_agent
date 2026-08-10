@@ -48,7 +48,13 @@ src/openhands-serve/
 - 无提醒 → 空输出 + exit 0
 - 错误 → `echo "SUPERVISOR_ERROR: <错误>"` + exit 0（bash 只做"信号 → notification"传输，不承担监督判断——坑 53）
 
-**🚨 重启义务（软约束，务必遵守）**：监督桥是**短命 task**（一轮一查）——主 agent **处理完提醒后必须重启监督桥**，否则失去监督（一轮提醒一轮监督）。重启义务已写入监督桥脚本头部注释。
+**🚨 重启义务（软约束，务必遵守，双落点）**：监督桥是**短命 task**（一轮一查）——主 agent **处理完提醒后必须重启监督桥**，否则失去监督（一轮提醒一轮监督 = 持续监督的实现）。重启义务两个落点：
+1. **启动时**：监督桥脚本头部注释 + 本节（主 agent 启动监督桥时看到）
+2. **处置后（notification 内容）**：监督桥脚本输出提醒时**附加重启提醒行**——"若可能继续犯错，请重新使用 **subagent CLI** 启动监督（监督不中断）"——主 agent 处置 notification 后看到，不会忘
+
+**重启措辞分别对应（不混写）**：
+- **主 agent 自律监督**（监督桥 = CLI 版 runSubagent）→ 重启用 **subagent CLI**（`openhands-cli judge` / 重新启动监督桥 bash）
+- **大脑侧监督**（MCP 版 runSubagent，subagent-mcp :8127）→ 重启用 **subagent MCP**（`subagent_start` 重新委派监督）
 
 ## 大脑 subagent 委派（brain-subagent）
 

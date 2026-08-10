@@ -9,8 +9,11 @@
 #   - 错误（端点失败/解析失败）→ 输出 "SUPERVISOR_ERROR: ..." + exit 0
 #   （bash 只做"信号 → notification"传输，不承担监督判断——判断权在主 agent，坑 53）
 # 重启义务（软约束，务必遵守）：监督桥是短命 task（一轮一查）——主 agent 处理完
-#   提醒后【必须重启本监督桥】，否则失去监督（一轮提醒一轮监督）。重启义务详见
-#   src/openhands-serve/README.md「监督桥（subagent-bridge）」节。
+#   提醒后【必须重启本监督桥】，否则失去监督（一轮提醒一轮监督 = 持续监督的实现）。
+#   本桥 = 主 agent 自律监督（CLI 版 runSubagent）——重启用 subagent CLI（重新启动本桥）；
+#   大脑侧监督重启对应 subagent MCP（subagent_start），措辞不混写。详见
+#   src/openhands-serve/README.md「监督桥（subagent-bridge）」节。输出提醒时附加重启提醒行
+#   （notification 内容——主 agent 处置后看到，不会忘）。
 # 环境：SERVE_BASE_URL（serve 监督端点地址，默认 http://127.0.0.1:17892）
 # 用法：主 agent run_command 后台启动：SERVE_BASE_URL=http://127.0.0.1:17892 bash <本脚本>
 # 超时预算（🔴-1 处置）：curl -m 对齐端点侧 subagent 超时（serve SUBAGENT_WAIT_TIMEOUT_MS=300s）
@@ -56,6 +59,10 @@ fi
 case "${PARSED}" in
   REMINDER\|*)
     echo "SUPERVISOR_REMINDER: ${PARSED#REMINDER|}"
+    # 重启提醒（notification 内容——主 agent 处置后看到，不会忘）：
+    # 监督桥 = 主 agent 自律监督（CLI 版 runSubagent）——重启对应 subagent CLI。
+    # 大脑侧监督（MCP 版）重启措辞不同（subagent MCP），见 serve README「监督桥」节——不混写。
+    echo "若可能继续犯错，请重新使用 subagent CLI 启动监督（监督不中断——处理完提醒后必须重启监督桥）"
     ;;
   ERROR\|*)
     echo "SUPERVISOR_ERROR: ${PARSED#ERROR|}"

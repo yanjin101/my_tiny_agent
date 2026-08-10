@@ -19,6 +19,24 @@
 | `built-in-cli/check/` | 可移植项目规范检查 CLI（`@mypi/check`，零外部依赖）——`npm run check` 强制项目规范 |
 | `src/` | agent 核心（Agent React Loop / 工具系统 / 会话与记忆 / hooks / TUI / 子 agent 运行时）+ OpenHands 消费层（src/openhands-client/），详见 `AGENTS.md` 结构树 |
 
+## AI-native 开发机制（2026-08-10 落地）
+
+本项目为 AI 开发设计了两层协作机制——**模块指南** + **开发委托**：
+
+**1. 模块 agent.md（进模块先读）**：每个 `src/{模块}/agent.md` 是模块 AI 开发指南（自包含：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 条 / 文档地图，≤60 行）——开发某模块前先读它，零上下文可上手。程序化强制：`agent-md-rules` check（行数/纪律/引用新鲜度）+ `requireAgentMd`（无 agent.md 的模块 check 直接拦）。
+
+**2. 子模块开发委托（主 agent 架构统筹 → coder subagent 独立实现）**：大模块/批量文档开发时，主 agent 后台开 coder subagent（prompt 先读目标模块 `agent.md` 注入知识），subagent 独立完成实现 + 测试 + 文档，主 agent 只收 SubagentResult 摘要 + 统一验证（verify + 对抗式审查）——**不占据主 agent 架构统筹的上下文**（实测 13 模块并行省 ~10x）。
+
+```mermaid
+flowchart LR
+    M[主 agent 架构统筹] -->|AgentSwarm 派发| S[coder subagent ×N]
+    S -->|先读| A[src/模块/agent.md 自包含指南]
+    S -->|独立实现 + 测试 + 文档| R[SubagentResult 摘要]
+    M -->|验收不降质量门| V[npm run verify + 对抗式审查]
+```
+
+> 详见 `AGENTS.md` 三种 md 文件本体论（README=外部认知 / agent.md=内部自我认知 / SKILL=方法论）+ `.agents/skills/develop-workflow/SKILL.md`「子模块开发委托」节。
+
 ## 参考源约定（旧项目）
 
 本项目从旧 mypi 项目迁移知识资产，并移植其 agent 核心接口；旧项目保留原样作**参考源**（历史决策、实现细节、耦合教训对照）。

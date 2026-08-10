@@ -1,7 +1,7 @@
 # agent.md: openhands-client（模块 AI 开发指南——进模块先读）
 
 > 创建日期: 2026-08-10 10:00
-> 场景: 本模块是 OpenHands 消费层核心骨架（适配层）——复用 OpenHands SDK 状态机，为消费方（serve/CLI/cu_*/e2e_*）提供统一命令面。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 场景: 本模块是 OpenHands 消费层核心骨架（适配层）——复用 OpenHands SDK 状态机，为消费方（serve/CLI/cu_*/e2e_*）提供统一命令面。给开发本模块的 AI：先读本文件，再读 spec 决策表。**本文件可被 coder subagent 加载用于开发委托**（见 README「AI-native 开发机制」）。
 > 关联 spec: `project_develop_docs/specs/modules/openhands-client.md`（决策表/Scope 原语——本文件引用不复制）
 > 关联 README: `src/openhands-client/README.md`（外部认知——API/用法）
 

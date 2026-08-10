@@ -50,6 +50,18 @@ Spec → Design → Plan → Implement → Review → Verify
 
 **与对抗式审查的区别**：委托是 Implement 阶段（可写，coder），审查是 Review 阶段（只读，explore）——两者不冲突，委托完必审。**主 agent 亲自开发的例外**（决策表第 5 行）必须在 plan 记录理由——"为什么这个模块必须主 agent 下场"显式化，防止"自己下场"成为默认。
 
+**③ 取证委托（开发/设计过程中的只读事实查证 → explore 子 agent）**：主 agent 需要"跨项目/跨模块事实"（外部项目源码语义、API 形态、wire 序列化、参考源对照、checker 规则）时，**委托 explore 子 agent 取证，主 agent 只消费结论**——不自己 Read/Grep 大段外部代码（上下文耗散 + 结论不聚焦；坑 68 教训：plan 19 主 agent 自己 grep 壳/kimi 源码取证 + 盲信审查断言）。
+
+| 场景 | 判定 | 依据 |
+|------|------|------|
+| 跨项目事实查证（外部项目源码/API/wire 形态——壳、kimi、参考源） | **必须委托 explore** | 外部代码量大，主 agent 自己读 = 上下文耗散；结论须可核（文件:行号 + 原文摘录） |
+| 跨模块事实查证（本仓库其他模块实现/接口/checker 规则，需追溯 >3 处） | 委托 explore | 单文件已知路径直接 Read（工具指南：已知路径直接 Read 不走 explore） |
+| 已知单文件细节核对（路径已知、单点确认） | 直接 Read | explore 派发开销 > 收益 |
+
+- explore 只读（无写权限），天然匹配取证性质；prompt 要求输出**结论 + 证据（文件:行号 + 原文摘录）**，主 agent 可核
+- 与对抗式审查的区别：审查复核"已完成改动"（Review 阶段，结果导向分级清单）；取证查"开发前/中事实"（Design/Implement 阶段，证据导向文件:行号）——同为 explore 只读，场景不同
+- 与委托的区别：委托 = coder 可写实现；取证 = explore 只读查证
+
 **每篇文档顶部必须有**（`doc-completeness` check 强制）：
 ```markdown
 > 创建日期: 2026-07-31 14:30

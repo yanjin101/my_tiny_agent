@@ -111,7 +111,8 @@ try {
     report("B2", "端口 8000 就绪", false, `fetch 失败: ${e instanceof Error ? e.message : String(e)}`);
   }
 } catch (e) {
-  report("B", "start 拉起壳", false, `serviceStart 失败: ${e instanceof Error ? e.message : String(e)}`);
+  const err = e as { message?: string; stderr?: string; status?: number };
+  report("B", "start 拉起壳", false, `serviceStart 失败: ${(err.message ?? "").slice(0, 200)} | stderr: ${JSON.stringify((err.stderr ?? "").slice(0, 300))} | status: ${err.status}`);
 }
 
 // ---- 判据 D：status 活性（start 后 running）----

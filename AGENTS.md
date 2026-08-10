@@ -280,6 +280,7 @@ hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
 - 项目规范检查（check CLI 用法/检查项/输出解析）→ `check` skill（自包含：用法不依赖本文件，见 `.agents/skills/check/`）
 - 端到端 goal 闭环观测纪律（主 agent 观测者：给 goal 后不介入执行，只观察+用户叫停才介入）→ `e2e-supervision` skill（**integration-test-workflow 模板的实例**）
 - 面向测试的通用开发方法论（预期行为→可验证判据→测试 workflow→自测试验证，防跑偏；e2e-supervision 是其一个实例）→ `integration-test-workflow` skill（模板）
+- 修 bug 通用方法论（复现→定位根因→最小修复→回归→防复发；紧接测试 workflow 之后）→ `bug-fix-workflow` skill（模板）
 
 ## Hooks 必载约束
 

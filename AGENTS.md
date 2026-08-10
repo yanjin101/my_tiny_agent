@@ -133,6 +133,7 @@ my_tiny_agent/
 │   ├── research/          技术调研（外部项目研究）
 │   ├── audits/            代码审查与质量审计
 │   ├── dev-workflows/     开发工作流定义
+│   ├── instance_workflow/   workflow 实例（任务级执行依据：develop/ 开发任务 + integration-test/ 测试判据，模板见 .agents/skills/ 对应 skill）
 │   └── devlogs/           开发踩坑记录
 ├── built-in-cli/           ← 内置 CLI 工具集（CLI Harness 标准）
 │   ├── check/              ← 可移植项目规范检查 CLI（@mypi/check 引擎，零外部依赖，从 mypi 迁移）

@@ -28,7 +28,7 @@ Spec → Design → Plan → Implement → Review → Verify
 | Review | 审查本次新增/修改代码（加载 `code-review` skill）+ 大任务开对抗式审查子 agent | AI 自主执行 | `code-review` skill + 本文档「对抗式审查」节 |
 | Verify | 测试通过 + 闭环验证 | AI 执行 | 本文档「闭环验证」节 |
 
-**Step 0：开发任务实例化（生成聚焦执行依据文件）**：开发任务开始（认领 plan / 用户给开发任务）时，**先生成当前任务的聚焦执行依据文件**到 `/tmp/coding_agent_workflow_log/{slug}-workflow.md`（用户拍板位置——执行依据不入库；**路径按工具语义：Write/Read 的 `/tmp` = 当前盘 `\tmp`，非 git bash 的 `%TEMP%`**，坑 76），内容：
+**Step 0：开发任务实例化（生成聚焦执行依据文件）**：开发任务开始（认领 plan / 用户给开发任务）时，**先生成当前任务的聚焦执行依据文件**到 `project_develop_docs/instance_workflow/develop/{slug}.md`（用户拍板位置——任务级执行依据，入库持久；`{slug}` 不带 workflow 后缀），内容：
 - 当前阶段 + 本阶段步骤（Spec/Design/Plan/Implement/Review/Verify 到哪了）
 - **本任务判据/验收要点**（从 plan 提炼的聚焦版——不用翻 27+ 个 plan）
 - **关键决策/上下文**（拍板原话/接口签名/坑——防长会话压缩丢失）

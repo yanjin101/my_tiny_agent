@@ -23,8 +23,7 @@ whenToUse: 开发需要面向测试验证的功能（集成测试/端到端/服�
 
 ### Step 0：实例化（模板 → 实例文件的显式行为）
 
-- **每次用本模板，必须先生成实例 workflow 文件**：保存到 `/tmp/coding_agent_workflow_log/{slug}-workflow.md`（用户拍板位置——执行依据，不入库）
-- **路径语义（工具为准，坑 76）**：实例文件由 Write/Read 工具读写——**工具的 `/tmp` = 当前盘根 `\tmp`**（如 `{当前盘}:\tmp`），与 git bash 的 `/tmp`（= `%TEMP%`）不一致；模板写 `/tmp/...` 时按**工具语义**（Write/Read），bash 检查用 `{当前盘}:/tmp/...` 或 `$TMP` 换算
+- **每次用本模板，必须先生成实例 workflow 文件**：保存到 `project_develop_docs/instance_workflow/integration-test/{slug}.md`（用户拍板位置——任务级执行依据，入库持久；`{slug}` 不带 workflow 后缀）
 - 实例文件内容：场景 + 判据表（预期行为 → 可验证判据）+ 自测试命令名 + 前置条件（环境事实/待确认项）
 - **依据文件执行**：实现/验收时对照实例文件的判据表，不凭记忆、不跳步——实例文件是执行契约
 - 实例文件生成后给用户确认判据表（需求契约），确认后才进入 Step 2

@@ -23,11 +23,11 @@
 
 ## 修复
 
-- 模板 Step 0 明确"路径按工具语义（Write/Read = 当前盘 \tmp）"，bash 检查用 `{当前盘}:/tmp` 或 `$TMP` 换算
-- 实例文件实际位置 = `{当前盘}:/tmp/coding_agent_workflow_log/`（工具读写为准）
+- 实例文件位置改入库：`project_develop_docs/instance_workflow/{type}/{slug}.md`（用户改拍板——/tmp 会清空 + 工具语义分歧，入库持久且项目内路径无分歧）
+- 模板 Step 0 同步：develop-workflow → `instance_workflow/develop/`；integration-test-workflow → `instance_workflow/integration-test/`
 
 ## 预防
 
-- 📖 **integration-test-workflow/develop-workflow Step 0**（已登记）：/tmp 按工具语义（Write/Read），bash 换算
-- 📖 **写 /tmp 路径时先确认工具语义**：工具路径与 bash 路径不一致是常态，落盘后用同语义工具校验（Write 后用 Read 而非 bash ls）
+- 📖 **integration-test-workflow/develop-workflow Step 0**（已登记）：实例文件存 `project_develop_docs/instance_workflow/{type}/`（项目内路径，无工具/bash 语义分歧）
+- 📖 **写 /tmp 路径前先确认工具语义**：Write/Read 的 `/tmp` = 当前盘 `\tmp`，bash 的 `/tmp` = `%TEMP%`——不一致是常态；落盘后用同语义工具校验（Write 后用 Read 而非 bash ls）
 - 案例：本坑留档

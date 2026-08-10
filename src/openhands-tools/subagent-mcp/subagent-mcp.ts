@@ -68,12 +68,11 @@ export const TOOLS = [
   {
     name: "subagent_status",
     description:
-      "查询 subagent 状态（run() 内单次查询，**不挂起**）：查壳会话 execution_status——finished → {status:'finished', output}（finalResponse 最终输出）；终态非 finished（error/stuck 等）→ {status:'error'}；未完成 → {status:'running'}。**等完成信号用后台 bash**（Bash(run_in_background=true) 等 notification；或 bash 内 curl serve GET /api/subagent/{task_id}?timeout=<ms> 有界挂起——kimi run bash 机制，不要自己轮询）。参数：task_id（subagent_start 返回，必填）、timeout（等待预算提示，毫秒——本工具单次查询不挂起）。返回 {status, output?, session_id}。",
+      "查询 subagent 状态（run() 内单次查询，**不挂起**）：查壳会话 execution_status——finished → {status:'finished', output}（finalResponse 最终输出）；终态非 finished（error/stuck 等）→ {status:'error'}；未完成 → {status:'running'}。**等完成信号用后台 bash**（Bash(run_in_background=true) 等 notification；或 bash 内 curl serve GET /api/subagent/{task_id} 单次查询 + while 循环定时轮询——一个 judge 轮询多个执行者，plan 24）。参数：task_id（subagent_start 返回，必填）。返回 {status, output?, session_id}。",
     inputSchema: {
       type: "object",
       properties: {
         task_id: { type: "string", description: "subagent_start 返回的 task_id（= session_id）" },
-        timeout: { type: "number", description: "等待预算提示（毫秒）——工具单次查询不挂起" },
       },
       required: ["task_id"],
     },

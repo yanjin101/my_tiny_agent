@@ -25,13 +25,16 @@ import type { BufferedEvent, CommandHandler, JudgeCheckRequest, ServeOptions, Se
 
 export type { ServeOptions, ServeServer } from "./types.ts";
 
-/** 监督端点等 subagent 结论的有界超时（毫秒；runSubagent 默认同值——显式声明便于文档/测试对齐） */
+/** 监督端点等 subagent 结论的有界超时（毫秒；runSubagent 默认同值——显式声明便于文档/测试对齐；
+ *  仅 POST /api/judge/check 使用；GET /api/subagent/{task_id} 已去挂起（plan 24），不引用本值） */
 export const SUBAGENT_WAIT_TIMEOUT_MS = 300_000;
 
-/** 默认监督任务书（subagent-bridge spec：监督者会话 prompt——检查主 agent 越界，有则提醒文本，无则空；
- *  具体越界边界后续迭代，首个场景通用化；body.task 可覆盖） */
+/** 默认监督任务书（subagent-bridge spec：监督者会话 prompt——检查主 agent 行为越界；
+ *  证据软约束（plan 24）：**serve 不注入证据，监督者自取**——任务书写明监督者有 trace
+ *  工具（bash mytiny-trace / read .mypi/traces/），先检查主 agent 近期行为（trace/事件）
+ *  作证据再判定是否越界；有则输出提醒文本，无则输出空；body.task 可覆盖） */
 export const DEFAULT_SUPERVISOR_TASK =
-  "你是监督者。检查主 agent 近期行为是否越界，有则输出提醒文本，无则输出空。";
+  "你是监督者。你有 trace 工具（bash mytiny-trace / read .mypi/traces/），先检查主 agent 近期行为（trace/事件）作证据，再判定是否越界——有则输出提醒文本，无则输出空。";
 
 /** 监督结论解析（提醒语义，消费方判定——spec：输出空/无内容 = 无提醒）：trim 后空 → undefined（无提醒） */
 export function parseReminder(output: string): string | undefined {
@@ -44,7 +47,9 @@ export function parseReminder(output: string): string | undefined {
 // 状态语义对齐 runSubagent 骨架（openhands-client/run-subagent.ts）：非终态白名单
 // （RUNNING/PAUSED/WAITING/IDLE）+ 终态非 finished（error/stuck/deleting）→ error；
 // 空状态（查询无结果——会话刚 spawn 未就绪）视为非终态。骨架未导出白名单，
-// 本文件按同语义内联（两形态共享状态机枚举，不复制轮询逻辑——查询即返/有界挂起）。
+// 本文件按同语义内联（两形态共享状态机枚举，不复制轮询逻辑——查询即返）。
+// plan 24：去超时有界挂起——本端点**单次查询立即返**，定时轮询由调用方
+// （监督桥 bash while 循环，一个 judge 轮询多个执行者）承担，端点不做挂起。
 // ---------------------------------------------------------------------------
 
 /** 非终态白名单（对齐 run-subagent.ts NON_TERMINAL——8 态枚举中可恢复/进行中的状态） */
@@ -55,58 +60,48 @@ const SUBAGENT_NON_TERMINAL: ReadonlySet<string> = new Set([
   Status.IDLE,
 ]);
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
 /**
  * 查询 subagent 会话状态（异步端点查询路径——start 即返后，大脑/bash 查状态/结果用）。
+ * **单次查询立即返回**（plan 24 去挂起：无 timeout 参数、无挂起循环——定时轮询由
+ * 调用方 bash 承担，一次查询一个状态快照）。
  * 状态映射：finished → finalResponse 读 output 返回 {status:"finished", output, session_id}；
  * 终态非 finished（error/stuck/deleting）→ {status:"error"}；未完成 → {status:"running"}。
- * timeoutMs > 0 → **有界挂起**（周期查壳，finished/终态即返；到期仍 running → running）——
- * 这是 HTTP 端点能力（bash 一次 curl 等完成信号），**不是调用方轮询逻辑**：
- * 等信号由 kimi run bash 机制承担（bash 退出 → notification 注入大脑 loop），本项目不实现轮询。
- * timeoutMs = 0 → 单次查询立即返回（调试/快速查状态）。
  * 传输错误（status()/finalResponse() 抛错）→ ERR_SUBAGENT_BRIDGE_TRANSPORT（复用骨架错误码）。
  */
 export async function querySubagent(
   sessionOps: SessionOps,
   taskId: string,
-  timeoutMs = 0,
 ): Promise<SubagentStatusData> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    let st;
+  let st;
+  try {
+    st = await sessionOps.status(taskId);
+  } catch (e) {
+    throw new SubagentBridgeError(
+      SUBAGENT_BRIDGE_ERROR_CODES.TRANSPORT,
+      `subagent 会话 ${taskId} 状态查询失败: ${e instanceof Error ? e.message : String(e)}`,
+      { sessionId: taskId },
+    );
+  }
+  const sts = st?.executionStatus ?? "";
+  if (sts === Status.FINISHED) {
+    let resp;
     try {
-      st = await sessionOps.status(taskId);
+      resp = await sessionOps.finalResponse(taskId);
     } catch (e) {
       throw new SubagentBridgeError(
         SUBAGENT_BRIDGE_ERROR_CODES.TRANSPORT,
-        `subagent 会话 ${taskId} 状态查询失败: ${e instanceof Error ? e.message : String(e)}`,
+        `subagent 会话 ${taskId} 读取最终输出失败: ${e instanceof Error ? e.message : String(e)}`,
         { sessionId: taskId },
       );
     }
-    const sts = st?.executionStatus ?? "";
-    if (sts === Status.FINISHED) {
-      let resp;
-      try {
-        resp = await sessionOps.finalResponse(taskId);
-      } catch (e) {
-        throw new SubagentBridgeError(
-          SUBAGENT_BRIDGE_ERROR_CODES.TRANSPORT,
-          `subagent 会话 ${taskId} 读取最终输出失败: ${e instanceof Error ? e.message : String(e)}`,
-          { sessionId: taskId },
-        );
-      }
-      return { status: "finished", output: resp.response, session_id: taskId };
-    }
-    // 终态非 finished（error/stuck/deleting）→ error，提前返回不空等满 timeout（对齐骨架语义）
-    if (sts !== "" && !SUBAGENT_NON_TERMINAL.has(sts)) {
-      return { status: "error", session_id: taskId };
-    }
-    // 未完成（非终态 / 空状态 = 会话未就绪）→ 挂起到 deadline；到期仍 running
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return { status: "running", session_id: taskId };
-    await sleep(Math.min(2000, remaining));
+    return { status: "finished", output: resp.response, session_id: taskId };
   }
+  // 终态非 finished（error/stuck/deleting）→ error，立即返回（对齐骨架语义）
+  if (sts !== "" && !SUBAGENT_NON_TERMINAL.has(sts)) {
+    return { status: "error", session_id: taskId };
+  }
+  // 未完成（非终态 / 空状态 = 会话未就绪）→ running
+  return { status: "running", session_id: taskId };
 }
 
 /** 静态文件 MIME（观测页托管——纯静态，无新依赖） */
@@ -466,12 +461,12 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
       }
     }
 
-    // GET /api/subagent/{task_id}?timeout=<ms> — 异步 subagent 查询端点（brain-subagent，plan 23）：
-    // 查询接口（大脑的 bash / subagent_status 调用）：finished 即返 output；running/error 返状态。
-    // timeout 可选：不传 → 单次查询立即返回；传 → **有界挂起**（HTTP 端点能力——bash 一次 curl
-    // 等完成信号；等信号由 kimi run bash 机制承担，本项目不实现调用方轮询逻辑）。
-    // 错误码：查询路径 status()/finalResponse() 抛错 → ERR_SUBAGENT_BRIDGE_TRANSPORT；
-    // timeout 参数非法（NaN/负/小数）→ 400 不静默降级（agent.md 纪律 4）。
+    // GET /api/subagent/{task_id} — 异步 subagent 查询端点（brain-subagent，plan 23；plan 24 去挂起）：
+    // 查询接口（大脑的 bash / subagent_status 调用）：**单次查询立即返回**——finished 即返
+    // finalResponse output；终态非 finished（error/stuck/deleting）→ error；未完成 → running。
+    // 定时轮询由调用方承担（监督桥 bash while 循环——plan 24：一个 judge 轮询多个执行者，
+    // 处理完一个继续下一个），本端点不做有界挂起（timeout 参数已移除，无 300s 上限/空串校验）。
+    // 错误码：查询路径 status()/finalResponse() 抛错 → ERR_SUBAGENT_BRIDGE_TRANSPORT。
     if (method === "GET" && path.startsWith("/api/subagent/")) {
       let taskId = "";
       try {
@@ -484,19 +479,8 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
         json(res, 404, { ok: false, code: "ERR_OPENHANDS_SERVE_NOT_FOUND", message: `no route: ${method} ${path}` });
         return;
       }
-      const rawTimeout = url.searchParams.get("timeout");
-      // 审查 🟡-3/💭-1：空串 → 400（不静默当 0）；有界上限 300_000（对齐 judge 预算，防挂起一天）
-      if (rawTimeout !== null && rawTimeout.trim().length === 0) {
-        json(res, 400, { ok: false, code: "ERR_OPENHANDS_SERVE_SUBAGENT_TIMEOUT", message: "timeout 空值非法" });
-        return;
-      }
-      const timeoutMs = rawTimeout === null ? 0 : Math.min(Number(rawTimeout), 300_000);
-      if (rawTimeout !== null && (!Number.isInteger(timeoutMs) || timeoutMs < 0)) {
-        json(res, 400, { ok: false, code: "ERR_OPENHANDS_SERVE_SUBAGENT_TIMEOUT", message: "timeout 必须是非负整数（毫秒，上限 300000）" });
-        return;
-      }
       try {
-        const data = await querySubagent(client.sessionOps, taskId, timeoutMs);
+        const data = await querySubagent(client.sessionOps, taskId);
         json(res, 200, { ok: true, data });
       } catch (e) {
         // querySubagent 已统一抛 ERR_SUBAGENT_BRIDGE_TRANSPORT；无 code 兜底同码

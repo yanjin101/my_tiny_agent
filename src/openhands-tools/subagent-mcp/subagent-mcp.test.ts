@@ -84,7 +84,7 @@ export async function run() {
     assert.ok(!(start.inputSchema.required as string[]).includes("session"), "session 可选");
     const status = TOOLS.find((t) => t.name === "subagent_status")!;
     assert.ok((status.inputSchema.required as string[]).includes("task_id"), "status 必填 task_id");
-    assert.ok((status.inputSchema.required as string[]).includes("timeout") === false, "timeout 可选");
+    assert.ok(!("timeout" in (status.inputSchema.properties ?? {})), "schema 无 timeout（plan 24 去挂起，对齐 {task_id} 契约）");
     for (const t of TOOLS) {
       assert.ok(t.description.length > 0, "工具描述非空");
     }

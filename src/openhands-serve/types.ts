@@ -71,9 +71,10 @@ export interface SubagentStartRequest {
   session?: string;
 }
 
-/** 异步 subagent 查询响应 data（GET /api/subagent/{task_id}——brain-subagent，plan 23） */
+/** 异步 subagent 查询响应 data（GET /api/subagent/{task_id}——brain-subagent，plan 23；
+ *  plan 24 去挂起：单次查询立即返，无 timeout 参数） */
 export interface SubagentStatusData {
-  /** 壳会话状态投影：finished（已产出最终输出）/ running（未完成，含挂起超时）/ error（终态非 finished） */
+  /** 壳会话状态投影：finished（已产出最终输出）/ running（未完成）/ error（终态非 finished） */
   status: "running" | "finished" | "error";
   /** finished 时 subagent 最终输出（finalResponse.response——消费方解析语义） */
   output?: string;

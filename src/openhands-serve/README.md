@@ -4,7 +4,7 @@
 
 ## 是什么
 
-openhands-client 的**第二个消费方**（与 CLI 互补：CLI 临时命令即用即走，serve 常驻持续事件订阅 + 长轮询可观测性端点）。端点：`GET /api/status`（快照无副作用）/ `GET /api/events`（事件长轮询，环形缓冲 200 + 看门狗混合触发）/ `POST /api/command`（决策矩阵命令注册表分发）/ `POST /api/judge/check`（监督端点，subagent-bridge——监督者会话 + 任务书 + 提醒，plan 22）/ `POST /api/subagent/start` + `GET /api/subagent/{task_id}`（异步 subagent 委派端点，brain-subagent——spawn/复用 judge 实例 + 任务书即返 task_id / 查询状态·结果，plan 23）/ `GET /static/*`（观测页托管，D2 收编）/ `GET /api/sessions` + `GET /api/sessions/{id}/events`（观测面板消费层端点，投影壳 conversations API）。**纯适配层消费**（不做业务判定：无审批，无 trace 落盘；监督端点只组装提醒文本，判定权在主 agent；subagent 端点只做"spawn + 注入任务书 + 查状态"，任务执行/判定在壳会话与大脑）。**不是 LLM agent / 不是壳 / 不是小脑**。
+openhands-client 的**第二个消费方**（与 CLI 互补：CLI 临时命令即用即走，serve 常驻持续事件订阅 + 长轮询可观测性端点）。端点：`GET /api/status`（快照无副作用）/ `GET /api/events`（事件长轮询，环形缓冲 200 + 看门狗混合触发）/ `POST /api/command`（决策矩阵命令注册表分发）/ `POST /api/judge/check`（监督端点，subagent-bridge——监督者会话 + 任务书 + 提醒，plan 22）/ `POST /api/subagent/start` + `GET /api/subagent/{task_id}`（异步 subagent 委派端点，brain-subagent——spawn/复用 judge 实例 + 任务书即返 task_id / 查询状态·结果，**单次查询立即返**——plan 24 去挂起，定时轮询由调用方 bash 承担，plan 23/24）/ `GET /static/*`（观测页托管，D2 收编）/ `GET /api/sessions` + `GET /api/sessions/{id}/events`（观测面板消费层端点，投影壳 conversations API）。**纯适配层消费**（不做业务判定：无审批，无 trace 落盘；监督端点只组装提醒文本，判定权在主 agent；subagent 端点只做"spawn + 注入任务书 + 查状态"，任务执行/判定在壳会话与大脑）。**不是 LLM agent / 不是壳 / 不是小脑**。
 
 **定位（2026-08-08 spec 拍板 + 2026-08-10 观测页收编）**：
 - 命令分发 = **注册表**（`Record<string, CommandHandler>`，开闭原则：新增命令只加一项，分发零改动）
@@ -22,31 +22,40 @@ src/openhands-serve/
 ├── serve.ts       ← startServe（HTTP 端点 + 事件缓冲环形 200 + waiters + 看门狗 + COMMANDS 9 命令 + 静态托管 + sessions/events 消费层端点 + 监督端点 + 异步 subagent 端点）
 ├── scripts/       ← 监督桥 bash（supervisor-bridge.sh：调监督端点 → 信号输出退出，plan 22）
 ├── static/        ← brain-dashboard.html（观测页，收编自壳静态目录，2026-08-10）
-└── serve.test.ts  ← mock clientFactory + 真实 HTTP（port 0）+ fetch 断言（32 个 test：原 19 + 异步 subagent 端点 13）
+└── serve.test.ts  ← mock clientFactory + 真实 HTTP（port 0）+ fetch 断言（33 个 test：原 19 + 异步 subagent 端点 + 监督桥 v2 轮询/检查/会话复用）
 ```
 
 ## 核心 API
 
 - `startServe(options)` —— 返回 `Promise<ServeServer>`（`{baseUrl, getClient, close}`）；起 HTTP 常驻端点
 - `ServeOptions` —— `{stateDir, projectRoot?, staticDir?（默认 src/openhands-serve/static）, shellBaseUrl?（env SHELL_BASE_URL 兜底 127.0.0.1:8000）, port?（默认 17892）, host?（默认 127.0.0.1）, workflowRef?, clientFactory?, eventTimeoutMs?（默认 10s）, watchdogMs?（默认 30s）, log?}`
-- 端点 —— `GET /api/status` / `GET /api/events?after=<seq>&timeout=<ms>` / `POST /api/command {name, args}` / `POST /api/judge/check {task?, session?}`（监督端点） / `POST /api/subagent/start {task, session?}` + `GET /api/subagent/{task_id}?timeout=<ms>`（异步 subagent 委派端点，plan 23） / `GET /static/*`（观测页托管 + SHELL_BASE_URL 注入） / `GET /api/sessions`（会话列表，投影壳 conversations/search） / `GET /api/sessions/{id}/events`（历史事件，投影壳 events/search）
+- 端点 —— `GET /api/status` / `GET /api/events?after=<seq>&timeout=<ms>` / `POST /api/command {name, args}` / `POST /api/judge/check {task?, session?}`（监督端点） / `POST /api/subagent/start {task, session?}` + `GET /api/subagent/{task_id}`（异步 subagent 委派端点，plan 23；GET 单次查询立即返——plan 24 去挂起，定时轮询由调用方 bash 承担） / `GET /static/*`（观测页托管 + SHELL_BASE_URL 注入） / `GET /api/sessions`（会话列表，投影壳 conversations/search） / `GET /api/sessions/{id}/events`（历史事件，投影壳 events/search）
 - 命令面（9）—— run / resume / pause / interrupt / abort / confirm / finish / cleanup / status
-- 错误码 —— `ERR_OPENHANDS_SERVE_UNKNOWN_CMD` / `ERR_OPENHANDS_SERVE_NOT_FOUND` / `ERR_OPENHANDS_SERVE_COMMAND`（兜底；命令侧错误码原样透传）/ `ERR_OPENHANDS_SERVE_SESSIONS` / `ERR_OPENHANDS_SERVE_SESSION_EVENTS`（观测端点兜底）/ `ERR_OPENHANDS_SERVE_SUBAGENT_TASK` / `ERR_OPENHANDS_SERVE_SUBAGENT_TIMEOUT`（异步 subagent 端点参数校验）/ `ERR_SUBAGENT_BRIDGE_*`（监督端点 + 异步 subagent 端点，openhands-client 骨架错误码原样透传：SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT）/ `ERR_SUBAGENT_BRIDGE`（监督端点无 code 兜底——runSubagent 抛非 SubagentBridgeError 的未知错误时，2026-08-10 对抗式审查 💭-3）
+- 错误码 —— `ERR_OPENHANDS_SERVE_UNKNOWN_CMD` / `ERR_OPENHANDS_SERVE_NOT_FOUND` / `ERR_OPENHANDS_SERVE_COMMAND`（兜底；命令侧错误码原样透传）/ `ERR_OPENHANDS_SERVE_SESSIONS` / `ERR_OPENHANDS_SERVE_SESSION_EVENTS`（观测端点兜底）/ `ERR_OPENHANDS_SERVE_SUBAGENT_TASK`（异步 subagent 端点参数校验；timeout 校验码已随去挂起移除——plan 24）/ `ERR_SUBAGENT_BRIDGE_*`（监督端点 + 异步 subagent 端点，openhands-client 骨架错误码原样透传：SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT）/ `ERR_SUBAGENT_BRIDGE`（监督端点无 code 兜底——runSubagent 抛非 SubagentBridgeError 的未知错误时，2026-08-10 对抗式审查 💭-3）
 
 ## 监督桥（subagent-bridge）
 
-**通用 subagent 模块首个业务 = 主 agent 自律监督**（plan 22）：主 agent `run_command` 后台启动监督桥 bash（kimi 宿主 detached task）→ bash 调本 serve 监督端点 → 端点在 serve 内跑监督者 kimi 会话（spawn/resume + 监督任务书 + 轮询结论，复用 openhands-client `runSubagent` 骨架）→ 有提醒：bash 输出退出 → 宿主 `<notification>` 注入主 agent loop（**原生事件驱动**，主 agent 不轮询不阻塞）→ 主 agent 感知后消费判断（判定权在主 agent）→ **处理后重启监督桥**。
+**通用 subagent 模块首个业务 = 主 agent 自律监督**（plan 22，plan 24 演进）：主 agent `run_command` 后台启动监督桥 bash（kimi 宿主 detached task）→ bash 定时轮询/检查 → 有提醒输出退出 → 宿主 `<notification>` 注入主 agent loop（**原生事件驱动**，主 agent 不轮询不阻塞）→ 主 agent 感知后消费判断（判定权在主 agent）→ **处理后重启监督桥**。
+
+**plan 24 演进（2026-08-10 用户拍板）**：
+- **去超时定时轮询**：serve `GET /api/subagent/{task_id}` 去掉 timeout 有界挂起，改**单次查询立即返**——定时轮询由监督桥 bash 承担（while 循环 + sleep 间隔），支持**多 task_id**（一个 judge 轮询多个 agent 执行者，处理完一个继续下一个）
+- **监督者会话复用**：bash 持久化监督者 session_id（第一次 spawn 记录到 `.mypi/temp/supervisor-session`，后续复用——**单实例**，壳会话不堆积，kimi 历史累积监督标准）
+- **监督者证据软约束**：监督任务书写明"你有 trace 工具（bash mytiny-trace / read .mypi/traces/），先检查主 agent 近期行为（trace/事件）作证据，再判定是否越界"——**serve 不注入证据，监督者自取**
 
 **端点** `POST /api/judge/check`（body `{task?, session?}`）：
-- `task` = 监督任务书（默认内置："你是监督者。检查主 agent 近期行为是否越界，有则输出提醒文本，无则输出空。"——具体越界边界后续迭代，首个场景通用化）
+- `task` = 监督任务书（默认内置："你是监督者。你有 trace 工具（bash mytiny-trace / read .mypi/traces/），先检查主 agent 近期行为（trace/事件）作证据，再判定是否越界——有则输出提醒文本，无则输出空。"——证据软约束：监督者自取证据，serve 不注入）
 - `session` = 复用监督者会话（resume，kimi 历史累积监督标准；无 → 新 spawn）
 - 返回 `{ok: true, data: {reminder?, judge_session}}`——`reminder` 有 = 该提醒（文本）；无 = 不打扰
 - 错误：`{ok: false, code: ERR_SUBAGENT_BRIDGE_*, message}`（SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT——openhands-client 骨架错误码原样透传；无 code → 兜底 `ERR_SUBAGENT_BRIDGE`）
 
-**监督桥脚本** `scripts/supervisor-bridge.sh`（SERVE_BASE_URL env 注入，默认 `http://127.0.0.1:17892`）：
-- 有提醒 → `echo "SUPERVISOR_REMINDER: <提醒>"` + exit 0
-- 无提醒 → 空输出 + exit 0
-- 错误 → `echo "SUPERVISOR_ERROR: <错误>"` + exit 0（bash 只做"信号 → notification"传输，不承担监督判断——坑 53）
+**监督桥脚本** `scripts/supervisor-bridge.sh`（SERVE_BASE_URL env 注入，默认 `http://127.0.0.1:17892`），两种模式：
+- **轮询模式**（默认，plan 24 新能力）：`bash supervisor-bridge.sh <task_id> [...]`（或 `TASK_IDS="a b c"` env）——对每个 task_id 循环查询 `GET /api/subagent/{task_id}`（单次查询立即返）：
+  - `running` → sleep `POLL_INTERVAL`（默认 30s）后继续轮询
+  - `finished` + 输出非空 → `echo "SUPERVISOR_REMINDER: <task_id>: <output>"` + **重启提醒行**；空输出 → 不打扰
+  - `error` → `echo "SUPERVISOR_ERROR: <task_id>: <错误>"`
+  - 处理完一个继续下一个；全部完成 exit 0（bash 只做"信号 → notification"传输，不承担监督判断——坑 53）
+- **检查模式**（`--check [session_id]`，plan 22 原始形态保留）：调 `POST /api/judge/check` 一次等结论 → 有提醒 `SUPERVISOR_REMINDER` + 重启提醒行 / 无提醒空输出 / 错误 `SUPERVISOR_ERROR`
+- **会话复用（检查模式）**：第一次 spawn（无 session 记录）→ 返回的 `judge_session` 持久化到 `SUPERVISOR_SESSION_FILE`（默认 `.mypi/temp/supervisor-session`）→ 后续复用该 session 调 `/api/judge/check {session}`（env `SUPERVISOR_SESSION` / 文件 / `--check` 参数三路，单实例）
 
 **🚨 重启义务（软约束，务必遵守，双落点）**：监督桥是**短命 task**（一轮一查）——主 agent **处理完提醒后必须重启监督桥**，否则失去监督（一轮提醒一轮监督 = 持续监督的实现）。重启义务两个落点：
 1. **启动时**：监督桥脚本头部注释 + 本节（主 agent 启动监督桥时看到）
@@ -62,8 +71,8 @@ src/openhands-serve/
 
 **serve 异步端点**（大脑委派的通用 HTTP 入口——subagent MCP server 直连 openhands-client 不经本端点，本端点给 bash curl / 脚本用）：
 - `POST /api/subagent/start`（body `{task, session?}`）——无 session → newSession（spawn judge 实例）；有 → 复用 → sendMessage 注入任务书 → **立即返回** `{task_id: session_id, session_id}`（后台跑由壳会话承担，serve 不持后台任务——状态直查壳，无 App 级 task 表）
-- `GET /api/subagent/{task_id}?timeout=<ms>`——**查询接口**：finished → finalResponse 读 output 返回 `{status:"finished", output, session_id}`；终态非 finished → `{status:"error"}`；未完成 → `{status:"running"}`。`timeout` 可选：不传 = 单次查询立即返；传 = **有界挂起**（HTTP 端点能力——bash 一次 curl 等完成信号）。**本项目不实现调用方轮询/长轮询逻辑**——等信号由 kimi run bash 机制承担（bash 退出 → notification 注入大脑 loop）
-- 错误码：复用 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TRANSPORT——runSubagent 骨架已定义；查询路径 status/finalResponse 抛错 → TRANSPORT）；task/timeout 参数校验 → `ERR_OPENHANDS_SERVE_SUBAGENT_TASK` / `ERR_OPENHANDS_SERVE_SUBAGENT_TIMEOUT`
+- `GET /api/subagent/{task_id}`——**查询接口（单次查询立即返，plan 24 去挂起）**：finished → finalResponse 读 output 返回 `{status:"finished", output, session_id}`；终态非 finished → `{status:"error"}`；未完成 → `{status:"running"}`。**本端点不做有界挂起**（timeout 参数已移除）——定时轮询由调用方 bash 承担（监督桥 while 循环，一个 judge 轮询多个执行者；bash 退出 → notification 注入大脑 loop）
+- 错误码：复用 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TRANSPORT——runSubagent 骨架已定义；查询路径 status/finalResponse 抛错 → TRANSPORT）；task 参数校验 → `ERR_OPENHANDS_SERVE_SUBAGENT_TASK`（timeout 校验码随去挂起移除——plan 24）
 
 **大脑 workflow（使用规范）**：
 
@@ -72,8 +81,8 @@ src/openhands-serve/
   1. subagent_start {task: "<任务书>"} → {task_id, session_id}
      （MCP 工具面 subagent-mcp：直连 openhands-client sessionOps——spawn/复用 judge 实例 + 注入任务书即返）
   2. Bash(run_in_background=true) 起后台 bash 等完成信号（bash 内部 curl serve 查询接口
-     GET /api/subagent/{task_id}?timeout=<ms> / 等待是使用细节——kimi run bash 机制自带
-     "bash 退出 → notification 注入大脑 loop"——**不要自己轮询/长轮询**，坑 44/53）
+     GET /api/subagent/{task_id} 单次查询 + while 循环定时轮询——kimi run bash 机制自带
+     "bash 退出 → notification 注入大脑 loop"——**不要自己长轮询/挂起等待**，坑 44/53）
   3. 大脑感知 notification（原生 task）→ subagent_status 或处置结果 → 回传
      （notification turn 对 agent-server 隐形——大脑须显式回传结果，壳/主 agent 才能感知）
 ```

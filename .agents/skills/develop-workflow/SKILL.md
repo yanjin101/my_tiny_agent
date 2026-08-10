@@ -48,6 +48,16 @@ Spec → Design → Plan → Implement → Review → Verify
 2. **委托 coder subagent**：`Agent(run_in_background=true, subagent_type=coder)`，prompt 含：a) **先读 `src/{模块}/agent.md`**（任务书）；b) 任务描述（做什么 + 验收标准 + 不改动边界）；c) "实现 + 测试，**只改代码文件**（见下方边界条款）；**不修改 .md 文档**（README/AGENTS.md/spec/design/plan 等由主 agent 同步）"；d) 输出 SubagentResult（改动摘要 + 测试结果 + **文档改动需求清单**——需要同步的文档列给主 agent 处理）
 3. **主 agent 验收**（委托不降低质量门）：`npm run verify` + 抽查 agent.md 纪律逐条对照代码 + **核对 coder 改动文件类型**（git status 出现 .md 等非代码文件改动 → 处置：主 agent 接管文档或退回）+ 对抗式审查（Review 阶段，只读 explore）
 
+**⑤ 委托验收 git diff 检查（主 agent 软约束——高频习惯动作，坑 4）**：
+
+> **背景**：plan 变更范围漏文件 / spec 命令数过时（坑 4）根因 = 主 agent 没核对"实际改了哪些文件"。git diff 是确定性信息（改了啥一目了然），且是每次委托验收必做的动作——把它固化成主 agent 验收的第一步（组长审批组员代码改动的本能），一致性检查自然融入习惯链（用户拍板："利用 git diff 确定性信息机制写进 workflow，主 agent 每次验收 git diff 查修改范围 → 文档一致性检查和补齐"）。
+>
+> **验收第一步必做 `git diff --stat`（或 git status）**，然后对照：
+> 1. **改动范围 vs 任务书/plan 变更范围**：coder 改了任务书外的文件 → 问为什么（越权？遗漏？）；plan 变更范围缺实际改动文件 → **补进 plan**（plan 可复现性）
+> 2. **代码改动 vs 文档一致性**：改了命令/接口/工具/枚举 → 检查对应文档同步（spec 命令面、help --json、README、agent.md 纪律、模块结构树）——缺则**主 agent 补齐**（或记文档需求清单）
+> 3. **文档改动 vs 边界条款**：coder 改了 .md → 按④边界条款处置（主 agent 接管/退回）；主 agent 自己改文档后同样 git diff 自查一致性
+> 4. **检查结果进交付汇报**：git diff 结论（改了哪些文件/一致性处置）写进对话回复（交付纪律）——主 agent 汇报时习惯性带出"本次改动范围 + 一致性检查结果"
+
 **④ coder 委托边界条款（软约束——coder 只做 coding，不碰文档）**：
 
 > **背景**：kimi 原生 coder 天生被授权修改文档（工具集含 Write/Edit 无文件类型过滤 + 角色文本无"只改代码"边界，见 `research/2026-08-10-2200-kimi-coder-doc-modification.md`）——软约束是当前唯一手段（workspace 物理隔离不可行、权限 deny 影响 session 级，均不采用；根治方向 = 自研 agent runtime 做受控 subagent，见 `research/2026-08-10-2210-openhands-sdk-agent-runtime.md` roadmap）。

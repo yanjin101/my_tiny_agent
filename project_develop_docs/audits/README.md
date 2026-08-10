@@ -5,6 +5,13 @@
 记录对项目代码的系统性审计结果。审计是一次性的全量扫描，输出分级待修清单，并追踪修复进度。
 同时也记录每次实施后的 Postmortem（轻量反省）。
 
+## 文档规范（审查报告 / Postmortem 落盘）
+
+- **头部格式与所有项目文档一致**（doc-completeness 强制）：`> 创建日期:`（`YYYY-MM-DD HH:MM`）+ `> 场景:`——写"创建日期+场景"，**不要写"审查日期/复盘日期"**（坑 5：缺场景/格式错 → check error）
+- **模板**：复制 `audits/template.md`（审查报告 + Postmortem 双模板），删注释块填内容
+- **命名**：`{YYYY-MM-DD}-{slug}-review.md`（审查报告）/ `{YYYY-MM-DD}-postmortem-{slug}.md`（复盘）——同 plan 批次成对落盘（先审查后复盘）
+- **落盘后立即跑 check**（检查时机三连：写完文档立即 `npm run check`，不拖到 verify）
+
 ## 代码审查方法
 
 审查代码时，遵循以下 5 支柱框架，按优先级从高到低：

@@ -85,6 +85,10 @@ export async function run() {
         calls.push("cleanup");
         return { execution_status: Status.IDLE, session_id: null, workflow_ref: null, stage: null, escalation: null, updated_at: 1 };
       },
+      close: async () => {
+        // serve.close() 释放 transport 连接（2026-08-10 审查 🟡-2 补）
+        calls.push("close");
+      },
       status: () => {
         calls.push("status");
         return { execution_status: Status.IDLE, session_id: null, workflow_ref: null, stage: null, escalation: null, updated_at: 1 };

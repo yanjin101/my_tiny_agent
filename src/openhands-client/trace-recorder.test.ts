@@ -245,6 +245,58 @@ export async function run() {
     }
   });
 
+  test("结论卡片：finish → engine.output → subagent attrs.conclusion（HTML 结论卡片渲染源）", async () => {
+    const { client, transport, recorder, tracesDir } = setup();
+    try {
+      await client.run();
+      const sessionId = client.status().session_id;
+
+      // 小脑工具出错（errHits 计数）
+      transport.emit({
+        kind: "tool_call_start",
+        tool_call_id: "err-1",
+        tool_name: "ocr-read",
+      });
+      transport.emit({
+        kind: "tool_call_terminal",
+        tool_call_id: "err-1",
+        tool_name: "ocr-read",
+        status: "error",
+        raw_output: "read failed",
+      });
+      // 升级到 WAITING → finish 收尾（finish 要求 stuck/waiting；emit engine.output done + detail）
+      await client.escalate({ level: 2, reason: "需要人工确认", stage: "C" });
+      await client.finish("任务完成，达到预期目标");
+
+      const spans = readSpans(tracesDir, sessionId!);
+      const root = spans.find((s) => s.kind === "subagent");
+      assert.ok(root, "应有 subagent 根 span");
+      assert.equal(root!.attrs.conclusion, "done: 任务完成，达到预期目标", "conclusion 应来自 engine.output");
+      assert.equal(root!.attrs.errHits, 1, "errHits 应计数工具错误");
+      assert.equal(root!.status, "error", "有 errHits → 根 span 标 error");
+    } finally {
+      recorder.dispose();
+      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+    }
+  });
+
+  test("结论兜底：无 finish（cleanup 收尾）→ conclusion 非空兜底文案", async () => {
+    const { client, recorder, tracesDir } = setup();
+    try {
+      await client.run();
+      const sessionId = client.status().session_id;
+      await client.cleanup();
+
+      const spans = readSpans(tracesDir, sessionId!);
+      const root = spans.find((s) => s.kind === "subagent");
+      assert.ok(root, "应有 subagent 根 span");
+      assert.ok(typeof root!.attrs.conclusion === "string" && (root!.attrs.conclusion as string).length > 0, "结论卡片不应恒空（兜底文案）");
+    } finally {
+      recorder.dispose();
+      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+    }
+  });
+
   await Promise.all(tests);
   console.log(`  ✅ ${passed} passed, ${failed} failed`);
   if (failed > 0) {

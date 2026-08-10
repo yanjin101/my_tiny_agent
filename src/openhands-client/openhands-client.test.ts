@@ -24,7 +24,7 @@ import {
   StateMachineError,
   validateTransition,
 } from "./state-machine.ts";
-import { InMemoryTransport } from "./transport.ts";
+import { InMemoryTransport, type InMemoryTransportOptions } from "./transport.ts";
 import { Status, initialSnapshot } from "./types.ts";
 
 export async function run() {
@@ -49,7 +49,7 @@ export async function run() {
 
   const tmp = mkdtempSync(join(tmpdir(), "openhands-client-"));
   const dir = join(tmp, ".run");
-  const makeTransport = (opts?: { failSessionNew?: boolean }) => {
+  const makeTransport = (opts?: InMemoryTransportOptions) => {
     const t = new InMemoryTransport(opts);
     return t;
   };
@@ -201,6 +201,64 @@ export async function run() {
     assert.equal(second.session_id, firstId, "二次 run 复用同一会话 id");
     assert.equal(t.calls.filter((c) => c.startsWith("sessionNew:")).length, 1, "只新建一次（二次复用）");
     assert.ok(t.calls.some((c) => c.startsWith("sessionPrompt:") && c.includes(firstId!)), "复用走 sessionPrompt 到既有会话");
+  });
+
+  test("命令流：复用失败 → fallback sessionNew（会话失效不阻塞新 run）", async () => {
+    // failPromptOnCall=2：第 1 次 prompt（首次 run 新建后）成功；第 2 次 prompt（run2 复用既有会话）失败
+    const t = makeTransport({ failPromptOnCall: 2 });
+    const { client } = makeClient(t);
+    const first = await client.run();
+    assert.ok(first.session_id, "首次 run 分配 session_id");
+    const firstId = first.session_id;
+
+    client.resetTaskState(); // IDLE + 保留 session_id（复用前提）
+
+    // 二次 run：复用 sessionPrompt 失败（会话失效）→ fallback sessionNew + 成功 prompt
+    const second = await client.run();
+    assert.equal(second.execution_status, Status.RUNNING, "fallback 后进入 RUNNING");
+    assert.notEqual(second.session_id, firstId, "复用失败 → 新会话（不留在失效会话）");
+    assert.equal(t.calls.filter((c) => c.startsWith("sessionNew:")).length, 2, "fallback 新建第二次");
+  });
+
+  test("命令流：state_update(finished) 镜像 → RUNNING → FINISHED（client 级状态同步）", async () => {
+    const t = makeTransport();
+    const { client } = makeClient(t);
+    const first = await client.run();
+    assert.equal(client.status().execution_status, Status.RUNNING);
+    const firstId = first.session_id;
+
+    // 壳会话完成事件（agent-server 推送）→ client 状态机镜像
+    t.emit({ kind: "state_update", status: "finished" });
+    assert.equal(client.status().execution_status, Status.FINISHED, "镜像进 FINISHED");
+
+    // 下轮 run：FINISHED → resetTaskState（IDLE，保留 session）→ 复用同会话
+    const next = await client.run();
+    assert.equal(next.execution_status, Status.RUNNING);
+    assert.equal(next.session_id, firstId, "FINISHED 后 run 复用同一会话");
+    assert.equal(t.calls.filter((c) => c.startsWith("sessionNew:")).length, 1, "全程只新建一次（镜像 + 复用）");
+  });
+
+  test("命令流：resetTaskState 在 WAITING 态清空 session_id（防复用死锁——壳会话阻塞在确认点）", async () => {
+    const t = makeTransport();
+    const { client } = makeClient(t);
+    await client.run();
+    const firstId = client.status().session_id;
+    assert.ok(firstId, "run 后应有 session_id");
+
+    // escalate → WAITING（壳会话有挂起确认）
+    await client.escalate({ level: 2, reason: "需要人工确认", stage: "C" });
+    assert.equal(client.status().execution_status, Status.WAITING);
+
+    // WAITING 态 resetTaskState：任务归 IDLE，但 session_id 清空（防复用死锁）
+    const reset = client.resetTaskState();
+    assert.equal(reset.execution_status, Status.IDLE);
+    assert.equal(reset.session_id, null, "WAITING 态清空 session_id——复用会排到挂起确认之后死锁");
+
+    // 下轮 run：无 session_id → sessionNew（不复用阻塞会话）
+    const next = await client.run();
+    assert.ok(next.session_id, "新 run 有会话");
+    assert.notEqual(next.session_id, firstId, "不复用 WAITING 阻塞会话");
+    assert.equal(t.calls.filter((c) => c.startsWith("sessionNew:")).length, 2, "WAITING 后 run 新建会话");
   });
 
   test("命令流：非法状态命令报错（IDLE 不能 pause / abort）", async () => {

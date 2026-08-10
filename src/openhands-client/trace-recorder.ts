@@ -53,12 +53,20 @@ export class TraceRecorder {
   private readonly client: OpenHandsClient;
   private readonly dir: string;
   private readonly workflowVersion: string | undefined;
-  /** span 递增序号（进程内全局唯一，对齐 hook 的 spanSeq） */
+  /** span 递增序号（进程内唯一，前缀 = 进程启动随机段——防跨进程重启同文件 spanId 碰撞） */
   private spanSeq = 0;
+  /** 进程启动随机段：重启后前缀变化 → 同一 trace 文件内 spanId 不重复（消费端 Map<spanId> 去重防覆盖） */
+  private readonly spanRunPrefix = Math.random().toString(36).slice(2, 8);
   /** 当前 subagent 根 span（null = 无活动 run；一次 run 一个） */
   private subagent: TraceSpan | null = null;
   /** 进行中 tool span：tool_call_id → ctx（terminal 事件配对关闭） */
   private tools = new Map<string, ToolSpanCtx>();
+  /** 本次 run 的工具错误计数（isError terminal）——写 subagent attrs.errHits（HTML 结论卡片醒目） */
+  private errHits = 0;
+  /** engine.output 收尾结论（finish 命令）——写 subagent attrs.conclusion；null = 未捕获显式结论 */
+  private pendingConclusion: string | null = null;
+  /** 关根已调度（防重复调度——FINISHED + state_update 双事件只关一次） */
+  private closeScheduled = false;
   private unsubscribers: Array<() => void> = [];
 
   constructor(options: TraceRecorderOptions) {
@@ -69,10 +77,12 @@ export class TraceRecorder {
     this.unsubscribers.push(this.client.onSignal((ev) => this.onSignal(ev)));
   }
 
-  /** 注销订阅（serve close / 测试清理时调用） */
+  /** 注销订阅（serve close / 测试清理时调用）——先 flush 进行中 span（RUNNING 中 dispose 不丢已开 span） */
   dispose(): void {
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers = [];
+    // flush：进行中 subagent 根 + tool span 一并关闭（pending 落盘，防 RUNNING 中 close 整段丢失）
+    this.closeSubagent();
   }
 
   // -------------------------------------------------------------------------
@@ -88,7 +98,7 @@ export class TraceRecorder {
         case "engine.state_update":
           // 壳会话状态同步（D-T-4 透传，agent-server 的 execution_status）——大脑完成（finished）时关 subagent 根
           // （消费方状态镜像未落地，recorder 直接消费透传事件，不依赖 client 状态机同步）
-          if (String(ev.status) === "finished") this.closeSubagent();
+          if (String(ev.status) === "finished") this.scheduleCloseSubagent();
           break;
         case "engine.tool_call":
           this.onToolCallTerminal(ev);
@@ -96,7 +106,12 @@ export class TraceRecorder {
         case "engine.upgrade":
           this.onUpgrade(ev);
           break;
-        // engine.stage_report / engine.output：不落 span（subagent attrs 已含 stage/结果）
+        case "engine.output":
+          // 任务收尾结论（finish 命令）→ subagent attrs.conclusion（HTML 结论卡片渲染源）
+          this.pendingConclusion = `${ev.status}${ev.detail !== undefined ? `: ${ev.detail}` : ""}`;
+          break;
+        case "engine.stage_report":
+          // stage_report 不落 span（subagent attrs.stage 已含阶段）；无独立 span
       }
     } catch (e) {
       console.warn(`[trace-recorder] engine 事件处理失败: ${String(e)}`);
@@ -116,7 +131,7 @@ export class TraceRecorder {
     }
   }
 
-  /** engine.state：RUNNING 开 subagent 根；FINISHED/IDLE 关根 */
+  /** engine.state：RUNNING 开 subagent 根；FINISHED/IDLE 关根（延迟到同步块结束——finish 先 emit state 再 emit output，同步关会丢结论） */
   private onState(ev: EngineEvent & { type: "engine.state" }): void {
     if (ev.to === Status.RUNNING) {
       if (this.subagent === null) this.openSubagent();
@@ -124,8 +139,18 @@ export class TraceRecorder {
       return;
     }
     if (ev.to === Status.FINISHED || ev.to === Status.IDLE) {
-      this.closeSubagent();
+      this.scheduleCloseSubagent();
     }
+  }
+
+  /** 延迟关根：同一同步块内先收 engine.output（收尾结论），再关根落盘 */
+  private scheduleCloseSubagent(): void {
+    if (this.closeScheduled) return;
+    this.closeScheduled = true;
+    queueMicrotask(() => {
+      this.closeScheduled = false;
+      this.closeSubagent();
+    });
   }
 
   /** signal.tool_progress：无该 tool_call_id → 开 tool span（start）；已有 → progress 更新（幂等） */
@@ -145,17 +170,19 @@ export class TraceRecorder {
     const ctx = this.tools.get(ev.tool_call_id);
     const base: Record<string, unknown> = ctx?.span.attrs ?? {};
     const attrs: Record<string, unknown> = { ...base, toolName: ev.tool_name, ...terminalAttrs(ev) };
+    const isError = attrs.isError === true;
+    if (isError) this.errHits++; // 工具错误计数（结论卡片 errHits 醒目）
     if (ctx === undefined) {
       // 孤儿：无 start 的 terminal（如进程重启后半程事件）→ 补一个孤儿 tool span 落盘
       const span = this.openSpan("tool.exec", "tool", {
         parent: this.subagent?.spanId,
         attrs: { tool_call_id: ev.tool_call_id, ...attrs },
       });
-      this.closeSpan(span, { tool_call_id: ev.tool_call_id, ...attrs }, attrs.isError === true ? "error" : "ok");
+      this.closeSpan(span, { tool_call_id: ev.tool_call_id, ...attrs }, isError ? "error" : "ok");
       return;
     }
     this.tools.delete(ev.tool_call_id);
-    this.closeSpan(ctx.span, attrs, attrs.isError === true ? "error" : "ok");
+    this.closeSpan(ctx.span, attrs, isError ? "error" : "ok");
   }
 
   /** engine.upgrade：记录到 subagent attrs.upgrades[]（升级声明，决策载荷） */
@@ -184,6 +211,8 @@ export class TraceRecorder {
       toolCount: 0,
     };
     if (snap.stage !== null) attrs.stage = snap.stage;
+    this.errHits = 0; // 新 run 重置工具错误计数
+    this.pendingConclusion = null; // 新 run 重置结论
     this.subagent = this.openSpan("subagent.run", "subagent", { attrs });
   }
 
@@ -197,7 +226,12 @@ export class TraceRecorder {
     }
     this.tools.clear();
     const toolCount = span.attrs.toolCount as number;
-    this.closeSpan(span, { ...span.attrs, toolCount }, "ok");
+    const attrs: Record<string, unknown> = { ...span.attrs, toolCount };
+    // 结论卡片：engine.output 收尾结论；无显式结论 → 兜底（避免结论卡片恒空）
+    if (this.pendingConclusion !== null) attrs.conclusion = this.pendingConclusion;
+    else attrs.conclusion = "完成（无显式收尾结论——finish 命令未调用或结论缺失）";
+    if (this.errHits > 0) attrs.errHits = this.errHits;
+    this.closeSpan(span, attrs, this.errHits > 0 ? "error" : "ok");
   }
 
   // -------------------------------------------------------------------------
@@ -213,7 +247,7 @@ export class TraceRecorder {
     const snap = this.client.status();
     const span: TraceSpan = {
       traceId: traceIdFor(snap.session_id),
-      spanId: String(++this.spanSeq).padStart(4, "0"),
+      spanId: `${this.spanRunPrefix}-${String(++this.spanSeq).padStart(4, "0")}`,
       ...(opts.parent !== undefined ? { parentSpanId: opts.parent } : {}),
       name,
       kind,

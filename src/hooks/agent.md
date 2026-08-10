@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是 Hook 系统（observe-only 程序化事件订阅）——hook 绑定 AgentEvent，事件触发时执行 handler.mjs 做副作用观察，为 agent 运行时提供程序化观测。给开发本模块的 AI：先读本文件，再读 spec §约束（三条硬语义不可违背）。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/hooks.md`（约束/决策表/Scope 原语——本文件引用不复制）
 > 关联 README: `src/hooks/README.md`（外部认知——API/用法）
 

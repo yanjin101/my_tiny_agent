@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是 agent 主键的记忆架构——engram（经历概况）+ wire 流水线记忆（恢复重放）+ workspace（绑定维度）。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/memory.md`（决策表/存储模型——本文件引用不复制）
 > 关联 README: `src/memory/README.md`（外部认知——API/用法）
 

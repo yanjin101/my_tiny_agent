@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是终端交互层（纯展示层，零业务依赖）——基于 `@earendil-works/pi-tui` 渲染 Agent 事件（流式回答/思考折叠/工具记录/ctx 指示）。给开发本模块的 AI：先读本文件，再读 spec/README。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/tui.md`（模块规格：核心定义/接口/约束——本文件引用不复制）
 > 关联 README: `src/tui/README.md`（外部认知——交互/渲染流程）
 

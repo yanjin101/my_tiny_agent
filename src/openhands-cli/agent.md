@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: openhands-client 的首个消费方——主 agent（大脑）经命令行操控被管会话的控制面 CLI（CLI Harness 标准）。给开发本模块的 AI：先读本文件，再读 spec 决策表；纯适配层消费，不做业务判定。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/openhands-cli.md`（决策表/Scope 原语——本文件引用不复制）
 > 关联 README: `src/openhands-cli/README.md`（外部认知——API/用法）
 

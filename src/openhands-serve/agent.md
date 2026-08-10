@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:05
 > 场景: 本模块是大脑介入通道 HTTP 常驻端点（openhands-client 第二个消费方）——主 agent 经长轮询读事件、POST 命令操控、观测页托管。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/openhands-serve.md`（决策表/Scope 原语）
 > 关联 README: `src/openhands-serve/README.md`（外部认知）
 

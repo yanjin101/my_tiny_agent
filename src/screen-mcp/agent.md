@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是 screen 工具服务的引擎本体（自研 MCP server：GDI 截图 + Win32 FFI + v6 双通道 OCR + 自动放大 + 14 个 screen_* 工具），被消费层 src/screen-tools/ spawn 为 stdio MCP server。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/screen-mcp.md`（决策表/接口定义——本文件引用不复制）
 > 关联 README: `src/screen-mcp/README.md`（外部认知——API/用法）
 

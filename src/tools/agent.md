@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是工具系统框架——Tool 抽象（类型安全）+ ToolDyn 类型擦除 + ToolRegistry 注册表 + 内置工具集。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/tool-system-v2.md`（Tool/ToolDyn/流式/能力声明——本文件引用不复制）
 > 关联 README: `src/tools/README.md`（外部认知——API/用法）
 

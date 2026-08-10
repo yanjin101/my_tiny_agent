@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: openhands-client 第三个消费方（MCP 工具面形态）——大脑经 cu_* 控制小脑（brain-link，手写 stdio）+ 主 agent 经 e2e_* 观测闭环（e2e-mcp，官方 SDK）。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/openhands-tools.md`（决策表/Scope 原语——本文件引用不复制）
 > 关联 README: `src/openhands-tools/README.md`（外部认知——工具描述/API）
 

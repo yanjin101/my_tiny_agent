@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是跨模块复用的通用工具函数库（零业务依赖）——目前仅 getProjectRoot 项目根解析。给开发本模块的 AI：先读本文件，再按 README 约定新增 helper。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: 无独立 spec——见 README
 > 关联 README: src/helpers/README.md（外部认知——API/约定）
 

@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是上下文压缩（Full-Replace 纯 LLM 摘要）——Agent 上下文接近上限时把历史消息压缩成摘要写回。给开发本模块的 AI：先读本文件，再读 README 设计决策。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: 无独立 spec——设计决策见 `src/compaction/README.md` §设计决策 + research（文档地图）
 > 关联 README: `src/compaction/README.md`（外部认知——流程/设计决策）
 

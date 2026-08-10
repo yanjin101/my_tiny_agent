@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:10
 > 场景: 本模块是 OCR 感知引擎（双通道）——TS PaddleOCR（中文强）+ Python winrt 子进程（英文/系统小字准），IoU 匹配择优合并。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/ocr.md`（决策表/双通道边界）
 > 关联 README: `src/ocr/README.md`（外部认知）
 

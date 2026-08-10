@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-10 10:30
 > 场景: 本模块是 CLI Harness 契约层（可移植、零依赖）——定义 help --json/CLIResponse 契约 + scanner 自动发现注册 CLI，让任何遵循标准的 CLI 可被工具系统驱动。给开发本模块的 AI：先读本文件，再读 cli-harness-spec 标准。
+> 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: 无独立 spec——工具系统：`project_develop_docs/specs/modules/tool-system-v2.md`；CLI Harness 标准：`.agents/skills/develop-workflow/cli-harness-spec.md`
 > 关联 README: `src/cli-harness/README.md`（外部认知——接口规范/错误码/发现流程）
 

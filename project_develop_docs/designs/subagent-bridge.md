@@ -15,6 +15,9 @@
 |----------|------|
 | 事件驱动通道 = kimi 原生 task notification | 主 agent run_command 后台 bash（宿主 detached task）→ bash 退出（exit）→ 宿主 `notifyAgentTask` 注入 `<notification>` loop（agent-71 取证：taskService.ts:1104-1132，detached 任务终止触发） |
 | 监督节奏 = 主 agent 处理后重启监督桥 | CLI 说明写明重启义务（软约束）；一轮提醒一轮监督 |
+| 等信号方式 = **调用方定时轮询**（plan 24） | 监督桥 bash while 循环查询（多 task_id——一个 judge 轮询多个执行者）；serve GET 单次查询立即返（无挂起） |
+| 监督者会话 = **复用同一实例**（plan 24） | 检查模式 session 持久化（文件）→ 复用；单实例，壳会话不堆积 |
+| 监督者证据 = **软约束自取**（plan 24） | 监督任务书写"你有 trace 工具，检查主 agent 近期行为作证据再判定"；serve 不注入证据 |
 | judge 骨架泛化 | 抽取通用 subagent 调用骨架（sessionOps 会话直通 + 轮询 + 输出解析）——judge 命令 = 验证配置；监督端点 = 监督配置 |
 | 提醒形态 = 文本 | 端点返回 `{reminder?: string}`（文本），类似 check 提醒 |
 | 判断权 = 主 agent | judge 只提醒、bash 只传输、serve 端点只组装——判定在主 agent |
@@ -65,7 +68,7 @@ sequenceDiagram
   exit 0
   ```
 - **语义**：有提醒 → 输出提醒（task 输出进 notification，主 agent 从 notification/输出感知）；无提醒 → 空输出（主 agent 感知后无提醒继续）；错误 → 输出错误信息
-- **生命周期**：短命 task（启动 → 调用 → 退出），宿主 task 系统管理（终止自动 notification + 记录清理）——不驻留、不循环（坑 51/53：不承担监督判断、不无主驻留）
+- **生命周期**：短命 task（启动 → 轮询/检查 → 完成退出），宿主 task 系统管理（终止自动 notification + 记录清理）——不驻留（坑 51/53：不承担监督判断、不无主驻留）。**plan 24 演进**：轮询模式 = while 循环定时查询多 task_id（处理完一个继续下一个，全部完成 exit 0）；检查模式 = 一次 /api/judge/check + 会话复用（--check 参数 > env > 文件三路，单实例）
 
 ## 5. judge 骨架泛化（通用 subagent 调用）
 

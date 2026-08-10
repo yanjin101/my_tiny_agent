@@ -12,8 +12,8 @@
 
 ### 什么要做
 
-- **大脑入口（MCP 工具面）**：大脑会话 mcpServers 挂 **subagent MCP server**（http 长驻，service 管理——复用 screen-tools/brain-control 模式），工具 `subagent_start`（task → task_id=session_id）/ `subagent_status`（task_id → 状态/结果，**单次查询不挂起**；等完成信号走 serve GET 有界挂起——bash curl）——**带 task_id 的 MCP 版**（用户拍板大脑用它）
-- **serve 异步 subagent 端点**（MCP server 后端）：`POST /api/subagent/start {task, session?}` → 快速返回 `{task_id}`（= session_id，spawn judge 实例 + 注入任务书后台跑）+ `GET /api/subagent/{task_id}` → 查状态/结果（长轮询）
+- **大脑入口（MCP 工具面）**：大脑会话 mcpServers 挂 **subagent MCP server**（http 长驻，service 管理——复用 screen-tools/brain-control 模式），工具 `subagent_start`（task → task_id=session_id）/ `subagent_status`（task_id → 状态/结果，**单次查询不挂起**；等完成信号由大脑后台 bash **定时轮询**承担——plan 24 去超时挂起）——**带 task_id 的 MCP 版**（用户拍板大脑用它）
+- **serve 异步 subagent 端点**（MCP server 后端）：`POST /api/subagent/start {task, session?}` → 快速返回 `{task_id}`（= session_id，spawn judge 实例 + 注入任务书后台跑）+ `GET /api/subagent/{task_id}` → 查状态/结果（**单次查询立即返**——定时轮询由调用方 bash 承担，plan 24 去挂起）
 - **大脑 workflow**（使用规范）：MCP subagent_start → 拿 session_id → 起后台 bash 等完成信号 → notification 注入大脑 loop → 处置结果 → 回传
 - **审批可观测**：judge 实例是壳会话——其 request_permission/事件流经壳可见（壳统一管理，既有能力）
 
@@ -52,12 +52,12 @@
 | subagent 本体 | **judge 实例**（壳 spawn 独立会话，agent-server 管控） | 用户："b虽然简单但是judge不是通用的 是临时的 这个临时的judge不受agent-server管控 也就看不到审批的过程"——kimi 原生 subagent 临时不受管控、审批不可见；judge 实例壳统一管理（生命周期+审批+事件流可观测） | 功能范围 1 / design |
 | 大脑入口 | **MCP 工具面**（subagent MCP server：subagent_start/subagent_status，带 task_id） | 用户 2026-08-10 拍板："大脑使用mcp版的带task id的"——大脑需要 task_id（= session_id，judge 由 agent-server 管理），MCP 结构化契约（schema + 返回 session_id）比 bash curl 清晰；复用本项目 http MCP 长驻模式 | 功能范围 1 / design |
 | 事件驱动 | **大脑原生 task**（后台 bash 等 serve 完成信号 → notification 注入大脑 loop） | 用户："我倾向原生task"；研究确认被管会话 Bash 后台 → notification 注入被管 loop 成立 | 功能范围 2/3 |
-| 完成信号载体 | serve **异步端点**（start 返回 task_id + GET 查结果/长轮询完成信号） | 事件驱动需要"完成信号"可由大脑后台 bash 长轮询——serve 提供异步形态 | 功能范围 2 |
+| 完成信号载体 | serve **异步端点**（start 返回 task_id + GET 单次查询）+ **调用方 bash 定时轮询**（plan 24 推翻"有界挂起"——一个 judge 轮询多个执行者） | 用户："去掉超时挂起定时轮询比较好 因为这样后续可以一个judge judge多个agent执行者 轮询多个agent执行者 处理完一个agent 刚好另一个agent也执行了差不多了也要judge" | 功能范围 2 / plan 24 |
 | 审批可观测 | judge 实例审批/事件流经壳可见（壳统一管理） | 用户选 A 的核心理由 | 功能范围 4 / design |
 
 ## 测试接缝（Seam，大功能必填）
 
-- **接缝 1（serve 异步端点）**：在 serve `/api/subagent/start` + `/api/subagent/{id}` 上测试——mock sessionOps → 断言 start 返回 task_id、GET 返回状态/结果、完成信号长轮询
+- **接缝 1（serve 异步端点）**：在 serve `/api/subagent/start` + `/api/subagent/{id}` 上测试——mock sessionOps → 断言 start 返回 task_id、GET 单次查询返回状态/结果
 - **接缝 2（大脑 workflow）**：在"大脑侧 bash 流程"上测试——mock serve 端点 → 断言 spawn → 等信号 → notification 处置链路（脚本/文档级验证）
 
 ## 接口定义
@@ -68,15 +68,15 @@ POST /api/subagent/start
   body: { task: string, session?: string }   # 任务书（必填）/ 复用会话（可选）
   resp: { ok: true, data: { task_id: string, session_id: string } }   # task_id = session_id（快速返回，后台跑）
 
-GET /api/subagent/{task_id}?timeout=<ms>
+GET /api/subagent/{task_id}
   resp: { ok: true, data: { status: "running"|"finished"|"error", output?: string, session_id: string } }
-        # 查询接口（大脑的 bash / subagent_status 调用）：finished 即返 output；running/error 返状态。
-        # 注意：本项目不实现"长轮询逻辑"——等信号由 kimi run bash 机制承担（bash 退出 → notification 注入大脑 loop）；
-        # 本端点只提供"查状态/结果"（timeout 挂起是 HTTP 端点能力，非调用方轮询）。
+        # 单次查询立即返（plan 24 去挂起）：finished 即返 output；running/error 返状态。
+        # 等完成信号由调用方 bash **定时轮询**承担（一个 judge 轮询多个执行者——plan 24）；
+        # 本端点只提供"查状态/结果"快照，无挂起、无 timeout 参数。
 
 # subagent MCP server（大脑工具面，http 长驻 service 管理）
 subagent_start { task: string, session?: string }   → { task_id, session_id }（异步，后台跑）
-subagent_status { task_id: string, timeout?: number } → { status, output? }（**单次查询不挂起**——等完成信号由大脑后台 bash 调 serve GET 有界挂起承担，本项目不实现轮询逻辑）
+subagent_status { task_id: string } → { status, output? }（**单次查询不挂起**——等完成信号由大脑后台 bash **定时轮询**承担，plan 24 去超时挂起）
 
 # 大脑 workflow（MCP 工具面形态）
 大脑 run() 内:
@@ -98,5 +98,5 @@ subagent_status { task_id: string, timeout?: number } → { status, output? }（
 ## 待办/开放问题
 
 - 大脑 workflow 的具体形态（skill 文档 vs 大脑 agent.md 纪律）——首个场景先文档化使用规范
-- 异步端点的任务存储（serve 内存 task 表？持久化？）——长轮询期间的 task 生命周期
+- ~~异步端点的任务存储（serve 内存 task 表？持久化？）~~ → **已定（plan 24）**：serve 不持后台任务（状态直查壳）；task 生命周期 = 壳会话（task_id = session_id）；**调用方 bash 定时轮询**（一个 judge 轮询多个执行者）
 - 大脑委派 subagent 的具体任务场景（子验证/子调研/并行检查）——首个场景先通用委派

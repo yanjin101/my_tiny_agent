@@ -44,11 +44,15 @@
 |------|------|--------------------------|------|
 | 事件驱动通道 | **kimi 原生 task notification**：主 agent run_command 后台 bash（宿主 task）→ bash 退出 → `<notification>` 注入主 agent loop | 用户："task 的notification就是一个很好的事件驱动机制"；"kimi code-> run bash -> task 机制->通用subagent"——宿主原生事件驱动，非时间驱动 cron 轮询 | 功能范围 2 / design |
 | 监督节奏 | **主 agent 处理后重启监督桥**（一轮提醒一轮监督） | 用户："主 agent 处理后重启 主agent调用的cli 主agent当然知道cli的重要性当然会重新调用" | 功能范围 3 |
+| 等信号方式 | **定时轮询**（2026-08-10 拍板，推翻"serve GET 超时挂起"）：bash 循环查询（支持多 task_id——一个 judge 轮询多个执行者），处理完一个继续下一个 | 用户："去掉超时挂起定时轮询比较好 因为这样后续可以一个judge judge多个agent执行者 轮询多个agent执行者 处理完一个agent 刚好另一个agent也执行了差不多了也要judge" | plan 24 / design |
+| 监督者会话 | **复用同一实例**（单实例，不涉并发）——bash 持久化监督者 session_id，第一次 spawn 记录后续复用 | 用户："监督者用的同一个实例 除非涉及并发 目前只考虑单个实例" | plan 24 |
+| 监督者证据 | **软约束（监督者自取）**：监督者 agent.md/任务书写"你有 trace 工具，检查主 agent 近期行为作证据再判定"——serve 不注入证据 | 用户："监督者有trace工具 他自己知道会注入哪些 你可以给监督者的 agent.md 写上软约束 注入主 agent 近期行为（trace/事件）作证据 监督才有据" | plan 24 |
 | 重启义务 | 写进 **CLI 说明**（工具描述/README）——"处理完提醒后必须重启，否则失去监督" | 用户："这个重要性写作cli说明里面"——软约束（主 agent 自觉重启） | 功能范围 3 |
 | judge 骨架泛化 | judge 会话管理抽象为**通用 subagent 骨架**（spawn/resume + 任务书 + 结论），验证/监督是注入配置 | 用户："做成一个通用subagent模块"；"评级要用agent server实现" | 功能范围 4 |
 | 提醒形态 | **文本**（类似本项目 check 提醒机制），非结构化契约 | 用户："3 文本体系即可 类似本项目的check提醒机制" | 功能范围 5 |
 | 判断权 | **主 agent**（judge 只提醒、bash 只传输、不阻断） | 用户："4 是的"（判定权在主 agent，延续"决策权在大脑"原则） | 功能范围 |
 | 命名 | 模块名 **`subagent-bridge`** | 用户 2026-08-10 拍板（候选 supervisor/monitor 排除） | 本 spec |
+| 命名现状 | **接受 A（judge 混用验证裁决 + 监督纠偏，不强制拆分）** | 用户："可以就a了"——judge 一词当前承担验证裁决（verdict）+ 监督纠偏两场景，暂不拆分；后续可演进 steer（去超时定时轮询纠偏）独立角色 | plan 24 / 待办 |
 
 ## 测试接缝（Seam，大功能必填）
 

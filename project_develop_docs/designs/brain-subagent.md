@@ -15,8 +15,8 @@
 |----------|------|
 | subagent 本体 = judge 实例（壳管控） | serve 异步端点 spawn judge 实例（sessionOps 会话）——agent-server 统一管生命周期/审批/事件流 |
 | 大脑入口 = MCP 工具面（带 task_id） | subagent MCP server（http 长驻，service 管理——复用 screen-tools/brain-control 模式） |
-| 事件驱动 = 大脑原生 task | 大脑 Bash(run_in_background) 后台 bash 长轮询完成信号 → notification 注入大脑 loop（kimi 引擎，被管会话支持——研究取证 agent-76） |
-| 完成信号载体 = serve 异步端点 | POST /api/subagent/start（快速返回 task_id）+ GET /api/subagent/{task_id}（长轮询状态/结果） |
+| 事件驱动 = 大脑原生 task | 大脑 Bash(run_in_background) 后台 bash **定时轮询**完成信号 → notification 注入大脑 loop（kimi 引擎，被管会话支持——研究取证 agent-76；plan 24 去超时挂起） |
+| 完成信号载体 = serve 异步端点 + 调用方定时轮询 | POST /api/subagent/start（快速返回 task_id）+ GET /api/subagent/{task_id}（**单次查询**——定时轮询由调用方 bash 承担，一个 judge 轮询多个执行者，plan 24） |
 | 审批可观测 | judge 实例是壳会话——request_permission/事件流经壳可见（既有能力，验证即可） |
 
 ## 2. 架构（大脑委派 subagent 全链路）
@@ -49,7 +49,7 @@ sequenceDiagram
 
 - **位置**：`src/openhands-serve/serve.ts` 新增
 - **`POST /api/subagent/start`**：`{ task, session? }` → spawn judge 实例（无 session → sessionOps.newSession；有 → 复用）→ 注入任务书（sendMessage）→ **立即返回** `{ task_id: session_id, session_id }`（已定：**状态直查壳**，serve 不持后台任务——无 App 级 task 表，无无主状态，符合 Scope 原语；start 只做"spawn + 注入任务书"后即返）
-- **`GET /api/subagent/{task_id}?timeout=<ms>`**：**查询接口**——查壳会话状态（sessionOps.status）：finished → finalResponse 读 output 返回 `{status:"finished", output}`；running/超时 → `{status:"running"}`；终态非 finished → `{status:"error"}`。timeout 挂起是 HTTP 端点能力；**等信号由 kimi run bash 机制承担**（大脑后台 bash 退出 → notification 注入 loop），本项目不实现轮询逻辑
+- **`GET /api/subagent/{task_id}`**：**单次查询立即返**（plan 24 去挂起）——查壳会话状态（sessionOps.status）：finished → finalResponse 读 output 返回 `{status:"finished", output}`；未完成 → `{status:"running"}`；终态非 finished → `{status:"error"}`。无 timeout 参数、无挂起；**定时轮询由调用方 bash 承担**（一个 judge 轮询多个执行者——大脑后台 bash while 循环，plan 24）
 - **错误码**：复用 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TRANSPORT——runSubagent 已定义）
 
 ## 4. subagent MCP server（http 长驻，service 管理）
@@ -57,7 +57,7 @@ sequenceDiagram
 - **形态**：复用本项目 http MCP 模式（screen-tools/brain-control——`src/screen-tools/` 或 serve 侧的 http MCP server，`--http --port` 形态），service 管理（serviceDefs 注册新服务 or 复用 brain-control？——**独立新服务**，`src/openhands-tools/` 或 `src/openhands-serve/` 下，命名 `subagent-mcp`）
 - **工具**：
   - `subagent_start { task: string, session?: string }` → `{ task_id, session_id }`（异步 spawn + 注入，即返）
-  - `subagent_status { task_id: string, timeout?: number }` → `{ status, output?, session_id }`（**单次查询不挂起**——等完成信号由大脑后台 bash 调 serve GET 有界挂起承担；本项目不实现轮询逻辑，审查 🟡 回填）
+  - `subagent_status { task_id: string }` → `{ status, output?, session_id }`（**单次查询不挂起**——等完成信号由大脑后台 bash **定时轮询**承担，plan 24 去超时挂起）
 - **后端（已定，2026-08-10）**：**MCP server 直接持有 openhands-client（sessionOps）**，不经过 serve——MCP server 自身就是消费方（复用 createOpenHandsClient + sessionOps，与 e2e-mcp 同模式）；serve 异步端点（HTTP）是"无 MCP 时的通用入口"（主 agent/脚本 curl）——两后端共享骨架（runSubagent/sessionOps），各自独立
 
 ## 5. 大脑 workflow（MCP 工具面形态）

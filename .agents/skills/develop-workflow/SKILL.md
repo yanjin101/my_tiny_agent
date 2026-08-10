@@ -104,6 +104,11 @@ Spec → Design → Plan → Implement → Review → Verify
 | plan | `{phase}-{模块}.md` | `plans/` | 不带 phase 前缀 |
 | 归档 | 保留原文件名 | `{目录}/archive/`（plan 按 `archive/{模块}/`） | 删掉旧版本而非归档 |
 
+### 文档引用禁用词（term-consistency 豁免用法，坑 67）
+
+- 引用含禁用词（如 `turn`）的**外部/源码路径**（kimi 的 `turn-step.ts`）：用完整路径（`packages/agent-core/src/loop/turn-step.ts`——`/` 前缀触发 pathRef 豁免）；**不用反引号包裹裸文件名**——反引号豁免仅对引号**直接包裹词本身**（`` `turn` ``）生效，`turn-step` 后接 `-` 不豁免（check 实测）
+- 确需引用禁用词概念本身（如描述存量 API）：引号包裹 + 加注（AGENTS.md「写作话语体系」约定），不得裸写
+
 ### 文档移动 / 重构纪律（移动 ≠ 搬运）
 
 1. **移动后必须重审内容**：内容是否与当前代码/最新版本同步（如 design 从 v1 移到新位置，内容仍是 v1 = 误导读者）
@@ -138,7 +143,7 @@ Spec → Design → Plan → Implement → Review → Verify
 - **维度**（大任务可拆两个子 agent 分工）：
   - **流程与文档**：plan ticket 状态/认领/归档、baseline 只减不增、文档规范（design 无过程残留/spec 决策登记/doc-completeness/no-user-path）、模块 README 同步、git 提交边界、devlogs/audits 完整性
   - **代码与 spec 对照**：spec 决策表逐条 vs 实现、事件透传彻底性、scope 原语自洽、死代码/残留、测试覆盖、决策改了没更新 spec
-- **结果处置**：🔴 必须修（验收前）；🟡/💭 落盘 audits/ 追踪；审查结论写入 03 式审查报告（audits/）
+- **结果处置**：🔴 必须修（验收前）；🟡/💭 落盘 audits/ 追踪；审查结论写入 03 式审查报告（audits/）；**审查建议落地必重跑 check/test 自证**——以工具实测结果为准，不盲信审查文字（坑 67：审查 agent 断言"反引号即豁免 turn"有误，照做后 check 仍报 error）
 - **依据**：03-openhands-locator-fix 实践——单 agent 全量发现 18 问题（2🔴+8🟡+8💭），其中约 8 个是认知盲区（软约束防不住）；两 agent 分工验证中；04-openhands-cli 两轮重审实证——resume 实例二轮对抗衰减（漏 help required），**重审/每轮审查改 new 实例**（用户拍板）
 
 ### Agent 职责路由（模块级审查专家）

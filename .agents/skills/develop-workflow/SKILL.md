@@ -28,6 +28,14 @@ Spec → Design → Plan → Implement → Review → Verify
 | Review | 审查本次新增/修改代码（加载 `code-review` skill）+ 大任务开对抗式审查子 agent | AI 自主执行 | `code-review` skill + 本文档「对抗式审查」节 |
 | Verify | 测试通过 + 闭环验证 | AI 执行 | 本文档「闭环验证」节 |
 
+**Step 0：开发任务实例化（生成聚焦执行依据文件）**：开发任务开始（认领 plan / 用户给开发任务）时，**先生成当前任务的聚焦执行依据文件**到 `/tmp/coding_agent_workflow_log/{slug}-workflow.md`（用户拍板位置——执行依据不入库），内容：
+- 当前阶段 + 本阶段步骤（Spec/Design/Plan/Implement/Review/Verify 到哪了）
+- **本任务判据/验收要点**（从 plan 提炼的聚焦版——不用翻 27+ 个 plan）
+- **关键决策/上下文**（拍板原话/接口签名/坑——防长会话压缩丢失）
+- 待确认项
+
+**依据实例文件执行**：实现/验收对照实例文件，阶段切换/完成时更新——plan ticket 管项目级状态（入库闭环），实例文件管任务级执行聚焦（防丢失/防跑偏），两者粒度不同、互补（来源：用户拍板——"workflow 可以直接看，plan 文件太多看不过来，主 agent 做着做着丢失 plan 信息"；与 integration-test-workflow 的 Step 0 同构）。
+
 **进模块先读 agent.md**（三种 md 本体论落地）：开发 `src/{模块}/` 的代码前，先读 `src/{模块}/agent.md`（模块 AI 开发指南：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 条 / 文档地图）——对齐 kimi-code "follow the nearest AGENTS.md"。agent.md 是内部主体自我认知（怎么改），README 是外部认知（怎么用），spec 是契约（决策表）。无 agent.md 的模块 → 先读 spec 决策表 + README + 模块 reviewer 文件（.agents/agents/）。
 
 **子模块开发委托（主 agent 架构统筹 → coder subagent 独立实现）**：主 agent 是架构统筹者，不该被子模块实现细节耗散上下文（subagent-runtime 已就位，implementer 角色 profile 已有）。**委托是默认路径，不是可选项**——判定见下。

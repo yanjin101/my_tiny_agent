@@ -156,7 +156,7 @@ my_tiny_agent/
 │   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport）
 │   ├── openhands-cli/      OpenHands 控制面 CLI（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植）
 │   ├── openhands-serve/    大脑介入通道 HTTP 常驻端点（第二个消费方；status/events 长轮询/command 注册表分发 + static/ 观测页托管 + sessions/events 消费层端点，node:http 零依赖，2026-08-08 移植，观测页收编 2026-08-10）
-│   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三个消费方；cu_* 控制小脑 + e2e_* 观测闭环，不注册——computer-use 未注册拍板，2026-08-09 移植）
+│   ├── openhands-tools/    cu_*/e2e_*/subagent_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环 + subagent_* 大脑委派 subagent（subagent-mcp，http 8127 service 管理，2026-08-10），不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）
 │   ├── screen-tools/      screen 工具服务消费层（第四个消费方；ScreenMcpBridge + dispatch + MCP stdio/http server，11 个 screen_* 工具，不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── screen-mcp/        screen-mcp 引擎（自研 MCP server：GDI 截图 + Win32 FFI + 14 screen_* 工具 + 截图缓存；vision 层复用 ocr/（同源不重复移植），bin/screen-mcp.js 被 screen-tools spawn，不注册，2026-08-09 移植）

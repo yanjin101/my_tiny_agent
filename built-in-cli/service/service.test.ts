@@ -166,8 +166,8 @@ export async function run() {
           calls.push(cmd);
           if (cmd.includes("Get-NetTCPConnection")) {
             netConnCalls++;
-            // 第一次（预检）= 空闲；第二次（PID 校验）= 被本次启动 PID 监听
-            return netConnCalls === 1 ? "" : "12345\r\n";
+            // 前 2 次 = 端口预检（8123 + 8127，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
+            return netConnCalls <= 2 ? "" : "12345\r\n";
           }
           if (cmd.includes("Start-Process")) return "12345\r\n";
           if (cmd.includes("ParentProcessId")) return "9999\r\n";
@@ -178,8 +178,9 @@ export async function run() {
       const mgr = createServiceManager({ projectRoot: tmp }, io);
       const r = await mgr.serviceStart();
       assert.equal(r.status, "ok");
-      assert.deepEqual(r.procs, ["screen-tools"], "agent-server 未配置 → 只拉起 screen-tools");
+      assert.deepEqual(r.procs, ["screen-tools", "subagent-mcp"], "agent-server 未配置 → 拉起 screen-tools + subagent-mcp");
       assert.equal(r.ports.screenTools, 8123);
+      assert.equal(r.ports.subagentMcp, 8127);
       // Start-Process 命令带 tsx cli.mjs 与 http-entry-screen 入口
       const startCmd = calls.find((c) => c.includes("Start-Process"));
       assert.ok(startCmd?.includes("http-entry-screen.ts"), "screen-tools 入口正确");
@@ -191,11 +192,11 @@ export async function run() {
   });
 
   // ---- 6 serviceDefs 服务定义 ----
-  test("serviceDefs：agent-server 未配置 → 只含 screen-tools（8123）；配置 → 追加 agent-server（8000）", () => {
+  test("serviceDefs：agent-server 未配置 → screen-tools + subagent-mcp（8123/8127）；配置 → 追加 agent-server（8000）", () => {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
       const defs = serviceDefs({ projectRoot: tmp });
-      assert.equal(defs.length, 1, "agentServerPy 未设 → 排除 agent-server（B1 决策）");
+      assert.equal(defs.length, 2, "agentServerPy 未设 → 排除 agent-server（B1 决策）");
       assert.equal(defs[0]?.key, "screen-tools");
       assert.equal(defs[0]?.port, 8123);
       assert.equal(defs[0]?.command, process.execPath, "node 解释器");
@@ -203,8 +204,15 @@ export async function run() {
       assert.ok(defs[0]?.args.some((a) => a.includes("--port")), "--port 参数");
       assert.equal(defs[0]?.args[defs[0]!.args.indexOf("--port") + 1], "8123", "端口参数 8123");
 
+      const subagent = defs.find((d) => d.key === "subagent-mcp");
+      assert.ok(subagent !== undefined, "含 subagent-mcp（brain-subagent，plan 23）");
+      assert.equal(subagent.port, 8127);
+      assert.equal(subagent.command, process.execPath, "node 解释器");
+      assert.ok(subagent.args.some((a) => a.includes("subagent-mcp") && a.includes("subagent-mcp.ts")), "subagent-mcp 入口脚本参数");
+      assert.equal(subagent.args[subagent.args.indexOf("--port") + 1], "8127", "端口参数 8127");
+
       const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
-      assert.equal(defs2.length, 2);
+      assert.equal(defs2.length, 3);
       const agent = defs2.find((d) => d.key === "agent-server");
       assert.equal(agent?.command, "python");
       assert.equal(agent?.cwd, tmp);

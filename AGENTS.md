@@ -5,7 +5,7 @@
 本文件是 my_tiny_agent 仓库的**工作指南**（给 coding agent 和人），不是 README——项目介绍看 `README.md`，模块规格看 `project_develop_docs/`。
 
 1. **术语表先加载（话语体系一致）** — 读取本文件后**立即读** `project_develop_docs/specs/project/terminology.md`（术语表：受控词 + **中英文技术名词对照**——开发讨论/接口命名/代码注释/文档写作共用同一套话语体系，不只是写作规范）。加载后与开发者用同一套词：如迭代级 `round`（非 `turn`）、`openhands-client`（非"对接层"）、壳/小脑/大脑架构角色、OTel/OTLP 不混用。术语表是单一事实源，本文件内嵌的「写作话语体系」节只是常驻摘要——**开发/写作前先对照术语表，命中禁用词报违规（term-consistency check）**。
-2. **handoff 先查（接续上下文）** — 若存在 `.mypi/handoff.md`（交接笔记：当前工作状态 + 下一步 + 环境约束），**先读它再开工**——它是主 agent 上下文压缩/换 agent 时的接续入口（工作区级，不入库）。无该文件 = 无进行中工作，直接进入常规流程。阶段结束时更新它（写"当前到哪 + 下一步"），工作区干净时清空。
+2. **handoff 先查（接续上下文）** — 若存在 `.mypi/handoff.md`（交接笔记：当前工作状态 + 下一步 + 环境约束），**先读它再开工**——它是主 agent 上下文压缩/换 agent 时的接续入口（工作区级，不入库）。无该文件 = 无进行中工作，直接进入常规流程。**写/更新 handoff 的规范见 `.agents/skills/handoff/SKILL.md`（触发时机 + 模板 + 维护纪律）**；阶段结束时更新它（写"当前到哪 + 下一步"），工作区干净时清空。
 3. **hot-path 原则** — 只放高频热路径规则（核心原则、硬规则、项目地图、加载机制）；细节下沉到 skill / `project_develop_docs/` / 模块 README，不在本文件展开。
 4. **可机检优先** — 规则先问"能不能进 check"：能则标 🔒（`npm run check` 强制）并把实现写进 `built-in-cli/check/`；不能才标 📖 靠自觉。本文件不写无法验证的空规则。
 5. **单一事实源** — 规则明细放配置/代码（如 `project_develop_docs/specs/project/check.config.json`），本文件只**登记 + 指引**，不复制明细。

@@ -50,7 +50,7 @@
 | 决策 | 内容 | 理由（用户原话 / 决策过程） | 落点 |
 |------|------|--------------------------|------|
 | 放置 | `built-in-cli/service/`（独立 CLI） | CLI Harness 标准（检查/产出类需求一律做 CLI）；本项目无 computer-use.js，独立命令面最贴合 | §功能范围 |
-| agent-server 管理 | service 定义引用外部 OpenHands SDK（不搬代码） | 用户拍板"agent server 由 service 管，skill 只写用 service start"——坑 51 教训：不靠 agent 自觉拉起 | §功能范围 |
+| agent-server 管理 | service 定义引用外部 OpenHands SDK（不搬代码） | 用户拍板"agent server 由 service 管，skill 只写用 service start"——坑 51 教训：不靠 agent 自觉拉起。**阶段 3 演进（2026-08-10 登记）**："外部引用不搬代码"是阶段性决策（先把业务层机制搞好）；最终 openhands-sdk **import 为本项目依赖**（infra 类代码收编，不裸 REST/WS 消费 SDK 内部能力）——详见 specs/computer-use/brain-dashboard.md §5 | §功能范围 |
 | skill 拉起 | **不做**（skill 只写"用 service start/stop"） | 坑 51 已验证：自觉拉起 = 忘关/杀不干净/进程树残留 | §Out of Scope |
 | third-party 放 agent server | **不做** | agent-server 是外部 Python SDK，非本仓库资产 | §Out of Scope |
 | 服务范围 | B1：先管 screen-tools + agent-server；serve/brain/e2e 预留 | 用户选 B1（先管有真实消费方的）——不做无消费方的服务定义 | §功能范围 |
@@ -67,7 +67,7 @@
 | # | 决策点 | 选项 | 选择 | 为什么（含排除理由） |
 |---|--------|------|------|----------------------|
 | 1 | 放置 | src/openhands-cli 加命令 / **built-in-cli/service 独立 CLI** | **独立 CLI** | openhands-cli 是 OpenHands 控制面（连壳），service 是本地进程管理（工具服务），语义不同；独立命令面 `mytiny-service` |
-| 2 | agent-server | 搬代码 / **外部引用** / skill 拉起 | **外部引用** | OpenHands SDK 是外部 Python 包（参考源 `python -m openhands.agent_server`）；skill 拉起 = 坑 51 |
+| 2 | agent-server | 搬代码 / **外部引用** / skill 拉起 | **外部引用** | OpenHands SDK 是外部 Python 包（参考源 `python -m openhands.agent_server`）；skill 拉起 = 坑 51。**阶段性**：先搞业务层机制（消费层已建），最后 import infra 类代码（阶段 3，2026-08-10 用户澄清"不造轮子 ≠ 不 import SDK"） |
 | 3 | 服务范围 | B1（screen+agent-server）/ B2（全部 4 个） | **B1** | 用户选 B1：serve/brain/e2e 无消费方，不做闲置服务定义 |
 | 4 | 平台 | 仅 Win32 / 跨平台 | **仅 Win32** | taskkill /T + Start-Process + PowerShell 是 Windows 机制；本项目环境 = Windows |
 | 5 | pid 文件位置 | 参考源 goal_runtime/.run / **.mypi/service** | **.mypi/service** | 对齐本项目 .mypi 惯例（agents/models/ocr-venv/temp） |

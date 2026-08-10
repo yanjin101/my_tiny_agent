@@ -6,7 +6,7 @@
 
 ## 目标终态
 
-`src/openhands-serve/` 是一个自包含的 HTTP 常驻端点模块：主 agent 经 `GET /api/status` 读快照、`GET /api/events` 长轮询读事件增量（看门狗混合触发防静默故障）、`POST /api/command` 发决策矩阵命令（注册表分发）。事件缓冲（环形 200 + waiters）在 serve 进程内；client 为 App 级无状态句柄（状态在 engine.state 文件，每次 run call 级恢复）；零新依赖（node:http）；测试友好（port 0 + clientFactory 注入）。
+`src/openhands-serve/` 是一个自包含的 HTTP 常驻端点模块：主 agent 经 `GET /api/status` 读快照、`GET /api/events` 长轮询读事件增量（看门狗混合触发防静默故障）、`POST /api/command` 发决策矩阵命令（注册表分发）；**观测页收编（2026-08-10 D2 推翻）**——`GET /static/*` 托管观测页（brain-dashboard.html 归本项目）+ `GET /api/sessions` / `GET /api/sessions/{id}/events` 消费层端点（投影壳 conversations API，供观测面板同源消费）。事件缓冲（环形 200 + waiters）在 serve 进程内；client 为 App 级无状态句柄（状态在 engine.state 文件，任务状态每轮恢复、会话身份跨 run 复用）；观测页 WS 直连壳（浏览器 WebSocket 不受 CORS 限制 + 壳无 Origin 校验）；零新依赖（node:http）；测试友好（port 0 + clientFactory 注入）。
 
 ## 架构
 
@@ -19,6 +19,11 @@
                          │    ├── GET /api/events（长轮询：环形缓冲 +      │
                          │    │   waiters 通知 + 看门狗混合触发）           │
                          │    ├── POST /api/command（注册表分发 9 命令）    │
+                         │    ├── GET /static/*（观测页托管 + SHELL_BASE_URL│
+                         │    │   注入；路径穿越防护）                      │
+                         │    ├── GET /api/sessions（会话列表，client.list）│
+                         │    ├── GET /api/sessions/{id}/events（历史事件，│
+                         │    │   client.sessionEvents）                   │
                          │    │                                           │
                          │    ├── eventBuffer（环形 200，App 级）           │
                          │    └── client（App 级无状态句柄）                │
@@ -39,6 +44,9 @@ graph TD
     M[主 agent/大脑] -->|GET /api/status| S[startServe]
     M -->|GET /api/events 长轮询| S
     M -->|POST /api/command| S
+    M -->|GET /static/* 观测页| S
+    M -->|GET /api/sessions| S
+    M -->|GET /api/sessions/{id}/events| S
     S --> R[注册表 COMMANDS]
     R --> H[handler]
     H --> C[client App级句柄]
@@ -48,6 +56,8 @@ graph TD
     F --> CL[openhands-client 状态机/读写]
     C -->|onEngine/onSignal| B[eventBuffer 环形200]
     B -->|notify + seq| W[waiters 长轮询]
+    S -->|list/sessionEvents| C
+    S -->|观测页注入 SHELL_BASE_URL| D[brain-dashboard.html 直连壳 WS]
     W -->|watchdog 30s 兜底| E[events 响应]
 ```
 

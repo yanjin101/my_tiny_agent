@@ -7,7 +7,9 @@ whenToUse: 测试失败（判据红）/ 集成测试熔断 / 运行报错 / 审�
 
 # Bug Fix Workflow（模板）
 
-> 本文件是 **workflow 模板**（通用修 bug 方法论），实例存 `project_develop_docs/instance_workflow/`（与 integration-test-workflow 同构——实例 = 模板在具体 bug 场景的落地）。**修 bug 是开发流程的子集**：feature 走 `develop-workflow`（spec→design→plan→review→verify），bug 修复走本模板（复现→定位→最小修复→回归→防复发）——测试发现 bug 后紧接本 workflow（用户拍板）。
+> 本文件是 **workflow 模板**（通用修 bug 方法论）。**修 bug 是开发流程的子集**：feature 走 `develop-workflow`（spec→design→plan→review→verify），bug 修复走本模板（复现→定位→最小修复→回归→防复发）——测试发现 bug 后紧接本 workflow（用户拍板）。
+>
+> **不实例化**（用户拍板）：修 bug 行为和反馈强相关（bug 现象/根因动态变化），无需写具体实例文件——直接按模板流程走，bug 信息记在 pit 落盘（Step 5）即可。区别于 develop/integration-test-workflow（任务有明确判据，需实例化）。
 
 ## 核心流程（顺序不可跳）
 
@@ -52,4 +54,4 @@ whenToUse: 测试失败（判据红）/ 集成测试熔断 / 运行报错 / 审�
 
 - `integration-test-workflow`：测试判据红/熔断 → **紧接本 workflow**（Step 5 防复发 → 落盘）——"开发→测试→修复"闭环
 - `develop-workflow`：feature 开发流程；本模板是 bug 子集（Step 3 边界：bug 暴露大设计问题 → 回 develop-workflow）
-- 实例化：模板 → `project_develop_docs/instance_workflow/` 实例文件（判据/复现信息/修复记录），与 plan ticket 粒度互补（plan 管状态，实例管执行）
+- **不实例化**（见顶部）：修 bug 动态性强，bug 信息进 pit 落盘，不写 instance_workflow 实例文件——区别于 develop/integration-test-workflow（有明确判据需实例化）

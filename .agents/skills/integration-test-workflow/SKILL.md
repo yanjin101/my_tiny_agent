@@ -13,7 +13,7 @@ whenToUse: 开发需要面向测试验证的功能（集成测试/端到端/服�
 ## 核心流程（防跑偏骨架，顺序不可跳）
 
 ```
-0. 实例化（显式行为）→ 生成实例 workflow 文件（保存 /tmp/coding_agent_workflow_log/，依据该文件执行）
+0. 实例化（显式行为）→ 生成实例 workflow 文件（保存 `project_develop_docs/instance_workflow/integration-test/`，依据该文件执行）
 1. 预期行为定义 → 拆成"预期行为 → 可验证判据"表（写入实例文件）
 2. 测试 workflow 脚本（实现前写）→ 自测试命令（verify:xxx），断言所有判据
 3. 实现 → 按实例文件的判据表实现

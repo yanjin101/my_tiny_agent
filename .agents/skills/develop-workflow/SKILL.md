@@ -28,6 +28,8 @@ Spec → Design → Plan → Implement → Review → Verify
 | Review | 审查本次新增/修改代码（加载 `code-review` skill）+ 大任务开对抗式审查子 agent | AI 自主执行 | `code-review` skill + 本文档「对抗式审查」节 |
 | Verify | 测试通过 + 闭环验证 | AI 执行 | 本文档「闭环验证」节 |
 
+**进模块先读 agent.md**（三种 md 本体论落地）：开发 `src/{模块}/` 的代码前，先读 `src/{模块}/agent.md`（模块 AI 开发指南：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 条 / 文档地图）——对齐 kimi-code "follow the nearest AGENTS.md"。agent.md 是内部主体自我认知（怎么改），README 是外部认知（怎么用），spec 是契约（决策表）。无 agent.md 的模块 → 先读 spec 决策表 + README + 模块 reviewer 文件（.agents/agents/）。
+
 **每篇文档顶部必须有**（`doc-completeness` check 强制）：
 ```markdown
 > 创建日期: 2026-07-31 14:30

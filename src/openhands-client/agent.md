@@ -1,0 +1,47 @@
+# agent.md: openhands-client（模块 AI 开发指南——进模块先读）
+
+> 创建日期: 2026-08-10 10:00
+> 场景: 本模块是 OpenHands 消费层核心骨架（适配层）——复用 OpenHands SDK 状态机，为消费方（serve/CLI/cu_*/e2e_*）提供统一命令面。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 关联 spec: `project_develop_docs/specs/modules/openhands-client.md`（决策表/Scope 原语——本文件引用不复制）
+> 关联 README: `src/openhands-client/README.md`（外部认知——API/用法）
+
+## 模块世界观（Scope 归属——状态怎么组织）
+
+| 组件 | Scope | 说明 |
+|------|-------|------|
+| OpenHandsClient（commands.ts） | Session | engine.state + facts.jsonl（状态机快照 + 持久 session_id）；任务状态每轮重置、会话身份跨 run 复用 |
+| Transport（InMemory/OpenHands） | App（无状态复用） | 无状态连接句柄；openhands-client 实例 call 级（每次命令新建，从 state 恢复） |
+| 工具状态文件（.mypi/tools/） | Agent（keyed by 工具名） | no_progress/errHits/踩坑——跨 session 存活（消费方写，本模块不判定） |
+| 事件总线（EventBus，events.ts） | 实例级 | engine.*/signal.* 透传（零判定）；订阅者异常隔离 |
+
+> 明细见 spec §约束 + §Scope 归属表；改 Scope 必须同步本表 + spec。
+
+## 接口规范（新增能力往哪挂——开闭原则落点）
+
+- 新增**控制命令** → `commands.ts` 类方法 + 状态机合法转换（`validateTransition` 强制；`state-machine.ts` 8 态转换表）
+- 新增**transport 端点映射** → `transport-openhands.ts` 方法（壳 REST/WS 取证：`/api/conversations/*` + `/sockets/events/{id}`）
+- 新增**事件类型** → `types.ts` TransportEvent / EngineEvent 联合（parseWsEvent 投影 + commands.ts 透传 emit）
+- 新增**工具** → 消费方（openhands-tools/）MCP 面，**不注册本模块**（computer-use 未注册拍板）
+- 审批/判定（no_progress/STUCK/escalate）**上移消费方**——本模块零业务判定（纯适配层）
+
+> 接口签名以 `types.ts` 为单一事实源（本文件只写"往哪挂"，不重复签名）。
+
+## 开发纪律（热路径 ≤15 条——必须这么做/不能那么做）
+
+1. 状态转换必须走 `validateTransition`（非法转换抛 StateMachineError，禁止手写 if 改状态）
+2. FINISHED→run 前先 resetTaskState（IDLE，保留 session_id 复用）；WAITING/STUCK 态 resetTaskState 会清 session_id（防复用死锁）——勿改此语义
+3. 会话复用：state 有 session_id → sessionPrompt 复用；无/失败 → sessionNew（fallback 孤儿清理同旧逻辑）
+4. transport 错误必须带 `.code`（`ERR_OPENHANDS_CLIENT_TRANSPORT`）——serve 兜底按 .code 透传不吞码
+5. connectEventsWs 覆盖旧 WS 前必须 close（App 级 transport 复用防泄漏 + 双事件流污染镜像）
+6. 事件透传原样 emit（engine.*/signal.*），零判定——判定权在消费方 ToolStateTracker
+7. 不写用户主目录/盘符硬编码（no-user-path）；路径 env 注入 + 平台回退
+8. 错误码 `ERR_OPENHANDS_CLIENT_*` 前缀（COMMAND/TRANSPORT/...）
+9. 新增持久化字段 → 双轨写（engine.state 快照 + facts.jsonl 续接），恢复读快照不重放
+
+## 文档地图
+
+- spec: `project_develop_docs/specs/modules/openhands-client.md`（决策表/Scope 原语/测试接缝）
+- design: `project_develop_docs/designs/openhands-client.md`（终态：会话复用 + 工具状态文件化）
+- README: `src/openhands-client/README.md`（外部认知）
+- 审查专家: `.agents/agents/openhandsclient-reviewer.md`（spec 决策表 + 已知坑）
+- 测试: `src/openhands-client/openhands-client.test.ts` + `transport-openhands.test.ts` + `trace-recorder.test.ts`

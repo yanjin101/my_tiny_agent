@@ -33,10 +33,10 @@
 
 - [x] 决策变更已同步 spec（决策表/成功标准——D2 推翻已登记 brain-dashboard spec 决策表 + serve 模块 spec 端点/错误码/接口定义同步）
 - [x] 对抗式审查已执行（大任务必做：审查报告落盘 audits/2026-08-10-brain-dashboard-review.md，结论回填 plan）
+- [x] postmortem 已落盘 audits/2026-08-10-postmortem-brain-dashboard.md（复盘与审查报告成对——先审查后复盘，两项各自独立勾选；勾前 ls 确认文件真实存在）
 - [x] 文档三件套一致（design 终态无过程残留 / plan 验收措辞与实际实现一致）
 - [x] 模块 README 同步（结构/API/审查节——serve README 6 端点/9→11 test/新错误码）
 - [x] AGENTS.md 结构树 + 移植节奏同步（openhands-serve 补 static/ 托管 + 观测页收编 2026-08-10）
-- [x] 坑记录分流（postmortem 落盘 audits/ 或 reviewer 已知坑更新——**postmortem 与审查报告成对**，勾前 ls 确认文件存在）
 
 ## 前置条件
 

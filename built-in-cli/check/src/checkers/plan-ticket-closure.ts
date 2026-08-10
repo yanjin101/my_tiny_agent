@@ -6,7 +6,7 @@
 // 只读 plansDir 根目录（archive 不参与）；template.md 状态行是占位示例（三词分隔）→ 跳过。
 // =============================================================================
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Checker, CheckResult, Diagnostic, Severity } from "../types.ts";
 import type { CheckConfig } from "../config.ts";
@@ -23,6 +23,16 @@ const CHECKLIST_HEAD_RE = /^##\s*完成 checklist/;
 const UNCHECKED_RE = /^\s*-\s*\[\s*\]/;
 /** 已勾 checkbox：- [x] / - [X] */
 const CHECKED_RE = /^\s*-\s*\[[xX]\]/;
+/** checklist 已勾行中引用的 audits 文件路径（如 `audits/<日期>-x-review.md` 或 `project_develop_docs/audits/...`）——校验存在性（防"勾了没落盘"走过场） */
+const AUDIT_REF_RE = /([\w./-]*audits\/[\w./-]+\.md)/g;
+/** audits 相对项目根的真实前缀（裸 `audits/...` 引用实际指 project_develop_docs/audits/） */
+const AUDITS_DIR = "project_develop_docs/audits/";
+
+/** 归一化 audits 引用：`project_develop_docs/audits/x.md` 原样；裸 `audits/x.md` → `project_develop_docs/audits/x.md`（plan 内引用相对 project_develop_docs/） */
+export function normalizeAuditRef(raw: string): string {
+  const cleaned = raw.replace(/^project_develop_docs\//, "");
+  return cleaned.startsWith("audits/") ? `${AUDITS_DIR}${cleaned.slice("audits/".length)}` : cleaned;
+}
 
 export interface PlanTicketState {
   /** 状态行值；unknown = 无状态行 */
@@ -41,6 +51,8 @@ export interface PlanTicketState {
   checklistChecked: number;
   /** 未勾数 */
   checklistUnchecked: number;
+  /** 已勾 checklist 行中引用的 audits 文件路径（相对 rootDir，去 project_develop_docs/ 前缀） */
+  checklistAuditRefs: string[];
 }
 
 /**
@@ -69,6 +81,7 @@ export function parsePlanTicket(content: string): PlanTicketState | null {
   let clTotal = 0;
   let clChecked = 0;
   let checklistPresent = false;
+  const checklistAuditRefs: string[] = [];
   for (const line of lines) {
     if (SECTION_HEAD_RE.test(line)) {
       if (ACCEPTANCE_HEAD_RE.test(line)) {
@@ -93,13 +106,16 @@ export function parsePlanTicket(content: string): PlanTicketState | null {
         accChecked++;
       }
     } else if (section === "checklist") {
-      if (UNCHECKED_RE.test(line)) {
-        clTotal++;
-        continue;
-      }
       if (CHECKED_RE.test(line)) {
         clTotal++;
         clChecked++;
+        // 已勾行中的 audits 文件引用（校验存在性——防"勾了没落盘"走过场）
+        for (const m of line.matchAll(AUDIT_REF_RE)) {
+          const ref = normalizeAuditRef(m[1]!);
+          if (!checklistAuditRefs.includes(ref)) checklistAuditRefs.push(ref);
+        }
+      } else if (UNCHECKED_RE.test(line)) {
+        clTotal++;
       }
     }
   }
@@ -113,6 +129,7 @@ export function parsePlanTicket(content: string): PlanTicketState | null {
     checklistTotal: clTotal,
     checklistChecked: clChecked,
     checklistUnchecked: clTotal - clChecked,
+    checklistAuditRefs,
   };
 }
 
@@ -185,6 +202,22 @@ export const planTicketClosureChecker: Checker = {
             sourcePath: filePath,
             docRef: "plans/template.md（完成 checklist 节）",
           });
+        }
+      }
+
+      // audits 引用存在性校验：checklist 已勾行声称引用审查报告/postmortem 等 audits 文件
+      // → 文件必须真实存在（防"勾了但没落盘"走过场——观测页收编复盘实证复发）
+      if (state.status === "已完成" && state.checklistAuditRefs.length > 0) {
+        for (const ref of state.checklistAuditRefs) {
+          if (!existsSync(join(rootDir, ref))) {
+            diagnostics.push({
+              code: "PLAN_AUDIT_FILE_MISSING",
+              severity,
+              message: `plan 标"已完成"且 checklist 已勾行引用 audits 文件但不存在（${entry.name}: ${ref}）— 勾了审查报告/postmortem 但文件没落盘（checklist 走过场），落盘文件或删引用`,
+              sourcePath: filePath,
+              docRef: "plans/template.md（完成 checklist 节）",
+            });
+          }
         }
       }
 

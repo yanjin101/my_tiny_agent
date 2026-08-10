@@ -34,9 +34,9 @@ export async function run() {
 
   test("解析状态行（中英文冒号）+ 验收 checkbox 统计", () => {
     const s = parsePlanTicket("# Plan\n> 状态：已完成\n\n## 验收标准\n- [x] a\n- [ ] b\n- [x] c\n");
-    assert.deepEqual(s, { status: "已完成", acceptanceTotal: 3, acceptanceChecked: 2, acceptanceUnchecked: 1, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0 });
+    assert.deepEqual(s, { status: "已完成", acceptanceTotal: 3, acceptanceChecked: 2, acceptanceUnchecked: 1, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0, checklistAuditRefs: [] });
     const s2 = parsePlanTicket("# Plan\n> 状态: 进行中\n\n## 验收标准\n- [x] a\n");
-    assert.deepEqual(s2, { status: "进行中", acceptanceTotal: 1, acceptanceChecked: 1, acceptanceUnchecked: 0, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0 });
+    assert.deepEqual(s2, { status: "进行中", acceptanceTotal: 1, acceptanceChecked: 1, acceptanceUnchecked: 0, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0, checklistAuditRefs: [] });
   });
 
   test("解析 ## 完成 checklist 节（独立于验收标准，到下一个 ## 截止）", () => {
@@ -47,6 +47,7 @@ export async function run() {
       status: "已完成",
       acceptanceTotal: 1, acceptanceChecked: 1, acceptanceUnchecked: 0,
       checklistPresent: true, checklistTotal: 2, checklistChecked: 1, checklistUnchecked: 1,
+      checklistAuditRefs: [],
     });
   });
 
@@ -57,19 +58,29 @@ export async function run() {
 
   test("无状态行 → status unknown，仍统计验收节", () => {
     const s = parsePlanTicket("# Plan\n\n## 验收标准\n- [ ] a\n- [x] b\n");
-    assert.deepEqual(s, { status: "unknown", acceptanceTotal: 2, acceptanceChecked: 1, acceptanceUnchecked: 1, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0 });
+    assert.deepEqual(s, { status: "unknown", acceptanceTotal: 2, acceptanceChecked: 1, acceptanceUnchecked: 1, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0, checklistAuditRefs: [] });
   });
 
   test("验收节边界：下一个 ## 标题截止，前置条件/分步的 checkbox 不算", () => {
     const s = parsePlanTicket(
       "# Plan\n> 状态：已完成\n\n## 前置条件\n- [x] spec 已确认\n\n## 验收标准\n- [x] a\n\n## 分步执行\n- [ ] 未执行步骤的 checkbox\n",
     );
-    assert.deepEqual(s, { status: "已完成", acceptanceTotal: 1, acceptanceChecked: 1, acceptanceUnchecked: 0, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0 });
+    assert.deepEqual(s, { status: "已完成", acceptanceTotal: 1, acceptanceChecked: 1, acceptanceUnchecked: 0, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0, checklistAuditRefs: [] });
   });
 
   test("验收节为空的 plan → total 0", () => {
     const s = parsePlanTicket("# Plan\n> 状态：已完成\n\n## 变更范围\n- x\n");
-    assert.deepEqual(s, { status: "已完成", acceptanceTotal: 0, acceptanceChecked: 0, acceptanceUnchecked: 0, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0 });
+    assert.deepEqual(s, { status: "已完成", acceptanceTotal: 0, acceptanceChecked: 0, acceptanceUnchecked: 0, checklistPresent: false, checklistTotal: 0, checklistChecked: 0, checklistUnchecked: 0, checklistAuditRefs: [] });
+  });
+
+  test("checklist 已勾行提取 audits 引用（相对路径 + project_develop_docs/ 前缀均归一）", () => {
+    const s = parsePlanTicket(
+      "# Plan\n> 状态：已完成\n\n## 验收标准\n- [x] a\n\n## 完成 checklist\n- [x] 审查报告落盘 audits/2026-08-10-x-review.md\n- [x] postmortem 落盘 project_develop_docs/audits/2026-08-10-x-postmortem.md\n- [ ] 未勾行引用 audits/2026-08-10-y.md 不算\n",
+    );
+    assert.deepEqual(s.checklistAuditRefs, [
+      "project_develop_docs/audits/2026-08-10-x-review.md",
+      "project_develop_docs/audits/2026-08-10-x-postmortem.md",
+    ]);
   });
 
   // =========================================================================
@@ -157,6 +168,38 @@ export async function run() {
     try {
       mkdirSync(join(dir, "plans"), { recursive: true });
       writeFileSync(join(dir, "plans", "a.md"), "# Plan\n> 状态：已完成\n\n## 验收标准\n- [x] 1\n\n## 完成 checklist\n- [x] a\n- [x] b\n");
+      const r = await planTicketClosureChecker.check(dir, makeConfig());
+      assert.equal(r.passed, true);
+      assert.equal(r.diagnostics.length, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("已完成 + checklist 引用 audits 文件但不存在 → error（PLAN_AUDIT_FILE_MISSING）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ptc-"));
+    try {
+      mkdirSync(join(dir, "plans"), { recursive: true });
+      writeFileSync(join(dir, "plans", "a.md"), "# Plan\n> 状态：已完成\n\n## 验收标准\n- [x] 1\n\n## 完成 checklist\n- [x] 审查报告落盘 audits/2026-08-10-nonexistent-review.md\n");
+      const r = await planTicketClosureChecker.check(dir, makeConfig());
+      assert.equal(r.passed, false);
+      assert.equal(
+        r.diagnostics.some((d) => d.code === "PLAN_AUDIT_FILE_MISSING" && d.severity === "error" && d.message.includes("2026-08-10-nonexistent-review.md")),
+        true,
+        "引用不存在的 audits 文件应报 error",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("已完成 + checklist 引用 audits 文件且存在 → pass", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ptc-"));
+    try {
+      mkdirSync(join(dir, "plans"), { recursive: true });
+      mkdirSync(join(dir, "project_develop_docs", "audits"), { recursive: true });
+      writeFileSync(join(dir, "project_develop_docs", "audits", "2026-08-10-real-review.md"), "# Review\n");
+      writeFileSync(join(dir, "plans", "a.md"), "# Plan\n> 状态：已完成\n\n## 验收标准\n- [x] 1\n\n## 完成 checklist\n- [x] 审查报告落盘 audits/2026-08-10-real-review.md\n");
       const r = await planTicketClosureChecker.check(dir, makeConfig());
       assert.equal(r.passed, true);
       assert.equal(r.diagnostics.length, 0);

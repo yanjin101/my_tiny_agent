@@ -28,7 +28,19 @@ export interface CheckConfig {
       enabled: boolean;
       requireTypes: boolean;
       requireReadme: boolean;
+      /** 每个 src/ 模块必须有 agent.md（模块 AI 开发指南，进模块先读） */
+      requireAgentMd: boolean;
       skipModules: string[];
+    };
+    agentMdRules: {
+      enabled: boolean;
+      /** agent.md 行数上限（浓缩 = 价值；超长 = 没提炼） */
+      maxLines: number;
+      /** 热路径规则条数上限（复用坑记录分流防膨胀纪律） */
+      maxRules: number;
+      /** 扫描目录（相对 root，递归 .md；默认 src/ 各模块 agent.md） */
+      dirs: string[];
+      severity: "error" | "warning";
     };
     hooksStructure: {
       enabled: boolean;

@@ -36,7 +36,8 @@
         "bin",
         "profiles",
         "test"
-      ]
+      ],
+      "requireAgentMd": false
     },
     "hooksStructure": {
       "enabled": true,
@@ -406,10 +407,20 @@
         "MCP_PROTOCOL_VERSION = \"2025-06-18\"",
         "protocolVersion: \"2024-11-05\"",
         "options.protocolVersion ?? \"2024-11-05\"",
-        "params?.protocolVersion ?? \"2024-11-05\""
+        "params?.protocolVersion ?? \"2024-11-05\"",
+        "> 创建日期:"
       ],
       "datePattern": "\\d{4}-\\d{2}-\\d{2}",
       "severity": "warning"
+    },
+    "agentMdRules": {
+      "enabled": true,
+      "maxLines": 60,
+      "maxRules": 15,
+      "dirs": [
+        "src"
+      ],
+      "severity": "error"
     }
   },
   "baseline": {}

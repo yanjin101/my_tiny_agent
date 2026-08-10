@@ -31,6 +31,7 @@ import { pitfallPreventionSplitChecker } from "./checkers/pitfall-prevention-spl
 import { analysisPendingChecker } from "./checkers/analysis-pending.ts";
 import { projectNameConsistencyChecker } from "./checkers/project-name-consistency.ts";
 import { noProcessTimestampChecker } from "./checkers/no-process-timestamp.ts";
+import { agentMdRulesChecker } from "./checkers/agent-md-rules.ts";
 import { formatText } from "./formats/text.ts";
 import { formatJson } from "./formats/json.ts";
 
@@ -38,6 +39,7 @@ import { formatJson } from "./formats/json.ts";
 const CHECKERS: Array<{ name: string; check(rootDir: string, config: CheckConfig): Promise<CheckResult> }> = [
   rootDirectoryChecker,
   moduleStructureChecker,
+  agentMdRulesChecker,
   hooksStructureChecker,
   toolNamingChecker,
   docCompletenessChecker,
@@ -145,6 +147,7 @@ function isCheckEnabled(config: CheckConfig, checkerName: string): boolean {
     "analysis-pending": "analysisPending",
     "project-name-consistency": "projectNameConsistency",
     "no-process-timestamp": "noProcessTimestamp",
+    "agent-md-rules": "agentMdRules",
   };
   const key = map[checkerName];
   if (!key) return true;

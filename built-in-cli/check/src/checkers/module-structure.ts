@@ -10,7 +10,7 @@ import type { CheckConfig } from "../config.ts";
 
 export const moduleStructureChecker: Checker = {
   name: "module-structure",
-  description: "src/{module}/ 有 types.ts + README.md",
+  description: "src/{module}/ 有 types.ts + README.md + agent.md",
 
   async check(rootDir: string, config: CheckConfig): Promise<CheckResult> {
     const diagnostics: Diagnostic[] = [];
@@ -55,6 +55,17 @@ export const moduleStructureChecker: Checker = {
           message: `${config.dirs.source}/${entry.name}/ 缺少 README.md`,
           sourcePath: moduleDir,
           docRef: "模块开发规范 5.1",
+        });
+      }
+
+      // agent.md = 模块 AI 开发指南（进模块先读；三种 md 本体论落地——拍板程序化）
+      if (cfg.requireAgentMd && !existsSync(join(moduleDir, "agent.md"))) {
+        diagnostics.push({
+          code: "MODULE_AGENT_MD_MISSING",
+          severity: "error",
+          message: `${config.dirs.source}/${entry.name}/ 缺少 agent.md（模块 AI 开发指南——进模块先读；模板见 project_develop_docs/specs/modules/agent-md.md）`,
+          sourcePath: moduleDir,
+          docRef: "project_develop_docs/specs/modules/agent-md.md",
         });
       }
     }

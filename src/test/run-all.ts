@@ -145,6 +145,8 @@ async function runAll() {
   await serviceTest.run();
 
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
+  const msTest = await import("../../built-in-cli/check/src/checkers/module-structure.test.ts");
+  await msTest.run();
   const treeTest = await import("../../built-in-cli/check/src/checkers/tree-consistency.test.ts");
   await treeTest.run();
   const drfTest = await import("../../built-in-cli/check/src/checkers/doc-reference-freshness.test.ts");
@@ -179,6 +181,8 @@ async function runAll() {
   await noUserPathTest.run();
   const nptTest = await import("../../built-in-cli/check/src/checkers/no-process-timestamp.test.ts");
   await nptTest.run();
+  const amrTest = await import("../../built-in-cli/check/src/checkers/agent-md-rules.test.ts");
+  await amrTest.run();
   const formatsTest = await import("../../built-in-cli/check/src/formats/formats.test.ts");
   await formatsTest.run();
 

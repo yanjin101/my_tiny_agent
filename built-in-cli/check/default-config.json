@@ -16,7 +16,8 @@
       "enabled": false,
       "requireTypes": true,
       "requireReadme": true,
-      "skipModules": []
+      "skipModules": [],
+      "requireAgentMd": false
     },
     "hooksStructure": {
       "enabled": false,
@@ -177,6 +178,15 @@
       "ignorePatterns": [],
       "datePattern": "\\d{4}-\\d{2}-\\d{2}",
       "severity": "warning"
+    },
+    "agentMdRules": {
+      "enabled": false,
+      "maxLines": 60,
+      "maxRules": 15,
+      "dirs": [
+        "src"
+      ],
+      "severity": "error"
     }
   },
   "baseline": {}

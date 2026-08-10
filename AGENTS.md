@@ -62,7 +62,7 @@
 | 对话纪律（grill-me/读文档） | 📖 | —（交互纪律） |
 | 坑记录必须有"预防"且标注分流去向（🔒 check / 📖 agent.md / 案例） | 🔒 | `pitfall-prevention-split` |
 | 开发流程开工前先认领 plan（状态行"待实施"→"进行中"；一次一个，干完改"已完成"） | 📖 | —（软约束，无法静态检查；ticket 机制见 `plans/README.md` §Plan 推进） |
-| 开发前先读模块 agent.md（进模块先读：`src/{模块}/agent.md` 是 AI 开发指南——世界观/接口/纪律/文档地图；要么自己读，要么委托 coder subagent 读） | 📖 | —（动作不可静态检查；agent.md 合规由 `agent-md-rules` + `requireAgentMd` check 强制；委托流程见 develop-workflow「子模块开发委托」节） |
+| 开发前先读模块 agent.md（进模块先读：`src/{模块}/agent.md` 是 AI 开发指南——世界观/接口/纪律/文档地图）。**新模块/独立子模块开发默认委托 coder subagent（先写 agent.md 作任务书 → 委托 → 主 agent 验收）**，主 agent 亲自开发仅限决策表例外（深耦合重构）且须在 plan 记录理由 | 📖 | —（动作不可静态检查；agent.md 合规由 `agent-md-rules` + `requireAgentMd` check 强制；委托决策表 + 顺序见 develop-workflow「子模块开发委托」节） |
 
 > 加新规则时先问"能不能进 check"：能则标 🔒（实现写进 `built-in-cli/check/`），不能才标 📖。
 

@@ -30,12 +30,25 @@ Spec → Design → Plan → Implement → Review → Verify
 
 **进模块先读 agent.md**（三种 md 本体论落地）：开发 `src/{模块}/` 的代码前，先读 `src/{模块}/agent.md`（模块 AI 开发指南：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 条 / 文档地图）——对齐 kimi-code "follow the nearest AGENTS.md"。agent.md 是内部主体自我认知（怎么改），README 是外部认知（怎么用），spec 是契约（决策表）。无 agent.md 的模块 → 先读 spec 决策表 + README + 模块 reviewer 文件（.agents/agents/）。
 
-**子模块开发委托（主 agent 架构统筹 → coder subagent 独立实现）**：大模块/独立子模块的实现，**后台开 coder subagent 完成**，不占主 agent 上下文——主 agent 是架构统筹者，不该被子模块实现细节耗散上下文（subagent-runtime 已就位，implementer 角色 profile 已有）。
+**子模块开发委托（主 agent 架构统筹 → coder subagent 独立实现）**：主 agent 是架构统筹者，不该被子模块实现细节耗散上下文（subagent-runtime 已就位，implementer 角色 profile 已有）。**委托是默认路径，不是可选项**——判定见下。
 
-- **触发时机**：独立子模块/子任务实现（模块边界清晰、有 agent.md 或 spec/design/plan 契约、主 agent 无需逐行介入）
-- **开法**：`Agent(run_in_background=true, subagent_type=coder)`，prompt 包含：a) **先读 `src/{模块}/agent.md`** 注入模块知识（世界观/接口/纪律/文档地图——自包含指南，subagent 零上下文可独立开发）；无 agent.md → 读 spec 决策表 + README + 模块 reviewer 文件；b) 任务描述（做什么 + 验收标准）；c) "实现 + 测试 + 更新受影响的文档（README/AGENTS.md/spec 同步）"；d) 输出 SubagentResult（改动摘要 + 测试结果）
-- **主 agent 收尾**：subagent 返回后，主 agent 跑 `npm run verify` + 对抗式审查（委托不降低质量门——实现质量由主 agent 验收，不是 subagent 自评）
-- **与对抗式审查的区别**：委托是 Implement 阶段（可写，coder），审查是 Review 阶段（只读，explore）——两者不冲突，委托完必审
+**① 委托决策表（开发前先判定，按行自上而下命中即定）**：
+
+| 场景 | 判定 | 依据 |
+|------|------|------|
+| 新模块 / 独立子模块（有 spec/design/plan 契约或边界清晰） | **必须委托** | agent.md 是给 subagent 的任务书；主 agent 下场 = 上下文耗散 + 无法并行 |
+| 跨模块接口变更（改多个模块的公共签名/类型） | **先设计再委托** | 接口决策属架构统筹：主 agent 定接口边界，subagent 实现各模块 |
+| 批量同构任务（多个相似模块/文档） | **AgentSwarm 委托** | 并行省上下文（实测 13 模块省 ~10x） |
+| 小修复 / 单点改动（<50 行、无接口变更） | 可自己开发 | 委托开销 > 收益（派发 + 验收 > 直接改） |
+| 深耦合重构（需全局架构判断） | 自己开发（**须在 plan 记录理由**） | 例外路径，显式化防滥用 |
+
+**② 新模块开发顺序（强制序列——先写任务书，再委托）**：
+
+1. **先写 `src/{模块}/agent.md`**（4 节模板：世界观 Scope 表 / 接口规范落点 / 开发纪律 ≤15 / 文档地图；≤60 行，模板见 `project_develop_docs/designs/agent-md.md`）——**agent.md 是给 subagent 的任务书，不是事后文档**；从 spec 决策表 + 参考源映射表（`project_develop_docs/参考源映射表.md`）提炼，对照代码取证
+2. **委托 coder subagent**：`Agent(run_in_background=true, subagent_type=coder)`，prompt 含：a) **先读 `src/{模块}/agent.md`**（任务书）；b) 任务描述（做什么 + 验收标准 + 不改动边界）；c) "实现 + 测试 + 更新受影响的文档（README/AGENTS.md/spec 同步）"；d) 输出 SubagentResult（改动摘要 + 测试结果）
+3. **主 agent 验收**（委托不降低质量门）：`npm run verify` + 抽查 agent.md 纪律逐条对照代码 + 对抗式审查（Review 阶段，只读 explore）
+
+**与对抗式审查的区别**：委托是 Implement 阶段（可写，coder），审查是 Review 阶段（只读，explore）——两者不冲突，委托完必审。**主 agent 亲自开发的例外**（决策表第 5 行）必须在 plan 记录理由——"为什么这个模块必须主 agent 下场"显式化，防止"自己下场"成为默认。
 
 **每篇文档顶部必须有**（`doc-completeness` check 强制）：
 ```markdown

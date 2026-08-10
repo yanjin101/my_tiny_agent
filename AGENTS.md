@@ -27,6 +27,13 @@
 - **记忆语义命名（目录即信息的延伸）** — agent/系统的**持久记忆/状态目录**用认知语义命名（`goal_memory`/`archive`），不用泛化"doc"；按域/主体隔离（goal/主 agent/大脑/overseer）；有生命周期：创建（空记忆初始化）→ 活跃（闭环读写）→ 封存（提炼分流：高价值 → check/agent.md/SKILL，低价值 → 归档仅追溯）→ 遗忘（做梦机制，未来）。**文档资产（spec/design/plan 契约）不属于记忆体系**，维持各自 check 规范。📖
 - **三种 md 文件的定位（模块自我认知的本体论）** — 模块的三种 md 资产各管一种"主体视角"，不混职责：`README.md` = **外部主体对模块的认知**（暴露面——内部暴露给外部的信息源，如 API/用法；认知面——外部看待内部的信息源，如依赖/架构）；`agent.md` = **内部主体的自我认知**（元认知体系 + 文档作用地图，进模块先读）；`SKILL`（方法论，可为单文件 `SKILL.md` 或 skills 目录，如 `.agents/skills/`）= **改变外部世界的方法论**（生产实践：怎么做，供执行方加载）。主体视角冲突时（同一内容内外表述不同）按读者拆分，不塞进一份。**来源**：computer-use 模块 2026-08-05 实践（马克思认识论三重实践模型：生产/社会政治/科学实验）——实践出处为旧 mypi 的 `mcp_service/mcp_tools/computer-use/`（参考源 = MYPI_REF），本项目仅继承方法论表述。📖
 - **确定性工程 × Agent 混合驱动** — 系统每个环节二选一且必须明确归属：**不能出错的环节 → 确定性工程**（工程逻辑/代码/规则，必须能指出具体机制——模板/规则匹配/独立模块，可预期可调试可测试）；**动态决策的环节 → Agent**（模糊/上下文相关判断，必须说明为何需要动态决策）。**不允许模糊地带**（不能空说"用确定性方法"或"交给 Agent 智能处理"）。分层而非替代：确定性工程是底座（保下限），Agent 是上层（负责弹性）。本项目落地：确定性信号（content_changed/no_progress/errHits）、工具面白名单、状态机、trace 落盘 + 小脑语义判断、workflow 阶段决策。**来源**：open-code-review 核心设计理念（alibaba/open-code-review README）+ 术语表 `project_develop_docs/specs/project/terminology.md`（"确定性工程/混合驱动"词条）。📖
+- **写作话语体系（术语表核心，内嵌高频易错词）** — 与开发者同一套话语体系：**写文档/代码注释用规范用词，不用禁用词**（完整表见 `project_develop_docs/specs/project/terminology.md`，`term-consistency` check 强制）。高频易错核心：
+  - 迭代级一轮循环 → `round`（**禁用 `turn`**；存量 `turn_start`/`turn_end` 描述时加注"实指迭代级"）
+  - 被管 agent → `小脑`（kimi agent runtime / kimi acp）；壳 → `agent-server`（OpenHands）；大脑 → 主 agent + 用户；`openhands-client` = agent 消费层（**禁用 `managed-agent`/`对接层`/`调度层`**）
+  - 状态术语：写壳状态机用 OpenHands 8 态（IDLE/RUNNING/…）；写 ACP 协议事件**不要**引入 v2 的 `state_update` 状态名（当前壳跑 ACP v1，无统一状态枚举）
+  - 方法论：`确定性工程 × Agent 混合驱动`（写"某环节由确定性工程保证"必须指出具体机制；写"交给 Agent"必须说明为何需要动态决策）
+  - 语义纠偏：`记忆召回`≠`RAG`、`wire 重放`≠`记忆召回`、OTel 与 OTLP 不混用
+  - 引号豁免：确需引用禁用词本身（如描述存量 `turn_start`、kimi 的 `turn` 概念）用引号包裹，否则报违规
 
 ## 硬规则
 

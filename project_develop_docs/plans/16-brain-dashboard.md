@@ -36,7 +36,7 @@
 - [x] 文档三件套一致（design 终态无过程残留 / plan 验收措辞与实际实现一致）
 - [x] 模块 README 同步（结构/API/审查节——serve README 6 端点/9→11 test/新错误码）
 - [x] AGENTS.md 结构树 + 移植节奏同步（openhands-serve 补 static/ 托管 + 观测页收编 2026-08-10）
-- [x] 坑记录分流（postmortem 或 reviewer 已知坑——外部资产登记清单：阶段 3 import 目标登记 service-manager + brain-dashboard spec）
+- [x] 坑记录分流（postmortem 落盘 audits/ 或 reviewer 已知坑更新——**postmortem 与审查报告成对**，勾前 ls 确认文件存在）
 
 ## 前置条件
 

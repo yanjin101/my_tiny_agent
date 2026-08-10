@@ -26,7 +26,7 @@
 - [ ] 文档三件套一致（design 终态无过程残留 / plan 验收措辞与实际实现一致）
 - [ ] 模块 README 同步（结构/API/审查节）
 - [ ] AGENTS.md 结构树 + 移植节奏同步
-- [ ] 坑记录分流（postmortem 或 reviewer 已知坑）
+- [ ] 坑记录分流（postmortem 落盘 audits/ 或 reviewer 已知坑更新——**postmortem 与审查报告成对**，勾前 ls 确认文件存在）
 
 ## 前置条件
 

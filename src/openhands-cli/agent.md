@@ -32,7 +32,7 @@
 3. 命令结束必须 close client（close() 只关连接不改状态；WS keep-alive 否则进程挂起——04 三审 🔴-2）
 4. 无值 flag = undefined（勿误判 "true"）；--json 非法 JSON → ERR_OPENHANDS_CLI_INVALID_PARAMS
 5. 位置参数与 --json 键双支持（goal action / navigate event_id），缺值 → ERR_MISSING_*
-6. 错误码 `ERR_OPENHANDS_CLI_*` 前缀（UNKNOWN_CMD / INVALID_PARAMS / 兜底）；judge 命令专属命名空间 `ERR_JUDGE_*`（VERDICT_MALFORMED / TIMEOUT）+ `ERR_MISSING_JUDGE_*`（缺参）——plan 20 登记
+6. 错误码 `ERR_OPENHANDS_CLI_*` 前缀（UNKNOWN_CMD / INVALID_PARAMS / 兜底）；judge 命令专属命名空间 `ERR_JUDGE_*`（VERDICT_MALFORMED / TIMEOUT / TRACE_UNAVAILABLE）+ `ERR_MISSING_JUDGE_*`（缺参）——plan 20/21 登记（judge 证据 = trace 分析唯一，A 方案：失败报 TRACE_UNAVAILABLE 不降级注入路径）
 7. 无 tool-service/mcp-config import（spawn 裁剪，run 不做屏幕工具服务 spawn）
 8. 跨模块只 import openhands-client 门面（`../openhands-client/index.ts`），门面不反向（ESM 环）
 9. 路径经 env 注入（OPENHANDS_STATE_DIR 默认 {cwd}/.mypi/openhands / OPENHANDS_BASE_URL），不硬编码盘符/主目录（no-user-path）

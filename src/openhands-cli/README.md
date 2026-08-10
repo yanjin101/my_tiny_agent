@@ -24,7 +24,7 @@ src/openhands-cli/
 │   ├── lifecycle.ts      ← run/resume/pause/interrupt/status/abort/cleanup
 │   ├── judgment.ts       ← confirm/finish/fork/navigate（双支持：位置参数 + --json 键）
 │   ├── goal.ts           ← goal(start|stop|resume)/list/result（官方 goal 循环控制）
-│   ├── judge.ts          ← judge（spawn/resume judge 会话 → 注入验收标准+证据 → JSON verdict，plan 20）
+│   ├── judge.ts          ← judge（spawn/resume judge 会话 → 注入验收标准+trace 分析证据（唯一）→ JSON verdict，plan 21 A 方案）
 │   └── help.ts           ← buildHelpData（help --json 契约：version:"1.0" + base_dir）
 ├── cli.ts                ← runCli（parseArgs --flag/--json 合并 + 注册表查表 + makeClient + JSON 输出）
 ├── main.ts               ← 入口（OPENHANDS_STATE_DIR / OPENHANDS_BASE_URL 环境变量）
@@ -39,7 +39,7 @@ src/openhands-cli/
 - `CliOptions` —— `{stateDir, projectRoot?, workflowRef?, clientFactory?, log?}`
 - `makeClient`（cli.ts 内部）—— `OPENHANDS_BASE_URL` → `OpenHandsTransport`（真实壳）；否则 `InMemoryTransport`（骨架/测试）
 - 输出契约 —— `{"status":"ok","data":...}` / `{"status":"error","code":"ERR_...","message":"..."}`
-- 错误码 —— `ERR_OPENHANDS_CLI_UNKNOWN_CMD` / `ERR_OPENHANDS_CLI_INVALID_PARAMS` / `ERR_MISSING_*` / `ERR_JUDGE_VERDICT_MALFORMED` / `ERR_JUDGE_TIMEOUT` / `ERR_OPENHANDS_CLI`（兜底）
+- 错误码 —— `ERR_OPENHANDS_CLI_UNKNOWN_CMD` / `ERR_OPENHANDS_CLI_INVALID_PARAMS` / `ERR_MISSING_*` / `ERR_JUDGE_VERDICT_MALFORMED` / `ERR_JUDGE_TIMEOUT` / `ERR_JUDGE_TRACE_UNAVAILABLE` / `ERR_OPENHANDS_CLI`（兜底）
 
 ## Scope 归属（04 移植）
 

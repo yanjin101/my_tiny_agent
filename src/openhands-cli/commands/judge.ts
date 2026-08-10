@@ -1,27 +1,39 @@
 // =============================================================================
 // src/openhands-cli/commands/judge.ts — judge 验证命令（spec judge-agent.md / design v1）
 // 主 agent 手动触发：spawn/resume judge kimi 会话 → 注入验收标准 + 确定性证据
-// （大脑事件流 / trace 分析）→ 轮询到 finished → 读 verdict → JSON 解析校验输出。
+// （trace 分析——唯一证据源，A 方案）→ 轮询到 finished → 读 verdict → JSON 解析校验输出。
 // 判定权在 judge（LLM）与消费方（主 agent）——CLI 只组装证据 + 解析 verdict，不做语义判定。
 // 会话直通经 client.sessionOps（不经状态机，不污染被管会话——事件 sessionId 过滤见 commands.ts）。
+// A 方案（plan 21，用户复核拍板）：不注入大脑事件流；trace 分析失败 → ERR_JUDGE_TRACE_UNAVAILABLE
+// （不降级路径注入——judge 无 read 工具，无 bash/read 越权面）；验证消息含越权纪律段软约束。
 // =============================================================================
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { CliCommand } from "../types.ts";
 import { err, ok } from "../output.ts";
 
-/** verdict JSON 模板（design §2——judge 输出契约） */
+/** verdict JSON 模板（design §2——judge 输出契约；evidence.source 限 trace——A 方案） */
 const VERDICT_TEMPLATE =
-  '{"verdict":"pass"|"fail","summary":"...","evidence":[{"source":"事件流|trace|命令输出|文件","detail":"..."}],"missing":[...],"checked_at":"ISO时间"}';
+  '{"verdict":"pass"|"fail","summary":"...","evidence":[{"source":"trace","detail":"..."}],"missing":[...],"checked_at":"ISO时间"}';
 
-/** 验证消息模板（design §3——发 judge session 的 prompt） */
+/** trace 证据注入大小上限（字符）——大 trace（数百 span）撑爆消息/kimi 上下文，审查 🟡-2 处置 */
+export const MAX_TRACE_EVIDENCE_CHARS = 8000;
+/** 截断提示（诚实告知 judge 注入已截断，仅含摘要前缀） */
+const TRUNCATION_NOTICE = "...(截断，trace 过大仅注入摘要)";
+
+/** 截断 trace 证据注入（审查 🟡-2）：超 limit 字符截断 + 末尾截断提示；≤limit 原样返回。
+ *  A 方案 judge 无 read 工具，不能注入路径让它自己读——只能截断注入 + 诚实提示截断。 */
+export function truncateEvidence(text: string, limit: number = MAX_TRACE_EVIDENCE_CHARS): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}${TRUNCATION_NOTICE}`;
+}
+
+/** 验证消息模板（design §3——发 judge session 的 prompt；证据源 = trace 分析唯一 + 越权纪律段） */
 export function buildVerifyMessage(
   acceptance: string,
-  eventsText: string,
-  traceText: string | undefined,
+  traceText: string,
   cwd: string,
 ): string {
   return [
@@ -31,14 +43,16 @@ export function buildVerifyMessage(
     "## 验收标准",
     acceptance,
     "",
-    "## 证据源",
-    `- 大脑事件流：${eventsText}`,
-    ...(traceText !== undefined ? [`- trace 分析：${traceText}`] : []),
-    `- 你可自行用 bash/read 验证文件与命令（工作目录 ${cwd}）`,
+    "## 证据源（唯一：trace 分析）",
+    `- trace 分析：${traceText}（mytiny-trace 的 errHits/工具统计——机器记录的确定性证据）`,
+    "",
+    "## 纪律（越权提醒）",
+    `你只以上面的 trace 分析为证据判断任务是否完成；**不要越权使用 bash/read 访问文件或执行命令**`,
+    `（工作目录 ${cwd}）——证据已全部注入，无需自行探索。`,
     "",
     "## 输出要求",
     `只输出一个 JSON 对象（无其他文字、无 markdown 代码块），格式：${VERDICT_TEMPLATE}`,
-    "verdict 判 pass 仅当验收标准全部达成且有证据支持；缺任一 → fail + missing 列出缺什么。",
+    "verdict 判 pass 仅当 trace 证据显示任务达成；缺任一 → fail + missing 列出缺什么。",
   ].join("\n");
 }
 
@@ -84,55 +98,64 @@ export function extractVerdict(raw: string): Record<string, unknown> | null {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** trace 分析（🟡-1 审查处置）：exec mytiny-trace show --json 注入 errHits/工具统计；失败回退绝对路径（judge 自行 read） */
-export function loadTraceAnalysis(traceId: string, cwd: string): string {
+/** trace 分析（唯一证据源，A 方案）：exec mytiny-trace show --json 注入 errHits/工具统计。
+ *  失败返回 ok:false（handler 报 ERR_JUDGE_TRACE_UNAVAILABLE，不降级路径注入——judge 无 read 工具）。
+ *  mytiny-trace 错误响应也是 JSON（status:"error"）且进程退出码 0——需检测，不能当证据注入。 */
+export function loadTraceAnalysis(
+  traceId: string,
+  cwd: string,
+): { ok: true; text: string } | { ok: false; message: string } {
   const traceJs = join(cwd, "built-in-cli", "trace", "bin", "trace.js");
-  const absPath = join(cwd, ".mypi", "traces", `${traceId}.jsonl`);
+  let out: string;
   try {
-    const out = execFileSync(process.execPath, ["--import", "tsx", traceJs, "show", traceId, "--json"], {
+    out = execFileSync(process.execPath, ["--import", "tsx", traceJs, "show", traceId, "--json"], {
       cwd,
       encoding: "utf8",
       timeout: 15000,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const trimmed = out.trim();
-    return trimmed.length > 0 ? trimmed : absPath;
-  } catch {
-    return `${absPath}（mytiny-trace 分析调用失败，请自行 read 分析）`;
+  } catch (e) {
+    return { ok: false, message: `mytiny-trace 分析调用失败: ${e instanceof Error ? e.message : String(e)}` };
   }
+  const trimmed = out.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, message: `mytiny-trace show ${traceId} 无输出（trace 不存在或分析失败）` };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as { status?: string; code?: string; message?: string } | null;
+    if (parsed !== null && parsed.status === "error") {
+      return { ok: false, message: parsed.message ?? parsed.code ?? `mytiny-trace show ${traceId} 返回错误` };
+    }
+  } catch {
+    return { ok: false, message: `mytiny-trace show ${traceId} 输出非 JSON（分析失败）` };
+  }
+  return { ok: true, text: trimmed };
 }
 
 export function judgeCommands(): CliCommand[] {
   return [
     {
       name: "judge",
-      description: "独立 judge agent 验证大脑任务产物（spawn/resume judge 会话 → 注入验收标准+证据 → 输出 JSON verdict）",
+      description: "独立 judge agent 验证大脑任务产物（spawn/resume judge 会话 → 注入验收标准+trace 分析证据 → 输出 JSON verdict）",
       params: {
         type: "object",
         properties: {
           acceptance: { type: "string", description: "验收标准（必填——judge 验证什么）" },
-          "brain-session": { type: "string", description: "大脑会话 id（必填——读其事件流作证据）" },
           session: { type: "string", description: "judge 会话 id（给 → resume 复用，kimi 历史累积；无 → 新 spawn）" },
-          "events-limit": { type: "string", description: "大脑事件流读取条数（默认 50，下限 1）" },
-          trace: { type: "string", description: "trace id（可选——注入 mytiny-trace 分析输出，失败回退路径）" },
+          trace: { type: "string", description: "trace id（必填——mytiny-trace 分析注入，唯一证据源）" },
           workdir: { type: "string", description: "judge 工作目录（默认当前目录）" },
           timeout: { type: "string", description: "等 verdict 超时秒数（默认 300）" },
         },
-        required: ["acceptance", "brain-session"],
+        required: ["acceptance", "trace"],
       },
       handler: async (ctx) => {
         const acceptance = ctx.flags["acceptance"];
         if (acceptance === undefined || acceptance.length === 0) {
           return err("ERR_MISSING_JUDGE_ACCEPTANCE", "judge 需要 --acceptance（验收标准）");
         }
-        const brainSession = ctx.flags["brain-session"];
-        if (brainSession === undefined || brainSession.length === 0) {
-          return err("ERR_MISSING_BRAIN_SESSION", "judge 需要 --brain-session（大脑会话 id，读其事件流作证据）");
-        }
-        const eventsLimitRaw = ctx.flags["events-limit"];
-        const eventsLimit = eventsLimitRaw !== undefined ? Number(eventsLimitRaw) : 50;
-        if (Number.isNaN(eventsLimit) || eventsLimit < 1) {
-          return err("ERR_OPENHANDS_CLI_INVALID_PARAMS", "--events-limit 必须是 ≥1 的数字");
+        const traceId = ctx.flags["trace"];
+        if (traceId === undefined || traceId.length === 0) {
+          return err("ERR_MISSING_JUDGE_TRACE", "judge 需要 --trace（trace id——mytiny-trace 分析注入作唯一证据）");
         }
         const timeoutRaw = ctx.flags["timeout"];
         const timeout = timeoutRaw !== undefined ? Number(timeoutRaw) : 300;
@@ -143,29 +166,14 @@ export function judgeCommands(): CliCommand[] {
 
         const client = ctx.client;
 
-        // 1. 证据：大脑事件流（原文 ≤8KB 内嵌；超长写临时文件注入路径——judge 可真正深查，🟡-2 审查处置）
-        let eventsText: string;
-        try {
-          const events = await client.sessionOps.events(brainSession, eventsLimit);
-          const raw = JSON.stringify(events);
-          if (raw.length <= 8000) {
-            eventsText = raw;
-          } else {
-            const tmpDir = join(workdir, ".mypi", "temp");
-            mkdirSync(tmpDir, { recursive: true });
-            const tmpFile = join(tmpDir, `judge-events-${brainSession}.json`);
-            writeFileSync(tmpFile, raw, "utf8");
-            eventsText = `${tmpFile}（事件流 ${raw.length} 字节超内嵌上限，请 read 该文件深查）`;
-          }
-        } catch (e) {
-          return err("ERR_OPENHANDS_CLIENT_TRANSPORT", `读大脑事件流失败: ${e instanceof Error ? e.message : String(e)}`);
+        // 1. 证据：trace 分析（唯一证据源——A 方案：不注入大脑事件流；失败不降级注入路径）
+        const analysis = loadTraceAnalysis(traceId, process.cwd());
+        if (!analysis.ok) {
+          return err("ERR_JUDGE_TRACE_UNAVAILABLE", `trace 分析不可用: ${analysis.message}`);
         }
+        const traceText = truncateEvidence(analysis.text);
 
-        // 2. 证据：trace 分析（--trace 时 exec mytiny-trace show --json 注入；失败回退绝对路径）
-        const traceId = ctx.flags["trace"];
-        const traceText = traceId !== undefined && traceId.length > 0 ? loadTraceAnalysis(traceId, process.cwd()) : undefined;
-
-        // 3. judge 会话：--session 复用（resume，kimi 历史累积） / 无 → 新 spawn
+        // 2. judge 会话：--session 复用（resume，kimi 历史累积） / 无 → 新 spawn
         let judgeId: string;
         const judgeSession = ctx.flags["session"];
         if (judgeSession !== undefined && judgeSession.length > 0) {
@@ -179,23 +187,33 @@ export function judgeCommands(): CliCommand[] {
           }
         }
 
-        // 4. 发验证消息（模板 + 验收标准 + 证据）
-        const message = buildVerifyMessage(acceptance, eventsText, traceText, workdir);
+        // 3. 发验证消息（模板 + 验收标准 + trace 证据 + 越权纪律）
+        const message = buildVerifyMessage(acceptance, traceText, workdir);
         try {
           await client.sessionOps.sendMessage(judgeId, message);
         } catch (e) {
           return err("ERR_OPENHANDS_CLIENT_TRANSPORT", `judge 会话发消息失败: ${e instanceof Error ? e.message : String(e)}`);
         }
 
-        // 5. 轮询 judge 状态到 finished（有界超时；终态非 finished 提前返回——💭1 审查处置）
+        // 4. 轮询 judge 状态到 finished（有界超时；终态非 finished 提前返回——💭1 审查处置）
+        //    白名单含 idle：spawn 后消息处理前状态短暂 idle（冒烟实测 ERR_JUDGE_TIMEOUT idle 误判），非终态
+        //    🟡-3 处置：非终态探测 finalResponse——服务器任务完成可能标 idle 而非 finished（verdict 已在
+        //    finalResponse），非空 = 已产出最终响应 → break 进 verdict 解析（不等满 timeout 误报）；
+        //    空/中间态继续轮询（探测不破坏正常轮询——只有非空才 break，有界超时兜底）
         const deadline = Date.now() + timeout * 1000;
+        // 真实非终态（探测 finalResponse 用；"" = 会话未找到，不探测避免对不存在会话 GET）
+        const NON_TERMINAL: ReadonlySet<string> = new Set(["running", "paused", "waiting", "idle"]);
         for (;;) {
           const st = await client.sessionOps.status(judgeId);
           const sts = st?.executionStatus ?? "";
           if (sts === "finished") break;
-          if (sts !== "" && sts !== "running" && sts !== "paused" && sts !== "waiting") {
+          if (!NON_TERMINAL.has(sts) && sts !== "") {
             // 终态非 finished（error/stuck/deleting 等）——不空等满 timeout
             return err("ERR_JUDGE_TIMEOUT", `judge 会话 ${judgeId} 状态 ${sts}（非 finished），未产出 verdict`);
+          }
+          if (NON_TERMINAL.has(sts)) {
+            const probe = await client.sessionOps.finalResponse(judgeId);
+            if (probe.response.length > 0) break;
           }
           if (Date.now() > deadline) {
             return err("ERR_JUDGE_TIMEOUT", `judge 会话 ${judgeId} 超时（${timeout}s）未产出 verdict`);
@@ -203,7 +221,7 @@ export function judgeCommands(): CliCommand[] {
           await sleep(2000);
         }
 
-        // 6. 读 verdict + 解析校验
+        // 5. 读 verdict + 解析校验
         const resp = await client.sessionOps.finalResponse(judgeId);
         const verdict = extractVerdict(resp.response);
         if (verdict === null || (verdict["verdict"] !== "pass" && verdict["verdict"] !== "fail")) {

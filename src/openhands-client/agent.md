@@ -37,6 +37,8 @@
 7. 不写用户主目录/盘符硬编码（no-user-path）；路径 env 注入 + 平台回退
 8. 错误码 `ERR_OPENHANDS_CLIENT_*` 前缀（COMMAND/TRANSPORT/...）
 9. 新增持久化字段 → 双轨写（engine.state 快照 + facts.jsonl 续接），恢复读快照不重放
+10. 新增事件类型必须追完整消费链：types.ts 联合（TransportEvent **和** EngineEvent）→ parseWsEvent 投影 → commands.ts handleTransportEvent 透传 emit → 测试（缺任一环 = 半截透传，坑 68-2）
+11. 壳/跨项目事件事实（事件名/字段/wire 序列化）先源码取证（event_service.py/acp_agent.py/sockets.py），不凭直觉写注释/测试——wire 形态 = `kind` 字段 + exclude_none（空字段缺席，无 type），新增事件测试贴近该形态（坑 68-1/68-3）
 
 ## 文档地图
 

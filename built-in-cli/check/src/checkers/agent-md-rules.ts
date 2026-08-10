@@ -89,10 +89,11 @@ export const agentMdRulesChecker: Checker = {
         });
       }
 
-      // freshness：引用路径真实存在（反引号内相对路径）
+      // freshness：引用路径真实存在（反引号内相对路径——文件或目录均可，文档地图指向目录合法）
       for (const m of content.matchAll(PATH_REF_RE)) {
         const ref = m[1]!;
-        if (!existsSync(join(rootDir, ref)) || !statSync(join(rootDir, ref)).isFile()) {
+        const abs = join(rootDir, ref);
+        if (!existsSync(abs) || (!statSync(abs).isFile() && !statSync(abs).isDirectory())) {
           diagnostics.push({
             code: "AGENT_MD_STALE_REF",
             severity,

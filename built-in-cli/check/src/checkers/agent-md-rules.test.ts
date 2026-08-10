@@ -132,6 +132,19 @@ export async function run() {
     }
   });
 
+  test("引用目录（文档地图指向目录）→ pass（文件或目录均合法）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "amr-"));
+    try {
+      mkdirSync(join(dir, "src", "x", "sub"), { recursive: true });
+      writeAgentMd(dir, "x", "指向 `src/x/sub/` 目录合法\n");
+      const r = await agentMdRulesChecker.check(dir, makeConfig());
+      assert.equal(r.passed, true);
+      assert.equal(r.diagnostics.some((d) => d.code === "AGENT_MD_STALE_REF"), false, "目录引用不误报");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("非 agent.md 文件不扫 + 目录递归收集", async () => {
     const dir = mkdtempSync(join(tmpdir(), "amr-"));
     try {

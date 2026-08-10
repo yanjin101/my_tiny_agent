@@ -284,9 +284,25 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
       // 改用正斜杠（Windows 文件 API 接受正斜杠路径），无 `\` 可被吃；`'` → `''`（powershell 单引号转义）
       const escPs = (s: string) => s.replace(/\\/g, "/").replace(/'/g, "''");
       const psCmd = `${envStr}Start-Process -FilePath '${escPs(def.command)}' -ArgumentList '${def.args.map(escPs).join("','")}' -WorkingDirectory '${escPs(def.cwd ?? env.projectRoot)}' -WindowStyle Hidden -PassThru | Select-Object -ExpandProperty Id`;
-      const out = io.execSync(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, {
-        timeout: 60_000, // Start-Process 本身快，但 PowerShell 首次加载/日志句柄可能慢——放宽
-      });
+      // 坑 77：powershell 密集启动偶发 0xC0000142（DLL 初始化失败，verify 场景 serviceStop+Start 连续调 powershell 触发）——
+      // Start-Process 失败重试 1 次（间隔 1s，系统级偶发，非命令错误）
+      let out: string;
+      try {
+        out = io.execSync(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, {
+          timeout: 60_000, // Start-Process 本身快，但 PowerShell 首次加载/日志句柄可能慢——放宽
+        });
+      } catch (e) {
+        const err = e as { status?: number };
+        if (err.status === 3221225794) {
+          // 0xC0000142 DLL 初始化失败——偶发，重试一次
+          await new Promise((r) => setTimeout(r, 1000));
+          out = io.execSync(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, {
+            timeout: 60_000,
+          });
+        } else {
+          throw e;
+        }
+      }
       const pidMatch = out.match(/\b(\d{3,})\b/);
       if (!pidMatch) throw serviceError(ERR.SPAWN, `${def.key} 启动失败（无 PID）: ${out.trim().slice(0, 100)}`);
       procs[def.key] = { pid: Number(pidMatch[1]), port: def.port };

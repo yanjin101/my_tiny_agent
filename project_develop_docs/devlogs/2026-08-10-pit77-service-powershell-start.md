@@ -27,11 +27,11 @@ built-in-cli/service/service-manager.ts（serviceStart powershell Start-Process�
 ## 修复（部分）
 
 - service-manager psCmd 路径反斜杠 → 正斜杠（坑 77 已修——powershell -Command 命令行层吞 `\`）
-- 验证流程：verify 前清干净残留进程（killOrphans）+ 单次复现后清理
-- **未完成**：tsx 环境下 Start-Process 仍失败（待定位——下次先看 e.stderr + 隔离环境再试，不反复改转义）
+- Start-Process 失败重试 1 次（0xC0000142 假设偶发——**实测无效**，verify 场景稳定复现）
+- **未定位**：verify 场景（B 前 serviceStop 后）0xC0000142 稳定复现；手动 node/tsx 单独 execSync 同命令成功——**serviceStop 是触发源假设**（killOrphans powershell 密集调用副作用 or 系统级），待隔离验证（B 前不清场直接 serviceStart，区分"serviceStart 自身" vs "serviceStop 后遗症"）
 
 ## 预防
 
 - 📖 **调试纪律（本次教训）**：① 失败先看 e.stderr（不是只看 e.message）② 手动复现会污染环境——复现后立即清理，测试不污染测试 ③ 同一方向最多 2 次尝试（用户级规则），2 次后停止审计，不反复试错
-- 📖 **service-manager 真实环境验证缺口**：service.test.ts 用 mock io，未覆盖真实 powershell Start-Process——集成测试（verify:agent-server）暴露；待定位后补 serviceStart 真实启动的回归
+- 📖 **service-manager 真实环境验证缺口**：service.test.ts 用 mock io，未覆盖真实 powershell Start-Process——集成测试（verify:agent-server）暴露；0xC0000142 待隔离定位后补 serviceStart 真实启动的回归
 - 案例：本坑留档

@@ -438,6 +438,179 @@ export async function run() {
   });
 
   // ---------------------------------------------------------------------------
+  // 异步 subagent 端点（plan 23 brain-subagent：POST /api/subagent/start + GET /api/subagent/{task_id}）
+  // mock sessionOps（judgeMock）→ start 即返 task_id / 查询 finished→output / running / error / 传输错误
+  // ---------------------------------------------------------------------------
+
+  const postSubagentStart = (baseUrl: string, body: Record<string, unknown>) =>
+    fetch(`${baseUrl}/api/subagent/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  test("subagent start：无 session → spawn（newSession + sendMessage）即返 task_id=session_id", async () => {
+    const { serve, calls } = await makeServe();
+    const res = await postSubagentStart(serve.baseUrl, { task: "子验证：检查 trace 证据" });
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { task_id: string; session_id: string } };
+    assert.equal(d.ok, true);
+    assert.equal(d.data.task_id, "judge-mock", "task_id = session_id（壳会话）");
+    assert.equal(d.data.session_id, "judge-mock");
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.newSession")), "无 session → spawn");
+    assert.ok(
+      calls.some((c) => c.startsWith("sessionOps.sendMessage:judge-mock:子验证")),
+      "任务书注入",
+    );
+    await serve.close();
+  });
+
+  test("subagent start：有 session → 复用（无 newSession），任务书发到指定会话", async () => {
+    const { serve, calls } = await makeServe();
+    const res = await postSubagentStart(serve.baseUrl, { task: "任务书B", session: "judge-1" });
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { task_id: string } };
+    assert.equal(d.data.task_id, "judge-1", "复用会话 id 即 task_id");
+    assert.ok(!calls.some((c) => c.startsWith("sessionOps.newSession")), "复用不 spawn");
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.sendMessage:judge-1:")), "任务书发到复用会话");
+    await serve.close();
+  });
+
+  test("subagent start：task 缺失/空 → 400 ERR_OPENHANDS_SERVE_SUBAGENT_TASK", async () => {
+    const { serve } = await makeServe();
+    for (const body of [{}, { task: "" }, { task: "   " }]) {
+      const res = await postSubagentStart(serve.baseUrl, body);
+      assert.equal(res.status, 400, `task=${JSON.stringify(body)} 应 400`);
+      const d = (await res.json()) as { ok: boolean; code: string };
+      assert.equal(d.ok, false);
+      assert.equal(d.code, "ERR_OPENHANDS_SERVE_SUBAGENT_TASK");
+    }
+    await serve.close();
+  });
+
+  test("subagent start：newSession 抛错 → ERR_SUBAGENT_BRIDGE_SPAWN（错误码原样透传）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.throwError = new Error("壳不可达");
+    const res = await postSubagentStart(serve.baseUrl, { task: "x" });
+    assert.equal(res.status, 400);
+    const d = (await res.json()) as { ok: boolean; code: string; message: string };
+    assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_SPAWN");
+    assert.ok(d.message.includes("壳不可达"), "透传原始错误信息");
+    await serve.close();
+  });
+
+  test("subagent start：sendMessage 抛错 → ERR_SUBAGENT_BRIDGE_SEND", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.throwError = new Error("任务书发送失败");
+    // 复用路径（session 给）→ 跳过 newSession，throwError 只命中 sendMessage
+    const res = await postSubagentStart(serve.baseUrl, { task: "x", session: "judge-1" });
+    assert.equal(res.status, 400);
+    const d = (await res.json()) as { ok: boolean; code: string };
+    assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_SEND");
+    await serve.close();
+  });
+
+  const getSubagent = (baseUrl: string, taskId: string, timeout?: number) => {
+    const q = timeout === undefined ? "" : `?timeout=${timeout}`;
+    return fetch(`${baseUrl}/api/subagent/${taskId}${q}`);
+  };
+
+  test("subagent 查询：finished → {status:'finished', output}（finalResponse 读最终输出）", async () => {
+    const { serve, judgeMock, calls } = await makeServe();
+    judgeMock.status = "finished";
+    judgeMock.sent = true; // 模拟 sendMessage 已发（mock finalResponse 区分前后）
+    judgeMock.finalResponse = "验证结论：trace 证据一致";
+    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { status: string; output?: string; session_id: string } };
+    assert.equal(d.ok, true);
+    assert.equal(d.data.status, "finished");
+    assert.equal(d.data.output, "验证结论：trace 证据一致");
+    assert.equal(d.data.session_id, "judge-mock");
+    assert.ok(calls.some((c) => c === "sessionOps.status:judge-mock"), "查壳状态");
+    assert.ok(calls.some((c) => c === "sessionOps.finalResponse"), "finalResponse 读输出");
+    await serve.close();
+  });
+
+  test("subagent 查询：running（未完成）→ {status:'running'}（单次查询不传 timeout 立即返）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.status = "running";
+    const t0 = Date.now();
+    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    assert.ok(Date.now() - t0 < 500, `单次查询立即返回（实测 ${Date.now() - t0}ms）`);
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { status: string; session_id: string } };
+    assert.equal(d.data.status, "running");
+    assert.equal(d.data.session_id, "judge-mock");
+    assert.ok(!("output" in d.data), "running 无 output");
+    await serve.close();
+  });
+
+  test("subagent 查询：终态非 finished（error）→ {status:'error'}（提前返回不空等）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.status = "error";
+    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { status: string; session_id: string } };
+    assert.equal(d.data.status, "error");
+    assert.equal(d.data.session_id, "judge-mock");
+    await serve.close();
+  });
+
+  test("subagent 查询：挂起超时（timeout 短于完成）→ {status:'running'}（有界挂起，HTTP 端点能力）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.status = "running";
+    const t0 = Date.now();
+    const res = await getSubagent(serve.baseUrl, "judge-mock", 80);
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { status: string } };
+    assert.equal(d.data.status, "running", "到期仍 running");
+    assert.ok(Date.now() - t0 >= 70, "确实挂起了（非立即返回）");
+    await serve.close();
+  });
+
+  test("subagent 查询：挂起期间 finished → {status:'finished', output}（长轮询完成信号）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.status = "running";
+    judgeMock.sent = true;
+    judgeMock.finalResponse = "完成结论";
+    // 挂起窗口内（首次 status 后 ~150ms）壳翻转 finished → 端点立即返回，不等满 timeout
+    const p = getSubagent(serve.baseUrl, "judge-mock", 5000);
+    setTimeout(() => { judgeMock.status = "finished"; }, 150);
+    const res = await p;
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { status: string; output?: string } };
+    assert.equal(d.data.status, "finished", "挂起期间完成 → finished 即返");
+    assert.equal(d.data.output, "完成结论");
+    await serve.close();
+  });
+
+  test("subagent 查询：status 抛错 → 400 ERR_SUBAGENT_BRIDGE_TRANSPORT（查询路径传输错误）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.throwError = new Error("壳查询失败");
+    const res = await getSubagent(serve.baseUrl, "judge-mock");
+    assert.equal(res.status, 400);
+    const d = (await res.json()) as { ok: boolean; code: string };
+    assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_TRANSPORT");
+    await serve.close();
+  });
+
+  test("subagent 查询：timeout 非法（NaN/负/小数）→ 400 不静默降级", async () => {
+    const { serve } = await makeServe();
+    for (const bad of ["abc", "-5", "1.5"]) {
+      const res = await getSubagent(serve.baseUrl, "judge-mock", bad as unknown as number);
+      assert.equal(res.status, 400, `timeout=${bad} 应 400`);
+      const d = (await res.json()) as { ok: boolean; code: string };
+      assert.equal(d.ok, false);
+      assert.equal(d.code, "ERR_OPENHANDS_SERVE_SUBAGENT_TIMEOUT");
+    }
+    // 合法 timeout 正常（0 = 单次查询立即返）
+    const ok = await getSubagent(serve.baseUrl, "judge-mock", 0);
+    assert.equal(ok.status, 200, "timeout=0 正常");
+    await serve.close();
+  });
+
+  // ---------------------------------------------------------------------------
   // 监督桥 bash（plan 22：脚本调端点 → 信号输出退出 → 宿主 notification 注入主 agent loop）
   // mock 端点响应 → 有提醒 SUPERVISOR_REMINDER / 无提醒空输出 / 错误 SUPERVISOR_ERROR
   // spawn 非阻塞（execFileSync 会阻塞事件循环 → mock server 无法响应 → 死锁）

@@ -62,3 +62,21 @@ export interface JudgeCheckRequest {
   /** 监督者会话 id（给 → resume 复用，kimi 历史累积；无 → 新 spawn） */
   session?: string;
 }
+
+/** 异步 subagent 端点请求体（POST /api/subagent/start——brain-subagent，plan 23） */
+export interface SubagentStartRequest {
+  /** 任务书（subagent 要执行的 prompt——必填；spawn/复用会话后注入） */
+  task: string;
+  /** 复用会话 id（给 → 直通 sendMessage，kimi 历史累积；无 → 新 spawn） */
+  session?: string;
+}
+
+/** 异步 subagent 查询响应 data（GET /api/subagent/{task_id}——brain-subagent，plan 23） */
+export interface SubagentStatusData {
+  /** 壳会话状态投影：finished（已产出最终输出）/ running（未完成，含挂起超时）/ error（终态非 finished） */
+  status: "running" | "finished" | "error";
+  /** finished 时 subagent 最终输出（finalResponse.response——消费方解析语义） */
+  output?: string;
+  /** 会话 id（= task_id） */
+  session_id: string;
+}

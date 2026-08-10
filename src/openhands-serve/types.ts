@@ -16,6 +16,10 @@ export interface ServeOptions {
   projectRoot?: string;
   /** trace 落盘目录（显式传入才挂 TraceRecorder——记录端 B 壳内小脑链路；不传则不挂） */
   tracesDir?: string;
+  /** 观测页静态目录（默认 src/openhands-serve/static——D2 收编：观测页归本项目 serve 托管） */
+  staticDir?: string;
+  /** 壳 baseUrl（观测页 WS 直连目标；env SHELL_BASE_URL 兜底 127.0.0.1:8000——观测页 window.SHELL_BASE_URL 注入） */
+  shellBaseUrl?: string;
   /** 监听端口（默认 17892——区别于旧引擎 HTTP MCP 17891） */
   port?: number;
   /** 监听主机（默认 127.0.0.1） */

@@ -208,6 +208,24 @@ export async function run() {
     assert.deepEqual(list.map((s) => s.sessionId), ["conv-1", "conv-2"]);
   });
 
+  test("sessionEventsSearch → GET /{id}/events/search（观测面板历史加载）", async () => {
+    const { transport } = makeTransport({
+      "/events/search": {
+        items: [
+          { kind: "ConversationStateUpdateEvent", key: "execution_status", value: { execution_status: "running" } },
+          { kind: "ACPToolCallEvent", tool_call_id: "tc-1", title: "screen-capture", status: "success" },
+        ],
+        next_page_id: null,
+      },
+    });
+    const items = await transport.sessionEventsSearch({ sessionId: "conv-1", limit: 100 });
+    assert.ok(
+      transport.calls.some((c) => c.method === "GET" && c.path === "/api/conversations/conv-1/events/search?limit=100"),
+      "走 events/search 端点（limit 透传）",
+    );
+    assert.equal(items.length, 2, "返回 items 数组");
+  });
+
   test("approvePermission → POST /{id}/events/respond_to_confirmation（accept/reject，sessionId 显式传）", async () => {
     const { transport } = makeTransport({
       "/api/conversations": { id: "conv-1" },

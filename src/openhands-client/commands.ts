@@ -539,6 +539,11 @@ export class OpenHandsClient {
     return this.transport.sessionListFull();
   }
 
+  /** sessionEvents：读指定会话历史事件（官方 GET /{id}/events/search 投影——观测面板历史加载；无副作用） */
+  async sessionEvents(opts: { sessionId: string; limit?: number }): Promise<unknown[]> {
+    return this.transport.sessionEventsSearch(opts);
+  }
+
   /** result：读当前会话最终结论（官方 GET /{id}/agent_final_response；无副作用） */
   async result(): Promise<AgentFinalResponse> {
     const s = this.state.get();

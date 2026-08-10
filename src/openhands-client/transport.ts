@@ -88,6 +88,11 @@ export class InMemoryTransport implements ITransport {
     }));
   }
 
+  async sessionEventsSearch(opts: { sessionId: string; limit?: number }): Promise<unknown[]> {
+    this.calls.push(`sessionEventsSearch:${JSON.stringify(opts)}`);
+    return []; // 骨架：无事件存储；serve 测试断言调用即可
+  }
+
   async sessionGoalStart(opts: { sessionId: string; objective: string; maxIterations?: number }): Promise<{ ok: boolean }> {
     this.calls.push(`sessionGoalStart:${JSON.stringify(opts)}`);
     return { ok: true };

@@ -11,6 +11,8 @@
 // =============================================================================
 
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, sep } from "node:path";
 
 import { createOpenHandsClient } from "../openhands-client/index.ts";
 import type { OpenHandsClient, StateSnapshot } from "../openhands-client/index.ts";
@@ -19,6 +21,17 @@ import { TraceRecorder } from "../openhands-client/trace-recorder.ts";
 import type { BufferedEvent, CommandHandler, ServeOptions, ServeServer } from "./types.ts";
 
 export type { ServeOptions, ServeServer } from "./types.ts";
+
+/** 静态文件 MIME（观测页托管——纯静态，无新依赖） */
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
 
 /** 命令分发（决策矩阵命令；注册表开闭原则：新增命令 = 加一项，分发零改动） */
 const COMMANDS: Record<string, CommandHandler> = {
@@ -46,6 +59,10 @@ const COMMANDS: Record<string, CommandHandler> = {
 export async function startServe(options: ServeOptions): Promise<ServeServer> {
   const log = options.log ?? ((msg: string) => process.stderr.write(msg + "\n"));
   const eventTimeoutMs = options.eventTimeoutMs ?? 10_000;
+  // 观测页静态目录（D2 收编：默认 src/openhands-serve/static；可注入测试/自定义）
+  const staticDir = options.staticDir ?? join(import.meta.dirname, "static");
+  // 壳 baseUrl（观测页 WS 直连目标；页面注入 window.SHELL_BASE_URL）——去尾斜杠（防页面拼出 ws://host//sockets 双斜杠）
+  const shellBaseUrl = (options.shellBaseUrl ?? process.env.SHELL_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
 
   const client: OpenHandsClient =
     options.clientFactory !== undefined
@@ -105,6 +122,12 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
     res.end(JSON.stringify(body));
   };
 
+  /** 解析 limit 查询参数：非正整数/NaN → null（调用方返回 400，不静默降级） */
+  const parseLimit = (raw: string | null, fallback: number): number | null => {
+    const n = Number(raw ?? fallback);
+    return Number.isInteger(n) && n >= 1 ? Math.min(n, 100) : null;
+  };
+
   const snapshotData = (s: StateSnapshot): Record<string, unknown> => ({
     execution_status: s.execution_status,
     session_id: s.session_id,
@@ -130,6 +153,41 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
     const path = url.pathname;
     const method = req.method ?? "GET";
+
+    // GET /static/* — 观测页静态托管（D2 收编：观测页归本项目 serve；壳不再是静态宿主）
+    if (method === "GET" && path.startsWith("/static/")) {
+      const rel = path.slice("/static/".length);
+      // 路径穿越防护：normalize 后必须落在 staticDir 子树内（带分隔符边界——防同前缀兄弟目录命中）
+      const root = normalize(staticDir) + sep;
+      const file = normalize(join(staticDir, rel));
+      try {
+        // stat().isFile() 防目录（readFileSync 目录抛 EISDIR → async handler 内 unhandled rejection 崩进程）
+        if (rel.length === 0 || (file !== normalize(staticDir) && !file.startsWith(root)) || !statSync(file).isFile()) {
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("not found");
+          return;
+        }
+        const body = readFileSync(file);
+        res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream" });
+        // 观测页注入壳 baseUrl（WS 直连目标）——页面 window.SHELL_BASE_URL
+        // 转义 < >：JSON.stringify 不转义，shellBaseUrl 含 </script> 会逃逸出 script 块（同源 XSS）
+        if (extname(file) === ".html" && body.toString("utf-8").includes("</head>")) {
+          const safe = JSON.stringify(shellBaseUrl).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+          const injected = body.toString("utf-8").replace(
+            "</head>",
+            `<script>window.SHELL_BASE_URL = ${safe};</script></head>`,
+          );
+          res.end(injected);
+          return;
+        }
+        res.end(body);
+      } catch {
+        // 任何 I/O 异常（文件被删/权限/符号链接）→ 404，不崩进程
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("not found");
+      }
+      return;
+    }
 
     // GET /api/status — 快照（无副作用）
     if (method === "GET" && path === "/api/status") {
@@ -187,6 +245,53 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
         json(res, 400, { ok: false, code, message });
       }
       return;
+    }
+
+    // GET /api/sessions — 会话列表（观测面板：本项目 serve 消费层端点，投影壳 conversations/search）
+    if (method === "GET" && path === "/api/sessions") {
+      const limit = parseLimit(url.searchParams.get("limit"), 20);
+      if (limit === null) {
+        json(res, 400, { ok: false, code: "ERR_OPENHANDS_SERVE_SESSIONS", message: "limit 必须是正整数" });
+        return;
+      }
+      try {
+        const summaries = await client.list();
+        // 投影：保留观测页依赖字段（id/execution_status/title/created_at）
+        const sessions = summaries.slice(0, limit).map((s) => ({
+          id: s.sessionId,
+          execution_status: s.executionStatus,
+          title: s.title,
+          created_at: s.createdAt,
+          updated_at: s.updatedAt,
+        }));
+        json(res, 200, { ok: true, sessions });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        const code = e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_SERVE_SESSIONS";
+        json(res, 400, { ok: false, code, message });
+      }
+      return;
+    }
+
+    // GET /api/sessions/{id}/events?limit=N — 会话历史事件（观测面板历史加载，投影壳 events/search）
+    if (method === "GET" && path.startsWith("/api/sessions/") && path.endsWith("/events")) {
+      const id = path.slice("/api/sessions/".length, -"/events".length);
+      if (id.length > 0) {
+        const limit = parseLimit(url.searchParams.get("limit"), 100);
+        if (limit === null) {
+          json(res, 400, { ok: false, code: "ERR_OPENHANDS_SERVE_SESSION_EVENTS", message: "limit 必须是正整数" });
+          return;
+        }
+        try {
+          const items = await client.sessionEvents({ sessionId: id, limit });
+          json(res, 200, { ok: true, items });
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          const code = e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_SERVE_SESSION_EVENTS";
+          json(res, 400, { ok: false, code, message });
+        }
+        return;
+      }
     }
 
     json(res, 404, { ok: false, code: "ERR_OPENHANDS_SERVE_NOT_FOUND", message: `no route: ${method} ${path}` });

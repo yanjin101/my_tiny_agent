@@ -249,6 +249,8 @@ export interface ITransport {
   sessionList(): Promise<SessionInfo[]>;
   /** 会话列表（官方 GET /api/conversations/search——带状态/标题，控制面投影） */
   sessionListFull(): Promise<ConversationSummary[]>;
+  /** 会话事件历史（官方 GET /api/conversations/{id}/events/search——观测面板历史加载） */
+  sessionEventsSearch(opts: { sessionId: string; limit?: number }): Promise<unknown[]>;
   /** goal 循环启动（官方 POST /{id}/goal——objective + max_iterations；后台自治循环） */
   sessionGoalStart(opts: { sessionId: string; objective: string; maxIterations?: number }): Promise<{ ok: boolean }>;
   /** goal 循环停止（官方 POST /{id}/goal/stop——只停 loop，不删会话，可 resume） */

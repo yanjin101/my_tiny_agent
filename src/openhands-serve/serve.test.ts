@@ -93,17 +93,30 @@ export async function run() {
         calls.push("status");
         return { execution_status: Status.IDLE, session_id: null, workflow_ref: null, stage: null, escalation: null, updated_at: 1 };
       },
+      list: async () => {
+        calls.push("list");
+        return [
+          { sessionId: "brain-1", executionStatus: "running", title: "大脑", createdAt: "2026-08-10T00:00:00Z" },
+          { sessionId: "cb-1", executionStatus: "running", title: "屏幕 workflow", createdAt: "2026-08-10T00:00:01Z" },
+        ];
+      },
+      sessionEvents: async (opts?: { sessionId: string; limit?: number }) => {
+        calls.push(`sessionEvents:${JSON.stringify(opts ?? {})}`);
+        return [{ kind: "ConversationStateUpdateEvent", key: "execution_status", value: { execution_status: "running" } }];
+      },
     };
     return { client, calls, triggerEngine };
   };
 
-  const makeServe = async (opts?: { watchdogMs?: number }) => {
+  const makeServe = async (opts?: { watchdogMs?: number; staticDir?: string; shellBaseUrl?: string }) => {
     const fake = makeFakeClient();
     const serve = await startServe({
       stateDir: mkdtempSync(join(tmpdir(), "serve-")),
       port: 0,
       eventTimeoutMs: 300, // 短超时测试长轮询
       ...(opts?.watchdogMs !== undefined ? { watchdogMs: opts.watchdogMs } : {}),
+      ...(opts?.staticDir !== undefined ? { staticDir: opts.staticDir } : {}),
+      ...(opts?.shellBaseUrl !== undefined ? { shellBaseUrl: opts.shellBaseUrl } : {}),
       clientFactory: () => fake.client as never,
       log: () => {},
     });
@@ -211,6 +224,85 @@ export async function run() {
     assert.ok(calls.includes("resume:{\"instruction\":\"继续\"}"), "resume 参数透传 instruction");
     assert.ok(calls.includes("confirm:{\"instruction\":\"好\"}"), "confirm 参数透传 instruction");
     assert.ok(calls.includes("finish:中止"), "finish 参数透传 reason");
+    await serve.close();
+  });
+
+  test("观测面板：静态托管（D2 收编——观测页归本项目 serve）", async () => {
+    // 临时静态目录：放一个占位 html，断言 serve 托管 + 注入 SHELL_BASE_URL
+    const staticDir = mkdtempSync(join(tmpdir(), "serve-static-"));
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(staticDir, "dash.html"), "<!DOCTYPE html><html><head></head><body>dash</body></html>", "utf-8");
+    const { serve } = await makeServe({ staticDir });
+    const res = await fetch(`${serve.baseUrl}/static/dash.html`);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(text.includes("dash"), "静态文件内容可读");
+    assert.ok(text.includes("window.SHELL_BASE_URL"), "观测页注入壳 baseUrl（WS 直连目标）");
+    assert.ok(text.includes("http://127.0.0.1:8000"), "默认壳 baseUrl 注入");
+    // 路径穿越防护：../ 逃逸 → 404
+    const escape = await fetch(`${serve.baseUrl}/static/../serve.test.ts`);
+    assert.equal(escape.status, 404, "路径穿越应被拦截");
+    // 目录请求（无文件名）→ 404 不崩进程（EISDIR 防护，审查 🔴-1）
+    const dirRes = await fetch(`${serve.baseUrl}/static/`);
+    assert.equal(dirRes.status, 404, "目录请求应 404（不 readFileSync 目录）");
+    // serve 仍存活（进程未因目录请求崩溃）
+    const alive = await fetch(`${serve.baseUrl}/api/status`);
+    assert.equal(alive.status, 200, "目录请求后 serve 仍响应（进程未崩）");
+    await serve.close();
+  });
+
+  test("观测面板：shellBaseUrl 注入转义（</script> 逃逸防护，审查 🟡-2）", async () => {
+    const staticDir = mkdtempSync(join(tmpdir(), "serve-static-"));
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(staticDir, "dash.html"), "<!DOCTYPE html><html><head></head><body>dash</body></html>", "utf-8");
+    // 恶意 shellBaseUrl：含 </script> 逃逸载荷——注入必须转义为 \u003c/\u003e（JSON 转义），否则同源 XSS
+    const evil = "http://x</script><script>alert(1)</script>";
+    const { serve } = await makeServe({ staticDir, shellBaseUrl: evil });
+    const res = await fetch(`${serve.baseUrl}/static/dash.html`);
+    const text = await res.text();
+    assert.ok(text.includes("\\u003c/script\\u003e"), "< 应转义为 \\u003c（防 </script> 逃逸）");
+    assert.ok(!text.includes(`"${evil}"`), "恶意值不应以裸形式注入");
+    assert.ok(!text.includes("</script><script>alert(1)</script>"), "无未转义脚本逃逸");
+    await serve.close();
+  });
+
+  test("观测面板：limit 非法参数 → 400（不静默空/绕过上限，审查 🟡-1）", async () => {
+    const { serve } = await makeServe();
+    for (const bad of ["abc", "-5", "0"]) {
+      const res = await fetch(`${serve.baseUrl}/api/sessions?limit=${bad}`);
+      assert.equal(res.status, 400, `limit=${bad} 应 400`);
+      const d = (await res.json()) as { ok: boolean };
+      assert.equal(d.ok, false);
+    }
+    const ev = await fetch(`${serve.baseUrl}/api/sessions/brain-1/events?limit=abc`);
+    assert.equal(ev.status, 400, "events limit=abc 应 400");
+    // 合法 limit 正常
+    const ok = await fetch(`${serve.baseUrl}/api/sessions?limit=5`);
+    assert.equal(ok.status, 200, "limit=5 正常");
+    await serve.close();
+  });
+
+  test("观测面板：GET /api/sessions → 会话列表（消费层端点，投影壳 conversations/search）", async () => {
+    const { serve, calls } = await makeServe();
+    const res = await fetch(`${serve.baseUrl}/api/sessions?limit=20`);
+    const d = (await res.json()) as { ok: boolean; sessions: Array<{ id: string; execution_status: string; title: string }> };
+    assert.equal(d.ok, true);
+    assert.equal(d.sessions.length, 2, "两会话（大脑 + 小脑）");
+    assert.ok(calls.includes("list"), "走 client.list()（消费层调壳）");
+    assert.equal(d.sessions[0]!.id, "brain-1");
+    assert.equal(d.sessions[0]!.execution_status, "running");
+    assert.equal(d.sessions[0]!.title, "大脑", "投影保留观测页依赖字段");
+    await serve.close();
+  });
+
+  test("观测面板：GET /api/sessions/{id}/events → 历史事件（投影壳 events/search）", async () => {
+    const { serve, calls } = await makeServe();
+    const res = await fetch(`${serve.baseUrl}/api/sessions/brain-1/events?limit=100`);
+    const d = (await res.json()) as { ok: boolean; items: unknown[] };
+    assert.equal(d.ok, true);
+    assert.ok(Array.isArray(d.items) && d.items.length >= 1, "返回历史事件数组");
+    assert.ok(calls.some((c) => c.startsWith("sessionEvents:")), "走 client.sessionEvents()");
+    assert.ok(calls.some((c) => c.includes("brain-1")), "会话 id 透传");
     await serve.close();
   });
 

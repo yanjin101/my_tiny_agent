@@ -203,6 +203,16 @@ export class OpenHandsTransport implements ITransport {
     return summaries.filter((x): x is ConversationSummary => x !== null);
   }
 
+  /** sessionEventsSearch → GET /api/conversations/{id}/events/search（观测面板历史加载；响应 {items, next_page_id}）——next_page_id 忽略：观测页初始加载 100 条上限可接受，分页留后续（design 未登记限制，已知） */
+  async sessionEventsSearch(opts: { sessionId: string; limit?: number }): Promise<unknown[]> {
+    const limit = opts.limit ?? 100;
+    const data = (await this.request(
+      "GET",
+      `/api/conversations/${opts.sessionId}/events/search?limit=${limit}`,
+    )) as Record<string, unknown> | null;
+    return Array.isArray(data?.items) ? (data.items as unknown[]) : [];
+  }
+
   /** sessionGoalStart → POST /api/conversations/{id}/goal（StartGoalRequest{objective, max_iterations}） */
   async sessionGoalStart(opts: {
     sessionId: string;

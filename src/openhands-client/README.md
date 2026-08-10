@@ -29,6 +29,7 @@ src/openhands-client/
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
 ├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
 ├── commands.ts           ← OpenHandsClient（命令 + 事件透传 + escalate/notifyStuck 状态转换命令）
+├── run-subagent.ts       ← 通用 subagent 调用骨架（runSubagent：会话 spawn/resume + 任务书 + 轮询 + 输出；judge/serve 监督端点复用，plan 22）
 ├── tool-state-tracker.ts ← ToolStateTracker（消费方判定层）+ ToolStateStore（工具状态文件，Agent 级）
 ├── index.ts              ← 门面 createOpenHandsClient + re-export（只核心，无 ESM 环）
 └── *.test.ts             ← 状态机矩阵 / 命令全链路 / Transport 端点映射 / 判定层
@@ -39,6 +40,7 @@ src/openhands-client/
 - `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）；审批入口 = `ToolStateTrackerOptions.allowPrefixes`
 - `OpenHandsClient` —— `run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status` + `goalStart/Stop/Resume/list/result` + `escalate/notifyStuck`（消费方判定后驱动状态转换）+ `onEngine/onSignal`
 - `OpenHandsClient.sessionOps` —— 会话直通（`newSession/sendMessage/events/finalResponse/status`，不经状态机、操作任意会话；judge 工具面等消费方业务用，plan 20）
+- `runSubagent(sessionOps, {sessionId?, task, timeoutMs?, cwd?})` —— **通用 subagent 调用骨架**（plan 22 subagent-bridge）：无 sessionId → newSession（spawn）/ 有 → 复用（resume）→ sendMessage 注入任务书 → 轮询 status 到 finished（有界超时；终态非 finished 提前抛 `ERR_SUBAGENT_BRIDGE_SESSION_ERROR`；白名单内探测 finalResponse 非空且 ≠ prevOutput 即视为完成——🟡-2 防陈旧：复用路径 sendMessage 前记录 prevOutput，探测相等继续轮询，宁等不返回上次结论）→ finalResponse 读输出 → `{output, sessionId}`。**判定语义（verdict/提醒）留在各消费方**——judge 命令 = 验证配置（错误映射回 ERR_JUDGE_*）；serve 监督端点 = 监督配置。错误码 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT——TRANSPORT 为轮询中途 status()/finalResponse() 传输错误统一归类，2026-08-10 对抗式审查 💭-9 处置）
 - `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— 消费方判定器（no_progress 计数 → onStuck / escalate 解析 → onEscalate / 审批决策）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
 - `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— guardrail LLM 布局保护审批器（self-discipline，见下节）

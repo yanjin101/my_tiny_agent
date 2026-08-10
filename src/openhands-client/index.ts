@@ -23,6 +23,8 @@ export {
 } from "./state-machine.ts";
 export { EventBus } from "./events.ts";
 export { ToolStateTracker, ToolStateStore, type ToolState, type ToolStateTrackerOptions, type ToolStateTrackerHooks } from "./tool-state-tracker.ts";
+export { runSubagent, SubagentBridgeError, SUBAGENT_BRIDGE_ERROR_CODES } from "./run-subagent.ts";
+export type { SubagentBridgeErrorCode, RunSubagentOptions, RunSubagentResult } from "./run-subagent.ts";
 export {
   Status,
   EXECUTION_STATUSES,

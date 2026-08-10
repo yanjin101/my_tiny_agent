@@ -21,6 +21,7 @@
 - 新增**控制命令** → `commands.ts` 类方法 + 状态机合法转换（`validateTransition` 强制；`state-machine.ts` 8 态转换表）
 - 新增**transport 端点映射** → `transport-openhands.ts` 方法（壳 REST/WS 取证：`/api/conversations/*` + `/sockets/events/{id}`）
 - 新增**事件类型** → `types.ts` TransportEvent / EngineEvent 联合（parseWsEvent 投影 + commands.ts 透传 emit）
+- 新增**subagent 骨架** → `run-subagent.ts`（runSubagent 通用调用：会话/任务书/轮询/结论——judge 验证与 serve 监督端点复用，判定语义留消费方）
 - 新增**工具** → 消费方（openhands-tools/）MCP 面，**不注册本模块**（computer-use 未注册拍板）
 - 审批/判定（no_progress/STUCK/escalate）**上移消费方**——本模块零业务判定（纯适配层）
 

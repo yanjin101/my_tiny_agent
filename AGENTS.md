@@ -54,7 +54,7 @@
 | 结构树路径必须真实存在（树是导航） | 🔒 | `tree-consistency` |
 | 配置式规则引擎（目录 README/命名/TODO 残留） | 🔒 | `rules` |
 | 已完成 plan 引用的路径必须真实存在 | 🔒 | `plan-status-consistency` |
-| plan ticket 闭环（已完成必须验收全勾 + 完成 checklist 全勾；进行中全勾提醒） | 🔒 | `plan-ticket-closure` |
+| plan ticket 闭环（已完成必须验收全勾 + 完成 checklist 全勾；进行中全勾提醒；**>1 张进行中拦截**） | 🔒 | `plan-ticket-closure` |
 | 注册 CLI 的 help --json 必须满足 CLIHelpResponse 契约（scanner 直接消费） | 🔒 | `cli-contract` |
 | 平铺 spec/design/plan 时序（spec ≤ design ≤ plan） | 🔒 | `doc-order` |
 | markdown 链接锚点有对应标题 | 🔒 | `link-anchor` |

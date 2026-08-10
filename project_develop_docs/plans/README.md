@@ -94,7 +94,8 @@ Plan 就是 mypi 的 ticket——状态行（待实施/进行中/已完成）+ B
 
 - **开工前先认领**：把状态行从"待实施"改"进行中"——先认领后开工，防并发会话抢同一张票
 - **一次只认领一个 plan**，干完再拿下一个（"never resolve more than one ticket per session"）
-- 认领即状态行的修改——没有任何程序检查，靠 skill 引导 + agent 自觉
+- 认领即状态行的修改——程序强制：`plan-ticket-closure` check 拦"双进行中"（>1 张进行中 = error，坑 3 实证 plan 26/27）
+- **方向重定向收尾纪律（坑 3 教训）**：用户拍板改变方向导致 plan 剩余项职责转移时（如 serve 移除 → service 化，剩余项被新 plan 承接），**必须先收尾原 plan 再开新 plan**——剩余项逐条标注"由 {新 plan} 承接"+ 状态改"已完成（剩余项转移）"+ 验收/checklist 全勾；否则双进行中 + 新 plan 在 blocker 未解阻时认领
 
 ### frontier（前沿 = 下一个可做的）
 

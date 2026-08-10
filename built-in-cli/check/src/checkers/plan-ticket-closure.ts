@@ -143,6 +143,8 @@ export const planTicketClosureChecker: Checker = {
     const severity: Severity = cfg.severity === "warning" ? "warning" : "error";
     const ignore = cfg.ignorePatterns ?? [];
     const plansDir = join(rootDir, cfg.plansDir);
+    /** 收集"进行中"plan 文件名（双进行中违规判定，坑 3——plan 26/27 双进行中） */
+    const inProgressPlans: string[] = [];
 
     let entries;
     try {
@@ -174,6 +176,8 @@ export const planTicketClosureChecker: Checker = {
 
       const state = parsePlanTicket(content);
       if (state === null || state.status === "待实施") continue; // template / 未开工
+
+      if (state.status === "进行中") inProgressPlans.push(entry.name);
 
       if (state.status === "已完成" && state.acceptanceUnchecked > 0) {
         diagnostics.push({
@@ -230,6 +234,18 @@ export const planTicketClosureChecker: Checker = {
           docRef: "plans/README.md（Plan 推进 · 完成）",
         });
       }
+    }
+
+    // 双进行中违规（坑 3——plan 26/27 双进行中实证）：一次只认领一个 plan；
+    // 方向重定向（剩余项职责转移）时原 plan 必须先收尾（标注转移 + 关闭）再开新 plan
+    if (inProgressPlans.length > 1) {
+      diagnostics.push({
+        code: "PLAN_MULTIPLE_IN_PROGRESS",
+        severity,
+        message: `${inProgressPlans.length} 张 plan 同时"进行中"（${inProgressPlans.join(" / ")}）— 一次只认领一个 plan；方向重定向时先收尾原 plan（剩余项标注"由 X plan 承接"）再开新 plan`,
+        sourcePath: plansDir,
+        docRef: "plans/README.md（Plan 推进 · 认领）",
+      });
     }
 
     return {

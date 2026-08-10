@@ -246,6 +246,34 @@ export async function run() {
     }
   });
 
+  test("2 张 plan 同时进行中 → error（PLAN_MULTIPLE_IN_PROGRESS）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ptc-"));
+    try {
+      mkdirSync(join(dir, "plans"), { recursive: true });
+      writeFileSync(join(dir, "plans", "26-a.md"), "# Plan A\n> 状态：进行中\n\n## 验收标准\n- [ ] 1\n");
+      writeFileSync(join(dir, "plans", "27-b.md"), "# Plan B\n> 状态：进行中\n\n## 验收标准\n- [ ] 1\n");
+      const r = await planTicketClosureChecker.check(dir, makeConfig());
+      assert.equal(r.passed, false);
+      assert.equal(r.diagnostics.some((d) => d.code === "PLAN_MULTIPLE_IN_PROGRESS" && d.severity === "error"), true);
+      assert.equal(r.diagnostics.some((d) => d.message.includes("26-a") && d.message.includes("27-b")), true, "消息列出两张进行中 plan");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("单张进行中 + 单张已完成 → pass（无双进行中）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ptc-"));
+    try {
+      mkdirSync(join(dir, "plans"), { recursive: true });
+      writeFileSync(join(dir, "plans", "26-a.md"), "# Plan A\n> 状态：进行中\n\n## 验收标准\n- [ ] 1\n");
+      writeFileSync(join(dir, "plans", "25-b.md"), "# Plan B\n> 状态：已完成\n\n## 验收标准\n- [x] 1\n\n## 完成 checklist\n- [x] 1\n");
+      const r = await planTicketClosureChecker.check(dir, makeConfig());
+      assert.equal(r.diagnostics.some((d) => d.code === "PLAN_MULTIPLE_IN_PROGRESS"), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await Promise.all(tests);
   console.log(`  plan-ticket-closure: ${passed} 通过, ${failed} 失败`);
   if (failed > 0) throw new Error(`plan-ticket-closure 测试失败 ${failed} 项`);

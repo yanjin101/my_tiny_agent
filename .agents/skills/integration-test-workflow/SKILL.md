@@ -1,0 +1,68 @@
+---
+name: integration-test-workflow
+title: Integration Test Workflow（模板）
+description: 面向测试的通用开发方法论模板——任何"预期行为 → 可验证判据 → 测试 workflow → 自测试验证"的任务都适用。用于约束主 agent 在做验证类任务时不跑偏（先定义预期行为契约，再写测试脚本，再实现，自测试全判据绿才算完成）。
+type: prompt
+whenToUse: 开发需要面向测试验证的功能（集成测试/端到端/服务验证/行为约束类任务）；或用户要求"先写测试 workflow 防跑偏"时
+---
+
+# Integration Test Workflow（模板）
+
+> 本文件是 **workflow 模板**（泛用方法论），不是实例。**实例** = 模板在具体场景的落地（如 `e2e-supervision` = 本模板的"端到端 goal 闭环观测"实例；agent-server service 验证 = 待实例化）。模板管"怎么面向测试组织开发"，`develop-workflow` 管"怎么走 spec→design→plan→review 开发流程"——功能开发 = 两者都加载。
+
+## 核心流程（防跑偏骨架，顺序不可跳）
+
+```
+1. 预期行为定义（先写）→ 拆成"预期行为 → 可验证判据"表
+2. 测试 workflow 脚本（实现前写）→ 自测试命令（verify:xxx），断言所有判据
+3. 实现 → 按预期行为实现
+4. 自测试验证 → 跑 verify:xxx，所有判据绿 = 完成
+5. 回归 → 全量 verify 不破
+```
+
+### Step 1：预期行为定义（需求契约）
+
+- 把目标拆成**可机械判定的判据表**：`| 预期行为 | 可验证判据 |`（如：start 拉起 → `mytiny-service start` 后端口就绪探测 200；stop 杀干净 → 进程消失 + 端口释放）
+- **判据写不清 = 需求没想清**——这是给用户确认的契约，用户拍板后才进入 Step 2
+- 判据必须是命令/脚本可验证的结果（退出码/输出字段/进程状态），不是"看起来对"
+
+### Step 2：测试 workflow 脚本（TDD——验收脚本先于实现）
+
+- 写自测试命令（如 `npm run verify:agent-server`）：断言 Step 1 的**所有**判据
+- **自测试检查所有原始目标**（闭环验证先行——不只测最后改的那一个）
+- 环境前置先确认（如外部包/服务/端口占用——缺失先向用户汇报，不假装能跑）
+
+### Step 3：实现
+
+- 按预期行为实现；每实现一项对照判据表自查
+- 实现方式遵循 `develop-workflow`（代码规范/文档三件套/委托决策表）
+
+### Step 4：自测试验证
+
+- 跑自测试命令，**所有判据绿才算完成**；红 → 修到绿，不跳过
+- 测试输出重定向日志再读（test-guard），不接管道
+
+### Step 5：回归
+
+- 全量 `npm run verify`（--strict）不破
+- 变更/坑记录落盘（`develop-workflow` 对话纪律：坑讨论即时落盘 devlogs）
+
+## 实例化方法（模板 → 实例）
+
+1. 复制本模板的流程骨架到实例场景（或实例 skill 引用本模板 + 写场景专属判据）
+2. 实例定义：场景 + 判据表 + 自测试命令名
+3. 实例实例化后，场景专属细节进实例文件，模板只留方法论（不膨胀）
+
+## 实例清单
+
+| 实例 | 场景 | 判据要点 | 自测试命令 |
+|------|------|---------|-----------|
+| `e2e-supervision` skill | 端到端 goal 闭环观测（主 agent 给 goal 后不介入、只观测） | 观测者纪律（不介入执行/用户叫停才介入） | e2e 端到端验证 |
+| agent-server service 常态化 | service manager 托管壳（SERVICE_AGENT_SERVER_PY） | 配置生效/start 拉起/stop 杀净/status 活性/唯一启动路径 | `npm run verify:agent-server`（待实例化） |
+
+## 与相邻机制的关系
+
+- `develop-workflow`：开发流程（spec→design→plan→review→verify）——本模板管验证侧，两者组合
+- `e2e-supervision`：本模板的**实例**（端到端观测场景），不是平级模板
+- `check`（CLI）：规范检查引擎——本模板的判据可部分由 check 程序化（能进 check 的判据走 🔒）
+- 确定性工程 × Agent 混合驱动：判据 = 确定性工程（命令/退出码/字段），预期行为边界判断 = Agent（模板约束主 agent 先定义契约再动手）

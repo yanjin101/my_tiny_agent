@@ -12,6 +12,8 @@
 //   9 help --json 契约：judge required=["acceptance","trace"]，无 brain-session/events-limit
 //   10 超大 trace 证据注入截断（truncateEvidence 纯函数 + handler 大 fixture 集成，审查 🟡-2）
 //   11 idle 探测 finalResponse（非空 break / 空继续轮询，审查 🟡-3）
+//   12 复用陈旧结论（对抗式审查 🟡-2）：历史旧结论 ≠ 本次产出 → 返回本次；finished 未翻转
+//      （产出 == 历史）→ 不立即 break 返回陈旧，继续轮询等新产出
 // 不依赖真实 client（fake clientFactory 注入，sessionOps mock）。
 // trace 成功路径用自建 fixture（.mypi/traces/{traceId}.jsonl 最小合法 trace），测试结束清理——
 // 不依赖真实 .mypi/traces 既有数据。
@@ -83,11 +85,13 @@ export async function run() {
     sendMessage: Array<{ sid: string; content: string }>;
     finalResponse: string[]; // finalResponse 队列（每次调用消费下一个，耗尽 = 返回最后一个，verdict 稳定）
     statuses: string[]; // 状态队列（每次 status 消费一个，耗尽 = finished）
+    prevFinalResponse?: string; // 复用路径 sendMessage 前历史旧结论（🟡-2 mock；不设 = 无历史）
   }
 
   const makeFakeClient = (calls: FakeCalls, stateDir: string) => {
     // finalResponse 索引游标：耗尽后停留最后值（verdict 产出后保持稳定）
     let fi = 0;
+    let sent = false; // sendMessage 已发（finalResponse 区分前后——🟡-2 prevOutput 基线）
     return {
       close: async () => {},
       sessionOps: {
@@ -97,9 +101,14 @@ export async function run() {
         },
         sendMessage: async (sid: string, content: string) => {
           calls.sendMessage.push({ sid, content });
+          sent = true;
           return { ok: true };
         },
         finalResponse: async () => {
+          // 🟡-2 处置：复用路径 sendMessage 前读 prevOutput（历史旧结论）——真实 kimi 中
+          // finalResponse = 历史最后一条 finish 文本，sendMessage 处理后才更新为新输出；
+          // mock 用 sent 标志区分（sendMessage 前返回 prevFinalResponse，不消费 verdict 队列）。
+          if (!sent) return { response: calls.prevFinalResponse ?? "" };
           const idx = Math.min(fi, calls.finalResponse.length - 1);
           const r = calls.finalResponse[idx];
           if (fi < calls.finalResponse.length - 1) fi++;
@@ -204,6 +213,21 @@ export async function run() {
     assert.equal(calls.newSession, 0, "复用不 spawn");
     assert.equal(calls.sendMessage[0]!.sid, "judge-1", "消息发到复用会话");
     assert.equal(JSON.parse(res.out).data.verdict.verdict, "fail");
+  });
+
+  // ---- 命令：复用陈旧结论（🟡-2 处置） ----
+  test("judge：复用会话历史旧结论 ≠ 本次产出 → 返回本次 verdict（🟡-2 防陈旧）", async () => {
+    const calls: FakeCalls = { newSession: 0, sendMessage: [], prevFinalResponse: '{"verdict":"fail","summary":"上次旧结论","evidence":[],"missing":["产物"]}', finalResponse: ['{"verdict":"pass","summary":"本次通过","evidence":[],"missing":[]}'], statuses: ["finished"] };
+    const res = await runCli(["judge", "--acceptance", "x", "--trace", TRACE_ID, "--session", "j1", "--timeout", "10"], makeRunner(calls));
+    assert.equal(res.exitCode, 0, res.out);
+    assert.equal(JSON.parse(res.out).data.verdict.verdict, "pass", "返回本次产出 pass，非 sendMessage 前的陈旧 fail");
+  });
+
+  test("judge：复用会话 finished 未翻转（产出 == 历史）→ 不立即 break 返回陈旧，继续轮询等新产出（🟡-2）", async () => {
+    const calls: FakeCalls = { newSession: 0, sendMessage: [], prevFinalResponse: '{"verdict":"pass","summary":"同","evidence":[],"missing":[]}', finalResponse: ['{"verdict":"pass","summary":"同","evidence":[],"missing":[]}', '{"verdict":"fail","summary":"新","evidence":[],"missing":["x"]}'], statuses: ["finished", "running", "finished"] };
+    const res = await runCli(["judge", "--acceptance", "x", "--trace", TRACE_ID, "--session", "j1", "--timeout", "10"], makeRunner(calls));
+    assert.equal(res.exitCode, 0, res.out);
+    assert.equal(JSON.parse(res.out).data.verdict.verdict, "fail", "产出变化后 break 返回新 verdict（未翻转时不返回陈旧 pass）");
   });
 
   // ---- 命令：消息含证据（trace 唯一 + 越权纪律） ----

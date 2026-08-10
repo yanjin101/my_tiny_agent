@@ -6,16 +6,23 @@
 //   3 事件推送通道：command run 后 events 长轮询返回 engine.state（缓冲增量）
 //   4 长轮询：无新事件等超时返回空；有事件即时返回
 //   5 看门狗混合触发：静默到阈值兜底返回；事件到达立即返回（不被延后）
+//   6 监督端点（plan 22 subagent-bridge）：POST /api/judge/check——mock sessionOps →
+//     有提醒 {reminder} / 无提醒（无字段）/ session 复用（resume）/ 自定义任务书 /
+//     会话终态 error → ERR_SUBAGENT_BRIDGE_SESSION_ERROR / 复用陈旧旧结论不被当本次产出（🟡-2）
+//   7 监督桥 bash（plan 22）：mock 端点响应 → 有提醒 SUPERVISOR_REMINDER + exit 0 /
+//     无提醒空输出 / 错误 SUPERVISOR_ERROR
 // 起真实 HTTP serve（port 0）+ fetch 断言。
 // 移植自参考源 openhand_service/serve.test.ts（参考源 = MYPI_REF），假 client 补 abort。
 // =============================================================================
 
 import { strict as assert } from "node:assert";
 import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 
-import { startServe, type ServeServer } from "./serve.ts";
+import { DEFAULT_SUPERVISOR_TASK, startServe, type ServeServer } from "./serve.ts";
 import { Status } from "../openhands-client/index.ts";
 
 export async function run() {
@@ -32,12 +39,20 @@ export async function run() {
 
   console.log("\n📦 openhands-serve (大脑介入通道)");
 
-  /** 假 client（记录命令 + onEngine/onSignal 注册 + 可触发引擎事件） */
+  /** 假 client（记录命令 + onEngine/onSignal 注册 + 可触发引擎事件 + 监督会话 mock） */
   const makeFakeClient = () => {
     const calls: string[] = [];
     let engineHandler: ((e: { type: string; at?: string }) => void) | null = null;
     let signalHandler: ((e: { type: string; at?: string }) => void) | null = null;
     const triggerEngine = (type: string) => engineHandler?.({ type, at: new Date().toISOString() });
+    /** 监督会话 mock（POST /api/judge/check 用——测试可配置输出/状态/抛错） */
+    const judgeMock = {
+      finalResponse: "", // 本次产出（sendMessage 后轮询读）
+      prevFinalResponse: "", // 复用路径历史旧结论（sendMessage 前读；默认空 = 无历史）
+      status: "finished" as string,
+      throwError: null as Error | null,
+      sent: false, // sendMessage 已发（finalResponse 区分前后——🟡-2 prevOutput 基线）
+    };
     const client = {
       onEngine: (h: (e: { type: string; at?: string }) => void) => {
         engineHandler = h;
@@ -104,8 +119,33 @@ export async function run() {
         calls.push(`sessionEvents:${JSON.stringify(opts ?? {})}`);
         return [{ kind: "ConversationStateUpdateEvent", key: "execution_status", value: { execution_status: "running" } }];
       },
+      // 监督会话直通（POST /api/judge/check 走 runSubagent——openhands-client 骨架，plan 22）
+      sessionOps: {
+        newSession: async (opts?: { cwd?: string }) => {
+          calls.push(`sessionOps.newSession:${JSON.stringify(opts ?? {})}`);
+          if (judgeMock.throwError) throw judgeMock.throwError;
+          return { sessionId: "judge-mock" };
+        },
+        sendMessage: async (sid: string, content: string) => {
+          calls.push(`sessionOps.sendMessage:${sid}:${content.slice(0, 50)}`);
+          if (judgeMock.throwError) throw judgeMock.throwError;
+          judgeMock.sent = true;
+          return { ok: true };
+        },
+        finalResponse: async () => {
+          calls.push("sessionOps.finalResponse");
+          if (judgeMock.throwError) throw judgeMock.throwError;
+          // 🟡-2 mock 区分前后：sendMessage 前读 = 历史旧结论（prevOutput 基线），后读 = 本次产出
+          return { response: judgeMock.sent ? judgeMock.finalResponse : judgeMock.prevFinalResponse };
+        },
+        status: async (sid: string) => {
+          calls.push(`sessionOps.status:${sid}`);
+          if (judgeMock.throwError) throw judgeMock.throwError;
+          return { sessionId: sid, executionStatus: judgeMock.status, title: null };
+        },
+      },
     };
-    return { client, calls, triggerEngine };
+    return { client, calls, triggerEngine, judgeMock };
   };
 
   const makeServe = async (opts?: { watchdogMs?: number; staticDir?: string; shellBaseUrl?: string }) => {
@@ -304,6 +344,153 @@ export async function run() {
     assert.ok(calls.some((c) => c.startsWith("sessionEvents:")), "走 client.sessionEvents()");
     assert.ok(calls.some((c) => c.includes("brain-1")), "会话 id 透传");
     await serve.close();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 监督端点（plan 22 subagent-bridge：POST /api/judge/check）
+  // mock sessionOps（judgeMock）→ 有/无提醒 + session 复用 + 自定义任务书 + 终态 error
+  // ---------------------------------------------------------------------------
+
+  const postJudgeCheck = (baseUrl: string, body: Record<string, unknown>) =>
+    fetch(`${baseUrl}/api/judge/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  test("监督端点：有提醒 → {reminder, judge_session}（spawn + 默认任务书 + 轮询 + 提醒解析）", async () => {
+    const { serve, calls, judgeMock } = await makeServe();
+    judgeMock.finalResponse = "检测到越界：未遵守 self-discipline 纪律";
+    const res = await postJudgeCheck(serve.baseUrl, {});
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { reminder: string; judge_session: string } };
+    assert.equal(d.ok, true);
+    assert.equal(d.data.reminder, "检测到越界：未遵守 self-discipline 纪律");
+    assert.equal(d.data.judge_session, "judge-mock");
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.newSession")), "无 session → spawn 监督者会话");
+    assert.ok(
+      calls.some((c) => c.startsWith(`sessionOps.sendMessage:judge-mock:${DEFAULT_SUPERVISOR_TASK}`)),
+      "默认监督任务书注入",
+    );
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.status")), "轮询结论到 finished");
+    await serve.close();
+  });
+
+  test("监督端点：无提醒（空输出）→ 无 reminder 字段（不打扰）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.finalResponse = "";
+    const res = await postJudgeCheck(serve.baseUrl, {});
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { judge_session: string } };
+    assert.equal(d.ok, true);
+    assert.ok(!("reminder" in d.data), "空输出 = 无提醒（不返回 reminder 字段）");
+    assert.equal(d.data.judge_session, "judge-mock");
+    await serve.close();
+  });
+
+  test("监督端点：session 复用（resume——无 newSession，任务书发到指定会话）", async () => {
+    const { serve, calls, judgeMock } = await makeServe();
+    judgeMock.finalResponse = "提醒：注意行为边界";
+    const res = await postJudgeCheck(serve.baseUrl, { session: "judge-1" });
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { judge_session: string } };
+    assert.equal(d.ok, true);
+    assert.equal(d.data.judge_session, "judge-1");
+    assert.ok(!calls.some((c) => c.startsWith("sessionOps.newSession")), "复用不 spawn");
+    assert.ok(calls.some((c) => c.startsWith("sessionOps.sendMessage:judge-1:")), "任务书发到复用会话");
+    await serve.close();
+  });
+
+  test("监督端点：复用会话陈旧旧结论不被当本次产出（🟡-2：prevFinalResponse ≠ finalResponse → 返回新产出）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.prevFinalResponse = "上次的旧提醒（历史结论）";
+    judgeMock.finalResponse = "本次新提醒";
+    const res = await postJudgeCheck(serve.baseUrl, { session: "judge-1" });
+    assert.equal(res.status, 200);
+    const d = (await res.json()) as { ok: boolean; data: { reminder: string; judge_session: string } };
+    assert.equal(d.ok, true);
+    assert.equal(d.data.reminder, "本次新提醒", "返回本次产出，不是 sendMessage 前读到的历史旧结论");
+    assert.equal(d.data.judge_session, "judge-1");
+    await serve.close();
+  });
+
+  test("监督端点：自定义任务书（body.task 覆盖默认）", async () => {
+    const { serve, calls, judgeMock } = await makeServe();
+    judgeMock.finalResponse = "x";
+    const custom = "你是监督者。自定义任务书（检查行为边界）。";
+    await postJudgeCheck(serve.baseUrl, { task: custom });
+    const sendCall = calls.find((c) => c.startsWith("sessionOps.sendMessage:"));
+    assert.ok(sendCall !== undefined, "任务书已发送");
+    assert.ok(sendCall!.includes(custom), "自定义任务书内容透传");
+    await serve.close();
+  });
+
+  test("监督端点：会话终态 error → ERR_SUBAGENT_BRIDGE_SESSION_ERROR（提前返回不空等）", async () => {
+    const { serve, judgeMock } = await makeServe();
+    judgeMock.status = "error";
+    const res = await postJudgeCheck(serve.baseUrl, {});
+    assert.equal(res.status, 400);
+    const d = (await res.json()) as { ok: boolean; code: string; message: string };
+    assert.equal(d.ok, false);
+    assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_SESSION_ERROR");
+    assert.ok(d.message.includes("error"), "消息带终态状态");
+    await serve.close();
+  });
+
+  // ---------------------------------------------------------------------------
+  // 监督桥 bash（plan 22：脚本调端点 → 信号输出退出 → 宿主 notification 注入主 agent loop）
+  // mock 端点响应 → 有提醒 SUPERVISOR_REMINDER / 无提醒空输出 / 错误 SUPERVISOR_ERROR
+  // spawn 非阻塞（execFileSync 会阻塞事件循环 → mock server 无法响应 → 死锁）
+  // ---------------------------------------------------------------------------
+
+  const runBridge = async (responseBody: string): Promise<string> => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(responseBody);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0;
+    const scriptPath = join(import.meta.dirname, "scripts", "supervisor-bridge.sh");
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const child = spawn("bash", [scriptPath], {
+          env: { ...process.env, SERVE_BASE_URL: `http://127.0.0.1:${port}` },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (d) => (stdout += String(d)));
+        child.stderr.on("data", (d) => (stderr += String(d)));
+        child.on("error", reject);
+        child.on("close", (code) => {
+          if (code === 0) resolve(stdout);
+          else reject(new Error(`监督桥退出码 ${code}: ${stderr}`));
+        });
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  };
+
+  test("监督桥 bash：mock 端点有提醒 → 输出 SUPERVISOR_REMINDER + exit 0", async () => {
+    const out = await runBridge(
+      JSON.stringify({ ok: true, data: { reminder: "越界提醒：注意行为边界", judge_session: "j1" } }),
+    );
+    assert.ok(out.includes("SUPERVISOR_REMINDER: 越界提醒：注意行为边界"), "有提醒输出提醒文本");
+  });
+
+  test("监督桥 bash：mock 端点无提醒 → 空输出（不打扰）", async () => {
+    const out = await runBridge(JSON.stringify({ ok: true, data: { judge_session: "j1" } }));
+    assert.equal(out.trim(), "", "无提醒空输出");
+  });
+
+  test("监督桥 bash：mock 端点错误 → 输出 SUPERVISOR_ERROR（带错误信息）", async () => {
+    const out = await runBridge(
+      JSON.stringify({ ok: false, code: "ERR_SUBAGENT_BRIDGE_TIMEOUT", message: "监督会话超时" }),
+    );
+    assert.ok(out.includes("SUPERVISOR_ERROR"), "错误输出错误信息前缀");
+    assert.ok(out.includes("监督会话超时"), "错误信息含端点 message");
   });
 
   // ---------------------------------------------------------------------------

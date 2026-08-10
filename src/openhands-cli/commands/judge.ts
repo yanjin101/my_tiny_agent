@@ -3,7 +3,8 @@
 // 主 agent 手动触发：spawn/resume judge kimi 会话 → 注入验收标准 + 确定性证据
 // （trace 分析——唯一证据源，A 方案）→ 轮询到 finished → 读 verdict → JSON 解析校验输出。
 // 判定权在 judge（LLM）与消费方（主 agent）——CLI 只组装证据 + 解析 verdict，不做语义判定。
-// 会话直通经 client.sessionOps（不经状态机，不污染被管会话——事件 sessionId 过滤见 commands.ts）。
+// 会话管理 + 任务书注入 + 轮询结论 + 输出读取复用通用 subagent 骨架 runSubagent
+// （subagent-bridge 泛化，plan 22）——judge = 验证配置（trace 证据组装 + verdict 解析留本文件）。
 // A 方案（plan 21，用户复核拍板）：不注入大脑事件流；trace 分析失败 → ERR_JUDGE_TRACE_UNAVAILABLE
 // （不降级路径注入——judge 无 read 工具，无 bash/read 越权面）；验证消息含越权纪律段软约束。
 // =============================================================================
@@ -11,6 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
+import { runSubagent, SubagentBridgeError, SUBAGENT_BRIDGE_ERROR_CODES } from "../../openhands-client/index.ts";
 import type { CliCommand } from "../types.ts";
 import { err, ok } from "../output.ts";
 
@@ -96,8 +98,6 @@ export function extractVerdict(raw: string): Record<string, unknown> | null {
   }
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
 /** trace 分析（唯一证据源，A 方案）：exec mytiny-trace show --json 注入 errHits/工具统计。
  *  失败返回 ok:false（handler 报 ERR_JUDGE_TRACE_UNAVAILABLE，不降级路径注入——judge 无 read 工具）。
  *  mytiny-trace 错误响应也是 JSON（status:"error"）且进程退出码 0——需检测，不能当证据注入。 */
@@ -173,59 +173,41 @@ export function judgeCommands(): CliCommand[] {
         }
         const traceText = truncateEvidence(analysis.text);
 
-        // 2. judge 会话：--session 复用（resume，kimi 历史累积） / 无 → 新 spawn
-        let judgeId: string;
+        // 2. judge 会话 + 任务书 + 轮询结论（runSubagent 通用骨架：spawn/resume + sendMessage + 轮询 + 输出）
+        //    --session 复用（resume，kimi 历史累积）/ 无 → 新 spawn；验证消息 = buildVerifyMessage 组装
         const judgeSession = ctx.flags["session"];
-        if (judgeSession !== undefined && judgeSession.length > 0) {
-          judgeId = judgeSession;
-        } else {
-          try {
-            const created = await client.sessionOps.newSession({ cwd: workdir });
-            judgeId = created.sessionId;
-          } catch (e) {
-            return err("ERR_OPENHANDS_CLIENT_TRANSPORT", `spawn judge 会话失败: ${e instanceof Error ? e.message : String(e)}`);
-          }
-        }
-
-        // 3. 发验证消息（模板 + 验收标准 + trace 证据 + 越权纪律）
         const message = buildVerifyMessage(acceptance, traceText, workdir);
+        let output: string;
+        let judgeId: string;
         try {
-          await client.sessionOps.sendMessage(judgeId, message);
+          const result = await runSubagent(client.sessionOps, {
+            ...(judgeSession !== undefined && judgeSession.length > 0 ? { sessionId: judgeSession } : {}),
+            task: message,
+            timeoutMs: timeout * 1000,
+            cwd: workdir,
+          });
+          judgeId = result.sessionId;
+          output = result.output;
         } catch (e) {
-          return err("ERR_OPENHANDS_CLIENT_TRANSPORT", `judge 会话发消息失败: ${e instanceof Error ? e.message : String(e)}`);
+          // 骨架错误映射（行为不变回归）：会话传输失败（spawn/send）→ ERR_OPENHANDS_CLIENT_TRANSPORT；
+          // 超时/终态非 finished（error/stuck/deleting）→ ERR_JUDGE_TIMEOUT（不空等满 timeout）
+          if (e instanceof SubagentBridgeError) {
+            const sid = e.sessionId ?? judgeSession ?? "";
+            if (e.code === SUBAGENT_BRIDGE_ERROR_CODES.TIMEOUT) {
+              return err("ERR_JUDGE_TIMEOUT", `judge 会话 ${sid} 超时（${timeout}s）未产出 verdict`);
+            }
+            if (e.code === SUBAGENT_BRIDGE_ERROR_CODES.SESSION_ERROR) {
+              return err("ERR_JUDGE_TIMEOUT", `judge 会话 ${sid} 状态 ${e.status ?? ""}（非 finished），未产出 verdict`);
+            }
+            return err("ERR_OPENHANDS_CLIENT_TRANSPORT", `judge 会话调用失败: ${e.message}`);
+          }
+          return err("ERR_OPENHANDS_CLIENT_TRANSPORT", `judge 会话调用失败: ${e instanceof Error ? e.message : String(e)}`);
         }
 
-        // 4. 轮询 judge 状态到 finished（有界超时；终态非 finished 提前返回——💭1 审查处置）
-        //    白名单含 idle：spawn 后消息处理前状态短暂 idle（冒烟实测 ERR_JUDGE_TIMEOUT idle 误判），非终态
-        //    🟡-3 处置：非终态探测 finalResponse——服务器任务完成可能标 idle 而非 finished（verdict 已在
-        //    finalResponse），非空 = 已产出最终响应 → break 进 verdict 解析（不等满 timeout 误报）；
-        //    空/中间态继续轮询（探测不破坏正常轮询——只有非空才 break，有界超时兜底）
-        const deadline = Date.now() + timeout * 1000;
-        // 真实非终态（探测 finalResponse 用；"" = 会话未找到，不探测避免对不存在会话 GET）
-        const NON_TERMINAL: ReadonlySet<string> = new Set(["running", "paused", "waiting", "idle"]);
-        for (;;) {
-          const st = await client.sessionOps.status(judgeId);
-          const sts = st?.executionStatus ?? "";
-          if (sts === "finished") break;
-          if (!NON_TERMINAL.has(sts) && sts !== "") {
-            // 终态非 finished（error/stuck/deleting 等）——不空等满 timeout
-            return err("ERR_JUDGE_TIMEOUT", `judge 会话 ${judgeId} 状态 ${sts}（非 finished），未产出 verdict`);
-          }
-          if (NON_TERMINAL.has(sts)) {
-            const probe = await client.sessionOps.finalResponse(judgeId);
-            if (probe.response.length > 0) break;
-          }
-          if (Date.now() > deadline) {
-            return err("ERR_JUDGE_TIMEOUT", `judge 会话 ${judgeId} 超时（${timeout}s）未产出 verdict`);
-          }
-          await sleep(2000);
-        }
-
-        // 5. 读 verdict + 解析校验
-        const resp = await client.sessionOps.finalResponse(judgeId);
-        const verdict = extractVerdict(resp.response);
+        // 3. 解析校验 verdict（判定语义留本文件——runSubagent 只保证输出）
+        const verdict = extractVerdict(output);
         if (verdict === null || (verdict["verdict"] !== "pass" && verdict["verdict"] !== "fail")) {
-          const sample = resp.response.slice(0, 200);
+          const sample = output.slice(0, 200);
           return err("ERR_JUDGE_VERDICT_MALFORMED", `judge 输出非预期 verdict JSON（verdict 须为 pass/fail）: ${sample}`);
         }
         return ok({ judge_session: judgeId, verdict });

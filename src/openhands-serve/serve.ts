@@ -4,6 +4,7 @@
 // CLI 临时，可共存。主 agent 经 HTTP 接入：
 //   MA→主：GET /api/events（Fact 增量长轮询——escalate→WAITING 的 engine.upgrade 落盘可读）
 //   主→MA：POST /api/command（决策矩阵命令，注册表分发）
+//   监督桥：POST /api/judge/check（subagent-bridge——监督者会话 + 任务书 + 提醒，plan 22）
 // 零新依赖：node:http。测试友好：port 0 随机 + clientFactory 注入。
 // 移植自参考源 openhand_service/serve.ts（参考源 = MYPI_REF），裁剪：
 // mcp-config（screen 外设未注册）/ allowPrefixes（审批在消费方判定层，适配层不持）。
@@ -14,13 +15,27 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
 
-import { createOpenHandsClient } from "../openhands-client/index.ts";
+import { createOpenHandsClient, runSubagent } from "../openhands-client/index.ts";
 import type { OpenHandsClient, StateSnapshot } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
 import { TraceRecorder } from "../openhands-client/trace-recorder.ts";
-import type { BufferedEvent, CommandHandler, ServeOptions, ServeServer } from "./types.ts";
+import type { BufferedEvent, CommandHandler, JudgeCheckRequest, ServeOptions, ServeServer } from "./types.ts";
 
 export type { ServeOptions, ServeServer } from "./types.ts";
+
+/** 监督端点等 subagent 结论的有界超时（毫秒；runSubagent 默认同值——显式声明便于文档/测试对齐） */
+export const SUBAGENT_WAIT_TIMEOUT_MS = 300_000;
+
+/** 默认监督任务书（subagent-bridge spec：监督者会话 prompt——检查主 agent 越界，有则提醒文本，无则空；
+ *  具体越界边界后续迭代，首个场景通用化；body.task 可覆盖） */
+export const DEFAULT_SUPERVISOR_TASK =
+  "你是监督者。检查主 agent 近期行为是否越界，有则输出提醒文本，无则输出空。";
+
+/** 监督结论解析（提醒语义，消费方判定——spec：输出空/无内容 = 无提醒）：trim 后空 → undefined（无提醒） */
+export function parseReminder(output: string): string | undefined {
+  const text = output.trim();
+  return text.length > 0 ? text : undefined;
+}
 
 /** 静态文件 MIME（观测页托管——纯静态，无新依赖） */
 const MIME: Record<string, string> = {
@@ -242,6 +257,42 @@ export async function startServe(options: ServeOptions): Promise<ServeServer> {
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         const code = e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_SERVE_COMMAND";
+        json(res, 400, { ok: false, code, message });
+      }
+      return;
+    }
+
+    // POST /api/judge/check — 监督端点（subagent-bridge，plan 22）：监督者会话（spawn/resume）+
+    // 监督任务书（默认内置，body.task 可覆盖）+ 轮询结论 + 提醒解析。监督桥 bash 调本端点 →
+    // 有提醒输出 → 宿主 task 终止 → <notification> 注入主 agent loop（事件驱动，不轮询不阻塞）。
+    // 判定权在主 agent：本端点只组装提醒文本（输出空 = 无提醒），不阻断不判定。
+    if (method === "POST" && path === "/api/judge/check") {
+      // 💭-1 处置：body 用 JudgeCheckRequest 类型化（serve/types.ts 死类型复活——readBody 返回 Record 未引用）
+      const body = (await readBody(req)) as Partial<JudgeCheckRequest>;
+      const task =
+        typeof body.task === "string" && body.task.trim().length > 0 ? body.task : DEFAULT_SUPERVISOR_TASK;
+      const session =
+        typeof body.session === "string" && body.session.trim().length > 0 ? body.session : undefined;
+      try {
+        const { output, sessionId } = await runSubagent(client.sessionOps, {
+          ...(session !== undefined ? { sessionId: session } : {}),
+          task,
+          timeoutMs: SUBAGENT_WAIT_TIMEOUT_MS,
+        });
+        const reminder = parseReminder(output);
+        json(res, 200, {
+          ok: true,
+          data: {
+            ...(reminder !== undefined ? { reminder } : {}),
+            judge_session: sessionId,
+          },
+        });
+      } catch (e) {
+        // runSubagent 错误码原样透传（ERR_SUBAGENT_BRIDGE_*——监督桥 bash 拿到错误码输出错误 + 退出，
+        // notification 带错误信息，主 agent 感知处理）；无 code 兜底 ERR_SUBAGENT_BRIDGE
+        const message = e instanceof Error ? e.message : String(e);
+        const code =
+          e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_SUBAGENT_BRIDGE";
         json(res, 400, { ok: false, code, message });
       }
       return;

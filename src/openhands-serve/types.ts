@@ -1,7 +1,8 @@
 // =============================================================================
 // src/openhands-serve/types.ts — openhands-serve 模块类型单一事实源
 // 大脑介入通道（HTTP 常驻端点）：主 agent 经 /api/status 读快照、
-// /api/events 长轮询读事件增量、/api/command 发决策矩阵命令。
+// /api/events 长轮询读事件增量、/api/command 发决策矩阵命令、
+// /api/judge/check 监督端点（subagent-bridge——监督者会话 + 提醒，plan 22）。
 // 移植自参考源 openhand_service/serve.ts（参考源 = MYPI_REF），裁剪：
 // trace-recorder / mcp-config / allowPrefixes（spec 拍板——消费端未移植、
 // screen 外设未注册、审批在消费方判定层）。
@@ -52,4 +53,12 @@ export interface BufferedEvent {
   type: string;
   at: string;
   data: unknown;
+}
+
+/** 监督端点请求体（POST /api/judge/check——subagent-bridge 监督桥，plan 22） */
+export interface JudgeCheckRequest {
+  /** 监督任务书（默认内置：检查主 agent 行为越界，有则输出提醒文本，无则输出空） */
+  task?: string;
+  /** 监督者会话 id（给 → resume 复用，kimi 历史累积；无 → 新 spawn） */
+  session?: string;
 }

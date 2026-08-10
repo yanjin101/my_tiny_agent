@@ -50,6 +50,7 @@ async function runAll() {
     await runOnly("approval", "../openhands-client/approval.test.ts", "run");
     await runOnly("acp-hook", "../openhands-client/acp-hook.test.ts", "run");
     await runOnly("trace-recorder", "../openhands-client/trace-recorder.test.ts", "run");
+    await runOnly("run-subagent", "../openhands-client/run-subagent.test.ts", "run");
     await runOnly("openhands-cli", "../openhands-cli/openhands-cli.test.ts", "run");
     await runOnly("judge", "../openhands-cli/commands/judge.test.ts", "run");
     await runOnly("openhands-serve", "../openhands-serve/serve.test.ts", "run");
@@ -116,6 +117,8 @@ async function runAll() {
   await acpHookTest.run();
   const traceRecorderTest = await import("../openhands-client/trace-recorder.test.ts");
   await traceRecorderTest.run();
+  const runSubagentTest = await import("../openhands-client/run-subagent.test.ts");
+  await runSubagentTest.run();
 
   // openhands-cli 控制面 CLI 测试（首个消费方，04 移植）
   const openhandsCliTest = await import("../openhands-cli/openhands-cli.test.ts");

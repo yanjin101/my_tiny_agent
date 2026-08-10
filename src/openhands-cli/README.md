@@ -4,7 +4,7 @@ OpenHands 控制面 CLI——主 agent（大脑）经命令行操控 openhands-c
 
 ## 是什么
 
-openhands-client 的**首个消费方**：15 命令（help/run/resume/pause/interrupt/status/abort/confirm/finish/fork/navigate/goal/list/result/cleanup）操控被管会话生命周期 + 官方 goal 后台自治循环。**纯适配层消费**（不做业务判定：无自动审批，confirm = 人工审批命令面）。**不是 LLM agent / 不是壳 / 不是小脑**。
+openhands-client 的**首个消费方**：16 命令（help/run/resume/pause/interrupt/status/abort/confirm/finish/fork/navigate/goal/list/result/cleanup/judge）操控被管会话生命周期 + 官方 goal 后台自治循环 + judge 独立验证。**纯适配层消费**（不做业务判定：无自动审批，confirm = 人工审批命令面）。**不是 LLM agent / 不是壳 / 不是小脑**。
 
 **定位（2026-08-08 用户拍板）**：
 - 命令分发 = **注册表**（开闭原则：新增命令只加一项，`if (cmd ===` 零命中）
@@ -19,16 +19,18 @@ openhands-client 的**首个消费方**：15 命令（help/run/resume/pause/inte
 src/openhands-cli/
 ├── types.ts              ← 模块类型单一事实源（CliOptions/CliResult/CliCommand/CliContext/CliHelp）
 ├── output.ts             ← ok/err/snapshotData 共享输出工具（避免 commands → cli 反向 import 环）
-├── registry.ts           ← 命令注册表（lifecycle + judgment + goal 聚合，help 由 runCli 特判）
+├── registry.ts           ← 命令注册表（lifecycle + judgment + goal + judge 聚合，help 由 runCli 特判）
 ├── commands/
 │   ├── lifecycle.ts      ← run/resume/pause/interrupt/status/abort/cleanup
 │   ├── judgment.ts       ← confirm/finish/fork/navigate（双支持：位置参数 + --json 键）
 │   ├── goal.ts           ← goal(start|stop|resume)/list/result（官方 goal 循环控制）
+│   ├── judge.ts          ← judge（spawn/resume judge 会话 → 注入验收标准+证据 → JSON verdict，plan 20）
 │   └── help.ts           ← buildHelpData（help --json 契约：version:"1.0" + base_dir）
 ├── cli.ts                ← runCli（parseArgs --flag/--json 合并 + 注册表查表 + makeClient + JSON 输出）
 ├── main.ts               ← 入口（OPENHANDS_STATE_DIR / OPENHANDS_BASE_URL 环境变量）
 ├── bin.js                ← 全局命令包装器（tsx spawn main.ts，Windows cmd 通用）
-└── openhands-cli.test.ts ← mock clientFactory 测试（路由/透传/契约/错误码）
+├── openhands-cli.test.ts ← mock clientFactory 测试（路由/透传/契约/错误码）
+└── commands/judge.test.ts ← judge 命令测试（spawn/复用/verdict 解析容错/超时/错误码）
 ```
 
 ## 核心 API
@@ -37,7 +39,7 @@ src/openhands-cli/
 - `CliOptions` —— `{stateDir, projectRoot?, workflowRef?, clientFactory?, log?}`
 - `makeClient`（cli.ts 内部）—— `OPENHANDS_BASE_URL` → `OpenHandsTransport`（真实壳）；否则 `InMemoryTransport`（骨架/测试）
 - 输出契约 —— `{"status":"ok","data":...}` / `{"status":"error","code":"ERR_...","message":"..."}`
-- 错误码 —— `ERR_OPENHANDS_CLI_UNKNOWN_CMD` / `ERR_OPENHANDS_CLI_INVALID_PARAMS` / `ERR_MISSING_*` / `ERR_OPENHANDS_CLI`（兜底）
+- 错误码 —— `ERR_OPENHANDS_CLI_UNKNOWN_CMD` / `ERR_OPENHANDS_CLI_INVALID_PARAMS` / `ERR_MISSING_*` / `ERR_JUDGE_VERDICT_MALFORMED` / `ERR_JUDGE_TIMEOUT` / `ERR_OPENHANDS_CLI`（兜底）
 
 ## Scope 归属（04 移植）
 

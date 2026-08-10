@@ -2,8 +2,8 @@
 // 测试：控制面 CLI（openhands-cli）
 // 覆盖（plan 04 闭环验证目标）：
 //   1 命令 → JSON 输出（{status:"ok",data} / {status:"error",code,message}）
-//   2 help --json 契约：version:"1.0"/cli/description/base_dir/commands + 15 命令名 + params 键无 --
-//   3 注册表分发：15 命令逐个路由命中正确 client 方法（无 if 链）
+//   2 help --json 契约：version:"1.0"/cli/description/base_dir/commands + 16 命令名 + params 键无 --
+//   3 注册表分发：命令逐个路由命中正确 client 方法（无 if 链）
 //   4 参数透传：run --workflow → client.run({workflowRef})；--json 与 --flag 等价
 //   5 goal/navigate 双支持：位置参数 vs --json 键
 //   6 错误码：未知命令 / navigate 缺 event_id / goal 缺 action / goal start 缺 objective
@@ -152,8 +152,8 @@ export async function run() {
     assert.ok(d.description.length > 0);
     assert.equal(d.base_dir, "D:/proj");
     const names = d.commands.map((c) => c.name);
-    const expected = ["help", "run", "resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "navigate", "goal", "list", "result", "cleanup"];
-    assert.equal(names.length, 15, "命令表 15 项（含 help）");
+    const expected = ["help", "run", "resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "navigate", "goal", "list", "result", "cleanup", "judge"];
+    assert.equal(names.length, 16, "命令表 16 项（含 help + judge）");
     for (const n of expected) assert.ok(names.includes(n), `含 ${n}`);
     // params properties 键无 -- 前缀（对齐 cli-harness scanner 契约）
     const runCmd = d.commands.find((c) => c.name === "run")!;

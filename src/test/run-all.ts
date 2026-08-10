@@ -51,6 +51,7 @@ async function runAll() {
     await runOnly("acp-hook", "../openhands-client/acp-hook.test.ts", "run");
     await runOnly("trace-recorder", "../openhands-client/trace-recorder.test.ts", "run");
     await runOnly("openhands-cli", "../openhands-cli/openhands-cli.test.ts", "run");
+    await runOnly("judge", "../openhands-cli/commands/judge.test.ts", "run");
     await runOnly("openhands-serve", "../openhands-serve/serve.test.ts", "run");
     await runOnly("brain-link", "../openhands-tools/brain-link.test.ts", "run");
     await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
@@ -119,6 +120,10 @@ async function runAll() {
   // openhands-cli 控制面 CLI 测试（首个消费方，04 移植）
   const openhandsCliTest = await import("../openhands-cli/openhands-cli.test.ts");
   await openhandsCliTest.run();
+
+  // judge 验证命令测试（plan 20）
+  const judgeTest = await import("../openhands-cli/commands/judge.test.ts");
+  await judgeTest.run();
 
   // openhands-serve 大脑介入通道测试（第二个消费方，05 移植）
   const openhandsServeTest = await import("../openhands-serve/serve.test.ts");

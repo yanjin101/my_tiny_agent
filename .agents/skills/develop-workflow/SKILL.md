@@ -45,8 +45,17 @@ Spec → Design → Plan → Implement → Review → Verify
 **② 新模块开发顺序（强制序列——先写任务书，再委托）**：
 
 1. **先写 `src/{模块}/agent.md`**（4 节模板：世界观 Scope 表 / 接口规范落点 / 开发纪律 ≤15 / 文档地图；≤60 行，模板见 `project_develop_docs/designs/agent-md.md`）——**agent.md 是给 subagent 的任务书，不是事后文档**；从 spec 决策表 + 参考源映射表（`project_develop_docs/参考源映射表.md`）提炼，对照代码取证
-2. **委托 coder subagent**：`Agent(run_in_background=true, subagent_type=coder)`，prompt 含：a) **先读 `src/{模块}/agent.md`**（任务书）；b) 任务描述（做什么 + 验收标准 + 不改动边界）；c) "实现 + 测试 + 更新受影响的文档（README/AGENTS.md/spec 同步）"；d) 输出 SubagentResult（改动摘要 + 测试结果）
-3. **主 agent 验收**（委托不降低质量门）：`npm run verify` + 抽查 agent.md 纪律逐条对照代码 + 对抗式审查（Review 阶段，只读 explore）
+2. **委托 coder subagent**：`Agent(run_in_background=true, subagent_type=coder)`，prompt 含：a) **先读 `src/{模块}/agent.md`**（任务书）；b) 任务描述（做什么 + 验收标准 + 不改动边界）；c) "实现 + 测试，**只改代码文件**（见下方边界条款）；**不修改 .md 文档**（README/AGENTS.md/spec/design/plan 等由主 agent 同步）"；d) 输出 SubagentResult（改动摘要 + 测试结果 + **文档改动需求清单**——需要同步的文档列给主 agent 处理）
+3. **主 agent 验收**（委托不降低质量门）：`npm run verify` + 抽查 agent.md 纪律逐条对照代码 + **核对 coder 改动文件类型**（git status 出现 .md 等非代码文件改动 → 处置：主 agent 接管文档或退回）+ 对抗式审查（Review 阶段，只读 explore）
+
+**④ coder 委托边界条款（软约束——coder 只做 coding，不碰文档）**：
+
+> **背景**：kimi 原生 coder 天生被授权修改文档（工具集含 Write/Edit 无文件类型过滤 + 角色文本无"只改代码"边界，见 `research/2026-08-10-2200-kimi-coder-doc-modification.md`）——软约束是当前唯一手段（workspace 物理隔离不可行、权限 deny 影响 session 级，均不采用；根治方向 = 自研 agent runtime 做受控 subagent，见 `research/2026-08-10-2210-openhands-sdk-agent-runtime.md` roadmap）。
+>
+> 1. **coder 只改代码文件**：白名单 extensions（`.ts/.js/.mjs/.json/.py/.sh` 等非 `.md` 文件）——创建/修改 `.md` 文档（README/agent.md/spec/design/plan/AGENTS.md/devlogs 等）**一律不做**，即使任务书提到"文档同步"
+> 2. **文档改动需求回报主 agent**：coder 发现需要同步的文档（模块 README 更新、spec 决策登记、AGENTS.md 结构树等）→ 列入交付报告"待主 agent 处理"清单，不自行改
+> 3. **主 agent 是文档唯一修改方**：委托验收时核对改动文件类型，非代码文件改动处置（接管/退回）；文档由主 agent 或 doc-reviewer 处理
+> 4. **例外**：任务书明确"本任务含文档工作"（如纯文档任务）时不受此限——但默认不写文档，宁缺勿动
 
 **与对抗式审查的区别**：委托是 Implement 阶段（可写，coder），审查是 Review 阶段（只读，explore）——两者不冲突，委托完必审。**主 agent 亲自开发的例外**（决策表第 5 行）必须在 plan 记录理由——"为什么这个模块必须主 agent 下场"显式化，防止"自己下场"成为默认。
 

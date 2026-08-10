@@ -8,6 +8,7 @@ import { lifecycleCommands } from "./commands/lifecycle.ts";
 import { judgmentCommands } from "./commands/judgment.ts";
 import { goalCommands } from "./commands/goal.ts";
 import { judgeCommands } from "./commands/judge.ts";
+import { steerCommands } from "./commands/steer.ts";
 
 /** 构建命令注册表（不含 help——help 由 runCli 特判，无需 client） */
 export function buildRegistry(options: CliOptions): Map<string, CliCommand> {
@@ -16,6 +17,7 @@ export function buildRegistry(options: CliOptions): Map<string, CliCommand> {
     ...judgmentCommands(),
     ...goalCommands(),
     ...judgeCommands(),
+    ...steerCommands(),
   ];
   const map = new Map<string, CliCommand>();
   for (const c of commands) map.set(c.name, c);

@@ -45,6 +45,7 @@
 |--------|----|-----------|
 | 根目录白名单（目录即信息） | 🔒 | `root-directory-whitelist` |
 | 每个模块必须有 types.ts（开发时先写 types.ts 再写实现） | 🔒 | `module-structure` |
+| 模块名必须在 spec 有用户讨论的定义（src/{module} 对应 specs/modules/{module}.md + spec 含用户拍板引用，不能无中生有） | 🔒 | `module-structure` |
 | 模块依赖红线（见下） | 🔒 | `module-boundaries` |
 | 工具命名规范（CLI Harness 标准） | 🔒 | `tool-naming` |
 | 文档头部 创建日期+场景 | 🔒 | `doc-completeness` |
@@ -154,8 +155,8 @@ my_tiny_agent/
 │   ├── hooks/              observe-only 事件订阅（仅装配层 import）
 │   ├── memory/             AgentStore（{cwd}/.mypi/agents）+ EngramStore（engram.md）
 │   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport）
-│   ├── openhands-mcp/      OpenHands 控制面 CLI（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植）
-│   ├── openhands-tools/    cu_*/e2e_*/steer_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环 + steer_* 大脑委派 subagent（steer-mcp，http 8127 service 管理，2026-08-10；术语表 2026-08-10 统一：subagent-mcp → steer mcp = subagent mcp + steer 业务逻辑），不注册——computer-use 未注册拍板，2026-08-09 移植）
+│   ├── openhands-mcp/      OpenHands 控制面（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植；**service 级 2026-08-10**：--http --port 长驻 HTTP JSON API（POST /api/command，service manager 托管 8130）+ **内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）+ goal_control 工具（主 agent 工具面）= goal 命令封装）
+│   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环；steer 已移入 openhands-mcp 内部托管——2026-08-10 plan 27），不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）
 │   ├── screen-tools/      screen 工具服务消费层（第四个消费方；ScreenMcpBridge + dispatch + MCP stdio/http server，11 个 screen_* 工具，不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── screen-mcp/        screen-mcp 引擎（自研 MCP server：GDI 截图 + Win32 FFI + 14 screen_* 工具 + 截图缓存；vision 层复用 ocr/（同源不重复移植），bin/screen-mcp.js 被 screen-tools spawn，不注册，2026-08-09 移植）

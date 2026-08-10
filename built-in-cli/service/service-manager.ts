@@ -3,9 +3,9 @@
 // 移植自参考源 infra/service-manager.mts（参考源 = MYPI_REF），适配：
 //   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
 //   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
-//   - 服务注册表 3 个（B1 决策）：screen-tools（本仓真实消费方）/ subagent-mcp（大脑委派
-//     subagent 工具面，plan 23）/ agent-server（外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY
-//     未设时从 serviceDefs 排除，start 提示不报错）
+//   - 服务注册表 3 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
+//     service，plan 27——内部托管 steer mcp，独立 steer-mcp 8127 已停用移除）/ agent-server
+//     （外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）、
 //     brain-link/e2e-mcp 服务定义（本项目无此进程）
 //   - ORPHAN_PATTERNS 按本项目实际进程名精简：entry.ts / win-ocr / http-entry-screen / agent_server / screen-mcp
@@ -33,7 +33,7 @@ export const ROOT = process.env.SERVICE_PROJECT_ROOT ?? detectProjectRoot(import
 // ---- 端口分配（单一事实源，参考源 design §3.2 精简为 3 个）----
 export const PORTS = {
   screenTools: 8123,
-  subagentMcp: 8127,
+  openhandsMcp: 8130,
   agentServer: 8000,
 } as const;
 
@@ -61,17 +61,19 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
       },
     },
     {
-      // subagent MCP server（brain-subagent，plan 23——大脑委派 subagent 的工具面；http 长驻）
-      key: "subagent-mcp",
+      // openhands-mcp 控制面 service（plan 27：service 级 + HTTP JSON API + 内部托管 steer mcp；
+      // 原独立 steer-mcp server 8127 停用移除——steer_start/steer_status 注册进 openhands-mcp 工具面）
+      key: "openhands-mcp",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
-      args: [tsxCli, join(env.projectRoot, "src", "openhands-tools", "subagent-mcp", "subagent-mcp.ts"), "--http", "--port", String(PORTS.subagentMcp)],
-      port: PORTS.subagentMcp,
+      args: [tsxCli, join(env.projectRoot, "src", "openhands-mcp", "main.ts"), "--http", "--port", String(PORTS.openhandsMcp)],
+      port: PORTS.openhandsMcp,
       readyCheck: async () => {
         try {
-          const r = await io.fetch(`http://127.0.0.1:${PORTS.subagentMcp}/mcp`, {
+          // 就绪探测 = HTTP 200 即可（业务错误也算 200——探测服务活性，非命令语义）
+          const r = await io.fetch(`http://127.0.0.1:${PORTS.openhandsMcp}/api/command`, {
             method: "POST",
-            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "goal" }),
             signal: AbortSignal.timeout(2000),
           });
           return r.status === 200;
@@ -118,9 +120,9 @@ export const defaultIo: ServiceIo = {
 
 // ---- 孤儿清理（坑 51 兜底）：枚举 commandline 匹配的进程，taskkill /T ----
 // 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
-// http-entry-screen（screen-tools http 常驻）/ subagent-mcp（subagent MCP server）/
+// http-entry-screen（screen-tools http 常驻）/ openhands-mcp（openhands-mcp 控制面 service）/
 // agent_server（agent-server 模块）/ screen-mcp（自研 MCP 引擎）
-const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "subagent-mcp", "agent_server", "screen-mcp"];
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "agent_server", "screen-mcp"];
 
 export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
   const killed: string[] = [];
@@ -236,9 +238,9 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
   }
 
   async function serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS }> {
-    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/subagent-mcp 才是本仓真实服务
+    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/openhands-mcp 才是本仓真实服务
     if (env.agentServerPy === undefined || env.agentServerPy.length === 0) {
-      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + subagent-mcp 8127");
+      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + openhands-mcp 8130");
     }
 
     // 防重复：已有 pid 文件且进程存活 → 报错（不静默重拉）；stale（进程已死）→ 视为残留，清掉允许重拉
@@ -374,7 +376,7 @@ export function buildHelp(baseDir: string): CLIHelpResponse {
   return {
     version: "1.0",
     cli: "service",
-    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + agent-server 8000）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
+    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + agent-server 8000）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
     base_dir: baseDir,
     commands: [
       { name: "help", description: "显示命令表（help --json 契约）", params: { type: "object", properties: {}, required: [] } },

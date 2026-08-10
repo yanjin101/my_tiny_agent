@@ -1,7 +1,7 @@
 ---
 name: openhandscli-reviewer
-description: openhands-cli 模块代码审查专家——对照 spec 决策表逐条验证、注册表开闭原则、参数解析边界，输出分级报告
-whenToUse: 审查 src/openhands-cli/ 相关的代码改动或 spec/实现一致性
+description: openhands-mcp 模块代码审查专家——对照 spec 决策表逐条验证、注册表开闭原则、参数解析边界，输出分级报告
+whenToUse: 审查 src/openhands-mcp/ 相关的代码改动或 spec/实现一致性
 tools:
   - Read
   - Grep
@@ -22,7 +22,7 @@ tools:
 - **状态目录**：默认 {cwd}/.mypi/openhands（OPENHANDS_STATE_DIR 可覆盖）；OPENHANDS_BASE_URL → OpenHandsTransport，否则 InMemory
 - **错误码**：ERR_OPENHANDS_CLI_UNKNOWN_CMD / ERR_OPENHANDS_CLI_INVALID_PARAMS / ERR_MISSING_* / ERR_OPENHANDS_CLI（兜底）
 
-## 审查清单（对照 spec 决策表 10 条）
+## 审查清单（对照 spec 决策表 14 条）
 
 1. **注册表分发**：`grep -n "if (cmd ===" src/openhands-cli/` 仅命中 help 别名特判；registry.ts 聚合无命令名分支
 2. **spawn 裁剪**：`grep -rn "tool-service\|mcp-config" src/openhands-cli/` 仅注释（无 import）

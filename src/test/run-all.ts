@@ -18,13 +18,17 @@ async function runAll() {
   const onlyIdx = process.argv.indexOf("--only");
   const onlyFilter = onlyIdx !== -1 && process.argv[onlyIdx + 1] ? process.argv[onlyIdx + 1] : "";
   if (onlyFilter) {
+    let matched = false;
     const runOnly = async (name: string, path: string, fn: string) => {
       if (!name.includes(onlyFilter)) return;
+      matched = true;
       const m = await import(path);
       await m[fn]();
       console.log(`\n\x1b[34m--only ${onlyFilter} 聚焦测试完成\x1b[0m`);
       clearTimeout(watchdog);
-      process.exit(0);
+      // 不强制 process.exit：测试跑完（server 已 close）事件循环自然退出——强制 exit 在
+      // 异步连接拆除中触发 Windows libuv 断言崩溃（openhands-mcp service 审查 🔴-1）。
+      process.exitCode = 0;
     };
     // 各模块测试（注册顺序与下方全量一致；命中即执行后退出）
     await runOnly("config", "./config.test.ts", "run");
@@ -53,16 +57,21 @@ async function runAll() {
     await runOnly("run-subagent", "../openhands-client/run-subagent.test.ts", "run");
     await runOnly("openhands-mcp", "../openhands-mcp/openhands-mcp.test.ts", "run");
     await runOnly("judge", "../openhands-mcp/commands/judge.test.ts", "run");
+    await runOnly("http-server", "../openhands-mcp/http-server.test.ts", "run");
     await runOnly("brain-link", "../openhands-tools/brain-link.test.ts", "run");
     await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
-    await runOnly("subagent-mcp", "../openhands-tools/subagent-mcp/subagent-mcp.test.ts", "run");
+    await runOnly("steer", "../openhands-mcp/commands/steer.test.ts", "run");
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
-    console.error(`\n⚠️ --only ${onlyFilter} 未命中任何已注册模块（对照上方模块名）`);
-    clearTimeout(watchdog);
-    process.exit(1);
+    // 命中即停（不跑全量段）；未命中 → exitCode 1 + 自然退出（不强制 exit）
+    if (!matched) {
+      console.error(`\n⚠️ --only ${onlyFilter} 未命中任何已注册模块（对照上方模块名）`);
+      clearTimeout(watchdog);
+      process.exitCode = 1;
+    }
+    return;
   }
 
   console.log(`\n\x1b[34m========================================`);
@@ -93,8 +102,8 @@ async function runAll() {
   await profileTest.run();
   const runtimeTest = await import("../subagent-runtime/subagent-runtime.test.ts");
   await runtimeTest.run();
-  const computerUseToolTest = await import("../tools/builtins/computer-use/computer-use.test.ts");
-  await computerUseToolTest.run();
+  const goalControlToolTest = await import("../tools/builtins/computer-use/computer-use.test.ts");
+  await goalControlToolTest.run();
   const agentStoreTest = await import("../memory/agent-store.test.ts");
   await agentStoreTest.run();
   const engramTest = await import("../memory/engram-store.test.ts");
@@ -128,13 +137,19 @@ async function runAll() {
   const judgeTest = await import("../openhands-mcp/commands/judge.test.ts");
   await judgeTest.run();
 
+  // openhands-mcp HTTP JSON API 测试（plan 27 service 形态）
+  const httpServerTest = await import("../openhands-mcp/http-server.test.ts");
+  await httpServerTest.run();
+
   // openhands-tools 工具面测试（第三个消费方，06 移植）
   const brainLinkTest = await import("../openhands-tools/brain-link.test.ts");
   await brainLinkTest.run();
   const e2eMcpTest = await import("../openhands-tools/e2e-mcp.test.ts");
   await e2eMcpTest.run();
-  const subagentMcpTest = await import("../openhands-tools/subagent-mcp/subagent-mcp.test.ts");
-  await subagentMcpTest.run();
+
+  // steer 监督命令测试（plan 27 从 openhands-tools/steer-mcp 移入 openhands-mcp 内部托管）
+  const steerTest = await import("../openhands-mcp/commands/steer.test.ts");
+  await steerTest.run();
 
   // openhands-ocr 感知引擎测试（07 移植）
   const ocrTest = await import("../ocr/ocr.test.ts");

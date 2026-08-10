@@ -1,24 +1,30 @@
-# Spec: openhands-mcp（OpenHands 控制面 CLI）
+# Spec: openhands-mcp（OpenHands 控制面）
 
 > 创建日期: 2026-08-08 20:13
 > 场景: openhands-client 核心骨架（02/03）落地后，首个消费方——主 agent（大脑）经 CLI 操控被管会话（CLI Harness 标准）。参考源 = MYPI_REF（`openhand_service/cli.ts` + `cli-main.ts`），按"复制实现 + 适配层解耦"移植。
+> 更新: 2026-08-10 用户拍板 **service 级形态**（长驻 + 内部托管 steer mcp + computer_use 工具归属 openhands-mcp 工具面）——serve 移除后主 agent 会话操控入口回归本模块。
 
 ## 业务场景
 
 大脑/用户在命令行操控 openhands-client 的被管会话：启动（run）、暂停/恢复（pause/resume/interrupt）、读状态（status）、人工审批（confirm）、收尾（abort/finish/fork/navigate/cleanup）、官方 goal 循环控制（goal/list/result）。输出 JSON（`{status:"ok",data}` / `{status:"error",code,message}`），供 Agent/程序消费。
+
+**service 形态（2026-08-10 用户拍板）**：openhands-mcp 同时是 **service 级**——长驻 HTTP 服务（service manager 托管），统一注册工具面（goal/judge/steer/会话操控）；**内部托管 steer mcp**（steer_start/steer_status，不再独立进程）；**computer_use 工具（主 agent 工具面）归属本模块**——后端指向 openhands-mcp，goal 为其核心动作。
 
 ## 功能范围
 
 ### 什么要做
 
 - `src/openhands-mcp/` 模块：`runCli(args, options)` 纯逻辑（可测试，注入 clientFactory/log）+ `bin.js` 入口 + 测试
-- **命令面（15 命令）**：help / run / resume / pause / interrupt / status / abort / confirm / finish / fork / navigate / goal(start|stop|resume) / list / result / cleanup
+- **命令面（18 命令：15 基础 + judge + steer_start/steer_status）**：help / run / resume / pause / interrupt / status / abort / confirm / finish / fork / navigate / goal(start|stop|resume) / list / result / cleanup / judge / steer_start / steer_status
 - **命令分发 = 注册表**（命令名 → handler，开闭原则：新增命令 = 注册表加一项 + handler，不改分发链）
 - **参数输入双支持**：`--flag value` 风格（参考源形态）+ `--json '{"k":"v"}'`（cli-harness-spec 硬规则 2，Agent 机器调用）
 - **输出契约**：`help --json` 含 `version/cli/description/commands`；命令输出 `{status:"ok",data}`；错误 `{status:"error",code,message}` + `ERR_OPENHANDS_MCP_*` 错误码
 - **Transport 可插拔**：`OPENHANDS_BASE_URL` 环境变量 → `OpenHandsTransport`（真实壳）；否则 `InMemoryTransport`（骨架/测试）
 - **门面适配**：`createOpenHandsClient({dir, workflowRef?, transport?})`（03 修正后签名，无 allowPrefixes——审批不在适配层）
 - **可执行**：`package.json bin` 注册全局命令 + Windows cmd 三件套（对齐 mytiny 封装模式，用户 2026-08-08 拍板"封装成 Windows cmd"）
+- **service 模式（2026-08-10 用户拍板）**：`--http --port` 长驻 HTTP 服务（service manager 托管，端口 8130 登记 PORTS）——**HTTP JSON API**：`POST /api/command {name, args}` → `{status:"ok",data}` / `{status:"error",code,message}`（包 runCli 逻辑：args 转 flags/positionals → 注册表 handler → JSON 输出；命令面与 CLI 同一套 runCli，零逻辑分叉）
+- **内部托管 steer mcp（2026-08-10 用户拍板）**：steer 工具（steer_start/steer_status，监督纠偏——复用 openhands-tools/steer-mcp 的实现逻辑）注册进 openhands-mcp 工具面（`POST /api/command {name:"steer_start"|"steer_status"}`），独立 steer-mcp server（8127）停用移除
+- **computer_use 工具归属（2026-08-10 用户拍板）**：`src/tools/builtins/computer-use/` 工具（主 agent 工具面）改造为 **goal 命令的封装**——后端 `OPENHANDS_SERVE_URL`（serve 已删）→ `OPENHANDS_MCP_URL`（openhands-mcp service）；语义 = goal（start/stop/resume，objective 下发）；**不用保留 computer_use 这个名字**
 
 ### 什么不做（Out of Scope，本次明确不做）
 
@@ -53,10 +59,14 @@
 | 位置参数 | goal 的 action / navigate 的 event_id **双支持**：位置参数（`goal start`、`navigate <id>`）+ `--json` 键（`{"action":"start"}`、`{"event_id":"..."}`）；help schema 登记属性 | 用户拍板"双支持"——位置参数兼容人肉调用，--json 供 Agent（Agent 无位置参数概念） | §接口定义 |
 | 多会话 | 本次**单会话**：无 `--session`，stateDir 定位当前会话 | 用户拍板——fork 会话切换后续按需；对齐参考源 | §Out of Scope |
 | 状态目录 | 默认 `{cwd}/.mypi/openhands`（`OPENHANDS_STATE_DIR` 可覆盖） | 用户拍板——模块已一般化 openhands-mcp，弃 computer-use 遗留命名 | §约束 |
+| **service 级（2026-08-10）** | openhands-mcp 是 service（长驻 HTTP，service manager 托管） | 用户拍板"1 service级"——serve 移除后主 agent 会话操控入口回归本模块；统一注册工具面（原项目 agent openhand cli 即 service 形态） | §功能范围 |
+| **暴露形态（2026-08-10）** | **HTTP JSON API**：`POST /api/command {name,args}` → `{status,data}`（包 runCli） | 用户拍板"HTTP JSON API（包 runCli）"——computer_use 工具 fetch 直连（与旧 serve /api/command 同形态），CLI 逻辑复用零分叉 | §功能范围 |
+| **steer 内部托管（2026-08-10）** | steer 工具注册进 openhands-mcp 工具面，独立 8127 停用 | 用户拍板"注册进 openhands-mcp，移除 8127"——openhands-mcp 统一托管工具面（术语表：openhands-mcp 托管 steer mcp） | §功能范围 |
+| **computer_use 归属（2026-08-10）** | 主 agent computer_use 工具 = **goal 命令封装**（后端 openhands-mcp；不用保留 computer_use 名字） | 用户拍板"computer_use这个tool就是openhands-mcp托管的工具中的一个 他可以是goal"+"就是goal命令的封装" | §功能范围 |
 
 ## 测试接缝（Seam）
 
-- **主接缝** = `src/openhands-mcp/openhands-mcp.test.ts`：mock clientFactory 注入，测命令路由（15 命令逐个走注册表）/ 参数透传（run --workflow → client.run({workflowRef})）/ JSON 输出契约 / 错误码（未知命令 / 缺参数）
+- **主接缝** = `src/openhands-mcp/openhands-mcp.test.ts`：mock clientFactory 注入，测命令路由（18 命令逐个走注册表）/ 参数透传（run --workflow → client.run({workflowRef})）/ JSON 输出契约 / 错误码（未知命令 / 缺参数）
 - `help --json` 契约冒烟：输出含 `version/cli/description/commands`，命令名齐全
 - 全量验收 = `npm run verify`
 
@@ -95,6 +105,7 @@ export interface CliCommand {
 }
 
 // 命令面（15）：help run resume pause interrupt status abort confirm finish fork navigate goal list result cleanup
+// + judge（plan 20/21）+ steer（内部托管，plan 27——steer_start/steer_status）
 // goal 子操作：start（--objective 必带）/ stop / resume
 // 位置参数双支持：goal 的 action、navigate 的 event_id 既可用位置参数（goal start / navigate <id>）也可用 --json 键（{"action":"start"} / {"event_id":"..."}）
 // 错误码：ERR_OPENHANDS_MCP_UNKNOWN_CMD / ERR_OPENHANDS_MCP_INVALID_PARAMS / ERR_MISSING_* / ERR_OPENHANDS_MCP（兜底）
@@ -110,6 +121,17 @@ openhands-mcp goal start --json '{"objective":"...","max-iterations":"5"}'
 openhands-mcp navigate <event_id>
 openhands-mcp cleanup
 
+# service 形态（长驻，service manager 托管 8130）——HTTP JSON API 包 runCli
+# POST /api/command  body: {"name":"goal","args":{"action":"start","objective":"..."}}
+# resp: {"status":"ok","data":{...}} / {"status":"error","code":"ERR_...","message":"..."}
+curl -s -X POST http://127.0.0.1:8130/api/command \
+  -H "content-type: application/json" \
+  -d '{"name":"goal","args":{"action":"start","objective":"..."}}'
+
+# 内部托管 steer（同一端点）：{"name":"steer_start","args":{"task":"..."}} / {"name":"steer_status","args":{"task_id":"..."}}
+
+# computer_use 工具（主 agent 工具面）= goal 命令封装：fetch {OPENHANDS_MCP_URL}/api/command {name:"goal", args:{action, objective}}
+
 # help --json 契约（对齐本项目 cli-harness scanner/README，version=协议版本）
 {"version":"1.0","cli":"openhands-mcp","description":"...","base_dir":"/path/to/project",
  "commands":[{"name":"run","description":"...","params":{"type":"object","properties":{"workflow":{"type":"string"},"model":{"type":"string"}},"required":[]}}]}
@@ -122,7 +144,7 @@ openhands-mcp cleanup
 ## 成功标准
 
 - [ ] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全过
-- [ ] `help --json` 契约含 `version:"1.0"`/`cli`/`description`/`base_dir`/`commands`，15 命令名齐全（测试断言）
+- [ ] `help --json` 契约含 `version:"1.0"`/`cli`/`description`/`base_dir`/`commands`，18 命令名齐全（测试断言）
 - [ ] 注册表落地：`grep -n "if (cmd ===" src/openhands-mcp/` 仅命中 help 别名特判（help/--help/-h，runCli 特判），命令分发无命令名分支
 - [ ] 无 spawn/mcp-config import：`grep -rn "tool-service\|mcp-config" src/openhands-mcp/` 无 import 命中（注释说明可命中）
 - [ ] 门面无 openhands-mcp 反向 import（`src/openhands-client/index.ts` 无 openhands-mcp）

@@ -24,7 +24,7 @@ import { ENV, type BrainLinkServerOptions, type ToolDef } from "./types.ts";
 
 /** 单工具调用超时（长轮询除外） */
 const TOOL_TIMEOUT_MS = 30_000;
-/** 长轮询事件超时（对齐 serve.ts /api/events 默认 10s，看门狗兜底 30s） */
+/** 长轮询事件超时（默认 10s，看门狗兜底 30s） */
 const EVENT_TIMEOUT_MS = 10_000;
 const EVENT_WATCHDOG_MS = 30_000;
 
@@ -123,7 +123,7 @@ interface TargetCtx {
   transport: OpenHandsTransport;
   /** 本地 state dir（run 前清 engine.facts——壳才是权威，本地是镜像） */
   stateDir: string;
-  /** 事件缓冲（环形 200）+ 长轮询 waiters（复用 serve.ts 同逻辑） */
+  /** 事件缓冲（环形 200）+ 长轮询 waiters */
   events: Array<{ seq: number; ev: EngineEvent | SignalEvent }>;
   seq: number;
   waiters: Set<() => void>;
@@ -158,7 +158,7 @@ function attachEventSink(ctx: TargetCtx): void {
   ctx.client.onSignal((ev) => record(ev));
 }
 
-/** 长轮询读取（对齐 serve.ts /api/events）：after 增量 + 看门狗兜底 */
+/** 长轮询读取：after 增量 + 看门狗兜底 */
 async function longPollEvents(ctx: TargetCtx, after: number, timeoutMs: number): Promise<{ events: unknown[]; next_seq: number }> {
   const drain = () => ctx.events.filter((e) => e.seq > after).map((e) => ({ seq: e.seq, ...e.ev }));
   let newer = drain();

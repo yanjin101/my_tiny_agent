@@ -1,1 +1,1 @@
-export { computerUseTool } from "./computer-use.ts";
+export { goalControlTool } from "./computer-use.ts";

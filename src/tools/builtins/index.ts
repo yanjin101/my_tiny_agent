@@ -11,4 +11,4 @@ export { findTool } from "./filesystem/find.ts";
 export { lsTool } from "./filesystem/ls.ts";
 export { bashTool } from "./system/bash.ts";
 export { mcpCallTool } from "./mcp/index.ts";
-export { computerUseTool } from "./computer-use/index.ts";
+export { goalControlTool } from "./computer-use/index.ts";

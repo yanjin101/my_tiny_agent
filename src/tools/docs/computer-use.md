@@ -1,31 +1,25 @@
-# computer_use 工具
+# goal_control 工具
 
-操控 computer-use 会话（大脑介入通道，design §8）。主 agent 经此工具驱动被管会话（壳 + 小脑 kimi acp + screen 工具服务）。
+下发目标/控制官方 goal 循环（**goal 命令的封装**，plan 27——用户拍板：computer_use 工具 = goal 命令封装，不用保留 computer_use 名字）。主 agent 经此工具驱动 openhands-mcp 被管会话（壳 + 小脑 kimi acp）的后台自治 goal loop。
 
 ## 前置
 
-serve 已起（大脑介入通道 HTTP）：`OPENHANDS_SERVE_URL`（默认 `http://127.0.0.1:17892`）。
-未起时用 bash 起：`node bin/computer-use.js serve`（或外部常驻）。
+openhands-mcp service 已起（HTTP JSON API，service manager 托管 8130）：`OPENHANDS_MCP_URL`（默认 `http://127.0.0.1:8130`）。未起时用 `mytiny-service start` 拉起。
 
-## 动作（对齐 design §8.4 决策矩阵）
+## 动作（goal 子操作）
 
 | action | 语义 | 关键参数 |
 |--------|------|---------|
-| `run` | 启动被管会话（IDLE→RUNNING） | `workflow`（可选，默认内置）/ `instruction` |
-| `status` | 读快照（无副作用） | — |
-| `resume` | 给指令续跑（PAUSED/WAITING/STUCK/ERROR→RUNNING） | `instruction`（WAITING 必带） |
-| `pause` | 暂停（等当前工具调用完成） | — |
-| `abort` | 放弃本轮（STUCK/WAITING→IDLE） | — |
-| `confirm` | 升级确认续跑（WAITING→RUNNING） | `instruction` |
-| `finish` | STUCK 中止收尾（→FINISHED，记录原因） | `reason` |
-| `cleanup` | 清场（→IDLE + 杀工具服务进程树） | — |
-| `events` | 长轮询取事件（升级检测） | `after`（游标）/ `timeout` |
+| `start` | 下发 objective 启动官方后台自治 goal loop（壳驱动小脑反复迭代） | `objective`（必填）/ `max-iterations`（可选，官方默认 10） |
+| `stop` | 停 goal loop 不删会话（可 resume） | — |
+| `resume` | 续跑已停的 goal loop | — |
 
-## 事件流（升级检测）
+## 请求/响应
 
-`events` 返回 `{events, next_seq}`——`after` 用上次 `next_seq` 续询。检测 `engine.upgrade`（escalate→WAITING）后，按 8.4 矩阵决策（resume --instruction / finish / abort），需要用户拍板时转达用户。
+`fetch POST {OPENHANDS_MCP_URL}/api/command`，body `{name:"goal", args:{action, objective?, "max-iterations"?}}` → 返回 `{status, data}`（openhands-mcp service 契约；错误 `{status:"error", code, message}` 透传）。
 
 ## 错误
 
-- serve 未起：连接拒绝（先用 bash 起 serve）
-- 命令非法（如 IDLE 时 pause）：`ERR_OPENHANDS_CLIENT_*` 透传
+- 本工具层（不发请求）：start 缺 objective → `[ERR_OPENHANDS_TOOL_GOAL] goal_control start 需要 objective`（isError 返回）
+- openhands-mcp service 未起：连接拒绝（先用 `mytiny-service start` 起，或手动 `openhands-mcp --http --port 8130`）
+- openhands-mcp 命令层错误透传：goal 命令返回 `{status:"error", code, message}`（`ERR_OPENHANDS_MCP_*` 如 ERR_MISSING_GOAL_OBJECTIVE / ERR_OPENHANDS_MCP_UNKNOWN_CMD）→ 包装为 `[ERR_OPENHANDS_TOOL_GOAL] {code} {message}`

@@ -1,101 +1,68 @@
 // =============================================================================
-// src/tools/builtins/computer-use/computer-use.ts — computer_use 内置工具
-// 主 agent（大脑）经此工具操控被管会话（消费大脑介入通道 serve HTTP，design §8）。
-// 前置：serve 已起（OPENHANDS_SERVE_URL，默认 http://127.0.0.1:17892）——
-//   主 agent 先用 bash 起 `node node_modules/tsx/dist/cli.mjs openhand_service/serve.ts`
-//   或经 infra/service-manager 统一管理。
-// actions：run / status / resume / pause / abort / confirm / finish / cleanup /
-//   events（长轮询取事件——升级检测：engine.upgrade 落盘 Fact 可读）。
+// src/tools/builtins/computer-use/computer-use.ts — goal_control 内置工具
+// 主 agent（大脑）经此工具下发目标/控制官方 goal 循环——**goal 命令的封装**
+// （plan 27，用户拍板：computer_use 工具 = goal 命令封装，不用保留
+// computer_use 名字；serve 移除后主 agent 会话操控入口回归 openhands-mcp）。
+// 后端：openhands-mcp service（HTTP JSON API，service manager 托管 8130）——
+//   fetch POST {OPENHANDS_MCP_URL}/api/command {name:"goal", args:{action, objective}}。
+// 前置：openhands-mcp service 已起（service start / 手动 --http --port 8130）。
+// actions：start（下发目标 + objective 必填）/ stop（停循环不删会话，可 resume）/
+//   resume（续跑）。
 // =============================================================================
 
 import type { Tool } from "../../types/index.ts";
 
-export interface ComputerUseArgs {
-  action:
-    | "run"
-    | "status"
-    | "resume"
-    | "pause"
-    | "abort"
-    | "confirm"
-    | "finish"
-    | "cleanup"
-    | "events";
-  /** run：workflow 引用（可选，默认 computer-use 内置） */
-  workflow?: string;
-  /** run/resume/confirm：大脑指令 */
-  instruction?: string;
-  /** finish：中止原因 */
-  reason?: string;
-  /** events：游标（上次 next_seq，首轮 0） */
-  after?: number;
-  /** events：长轮询超时 ms（默认 10s） */
-  timeout?: number;
+export interface GoalControlArgs {
+  /** goal 子操作（start 下发目标 / stop 停循环 / resume 续跑） */
+  action: "start" | "stop" | "resume";
+  /** goal 目标（start 必填） */
+  objective?: string;
+  /** 最大迭代轮数（start 可选，官方默认 10） */
+  "max-iterations"?: number;
 }
 
-function serveBase(): string {
-  return process.env.OPENHANDS_SERVE_URL ?? "http://127.0.0.1:17892";
+function mcpBase(): string {
+  return process.env.OPENHANDS_MCP_URL ?? "http://127.0.0.1:8130";
 }
 
-async function command(base: string, name: string, args: Record<string, unknown>): Promise<unknown> {
-  const res = await fetch(`${base}/api/command`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, args }),
-  });
-  const body = (await res.json()) as { ok: boolean; data?: unknown; code?: string; message?: string };
-  if (!body.ok) {
-    throw new Error(`[ERR_OPENHANDS_TOOL_COMMAND] ${body.code ?? "ERR"} ${body.message ?? ""}`);
-  }
-  return body.data;
-}
-
-async function events(base: string, after: number, timeoutMs: number): Promise<unknown> {
-  const res = await fetch(`${base}/api/events?after=${after}&timeout=${timeoutMs}`);
-  const body = (await res.json()) as { ok: boolean; events?: unknown; next_seq?: number; message?: string };
-  if (!body.ok) {
-    throw new Error(`[ERR_OPENHANDS_TOOL_EVENTS] ${body.message ?? "读取事件失败"}`);
-  }
-  return { events: body.events ?? [], next_seq: body.next_seq ?? after };
-}
-
-export const computerUseTool: Tool<ComputerUseArgs, unknown> = {
-  name: "computer_use",
+export const goalControlTool: Tool<GoalControlArgs, unknown> = {
+  name: "goal_control",
   description:
-    "操控 computer-use 会话（大脑通道，design §8）：run（启动被管会话）/ status（快照）/ resume --instruction（给指令续跑）/ pause / abort（放弃）/ confirm（升级确认续跑）/ finish（STUCK 中止收尾）/ cleanup（清场）/ events（长轮询取事件，升级检测——见 engine.upgrade）。前置：serve 已起（OPENHANDS_SERVE_URL，默认 127.0.0.1:17892）。",
+    "下发目标/控制官方 goal 循环（openhands-mcp service 的 goal 命令封装，plan 27）：start（下发 objective 启动后台自治 loop）/ stop（停循环不删会话）/ resume（续跑）。后端 OPENHANDS_MCP_URL（openhands-mcp service，默认 http://127.0.0.1:8130）。前置：openhands-mcp service 已起（service start）。",
   parameters: {
     type: "object",
     properties: {
       action: {
         type: "string",
-        enum: ["run", "status", "resume", "pause", "abort", "confirm", "finish", "cleanup", "events"],
-        description: "控制面动作（对齐 design §8.4 决策矩阵）",
+        enum: ["start", "stop", "resume"],
+        description: "goal 子操作（start/stop/resume）",
       },
-      workflow: { type: "string", description: "run：workflow 引用（可选）" },
-      instruction: { type: "string", description: "run/resume/confirm：大脑指令" },
-      reason: { type: "string", description: "finish：中止原因" },
-      after: { type: "number", description: "events：游标（上次 next_seq，首轮 0）" },
-      timeout: { type: "number", description: "events：长轮询超时 ms（默认 10000）" },
+      objective: { type: "string", description: "goal 目标（start 必填）" },
+      "max-iterations": { type: "number", description: "最大迭代轮数（start 可选，官方默认 10）" },
     },
     required: ["action"],
   },
   capabilities: { scope: "system", latency: "slow", requiresConfirmation: true },
   async execute(args) {
-    const base = serveBase();
-    const { action } = args;
+    const base = mcpBase();
     try {
-      if (action === "events") {
-        const after = typeof args.after === "number" ? args.after : 0;
-        const timeout = typeof args.timeout === "number" ? args.timeout : 10_000;
-        const d = await events(base, after, timeout);
-        return { data: d, isError: false };
+      if (args.action === "start" && (typeof args.objective !== "string" || args.objective.trim().length === 0)) {
+        return { data: "[ERR_OPENHANDS_TOOL_GOAL] goal_control start 需要 objective（目标）", isError: true };
       }
-      const data = await command(base, action, {
-        ...(typeof args.workflow === "string" ? { workflow: args.workflow } : {}),
-        ...(typeof args.instruction === "string" ? { instruction: args.instruction } : {}),
-        ...(typeof args.reason === "string" ? { reason: args.reason } : {}),
+      // goal 命令封装：POST /api/command {name:"goal", args:{action, objective?, "max-iterations"?}}
+      const goalArgs: Record<string, unknown> = { action: args.action };
+      if (typeof args.objective === "string") goalArgs["objective"] = args.objective;
+      if (args["max-iterations"] !== undefined) goalArgs["max-iterations"] = String(args["max-iterations"]);
+      const res = await fetch(`${base}/api/command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "goal", args: goalArgs }),
       });
-      return { data, isError: false };
+      const body = (await res.json()) as { status: string; data?: unknown; code?: string; message?: string };
+      if (body.status !== "ok") {
+        throw new Error(`[ERR_OPENHANDS_TOOL_GOAL] ${body.code ?? "ERR"} ${body.message ?? ""}`);
+      }
+      return { data: body.data, isError: false };
     } catch (e) {
       return {
         data: e instanceof Error ? e.message : String(e),

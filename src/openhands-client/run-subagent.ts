@@ -2,14 +2,14 @@
 // src/openhands-client/run-subagent.ts — 通用 subagent 调用骨架（subagent-bridge）
 // 定位：把 judge 机制的会话管理（spawn/resume + 任务书注入 + 轮询结论 + 输出读取）
 // 抽象为通用骨架——judge 命令 = 验证配置（trace 证据 + verdict 解析留在 judge）；
-// serve 监督端点 = 监督配置（监督任务书 + 提醒解析留在 serve）。
+// steer 命令 = 监督配置（监督任务书 + 提醒解析留在 steer）。
 // 复用边界：不重复实现会话管理/轮询；判定逻辑（verdict/提醒语义）留在各消费方。
-// 消费方：src/openhands-mcp/commands/judge.ts（验证）/ src/openhands-serve/serve.ts（监督端点）
+// 消费方：src/openhands-mcp/commands/judge.ts（验证）/ steer 命令（监督，待落地）
 // =============================================================================
 
 import { Status, type SessionOps } from "./types.ts";
 
-/** runSubagent 错误码（serve 监督端点透传 ERR_SUBAGENT_BRIDGE_*；消费方可按需映射） */
+/** runSubagent 错误码（消费方透传 ERR_SUBAGENT_BRIDGE_*；消费方可按需映射） */
 export const SUBAGENT_BRIDGE_ERROR_CODES = {
   /** 会话 spawn 失败（newSession 抛错） */
   SPAWN: "ERR_SUBAGENT_BRIDGE_SPAWN",

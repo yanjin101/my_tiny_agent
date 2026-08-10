@@ -26,6 +26,11 @@ export interface CliResult {
   out: string;
 }
 
+/** 命令执行结果（runCommand 纯函数返回值——CLI 与 HTTP 共享，零逻辑分叉） */
+export type CommandResult =
+  | { status: "ok"; data: unknown }
+  | { status: "error"; code: string; message: string };
+
 /** 命令定义（注册表项）——开闭原则：新增命令 = 注册表加一项，分发函数零改动 */
 export interface CliCommand {
   name: string;

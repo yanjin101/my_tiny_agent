@@ -12,8 +12,7 @@
 |------|-------|------|
 | brain-link targets Map（brain-link.ts） | App（进程，per-target） | keyed by "cerebellum"；每 target 独立 client/transport/事件缓冲（环形 200 + 长轮询 waiters） |
 | e2e-mcp brainClients Map（e2e-mcp.ts） | Session（keyed by session_id） | per-session keyed client（消除参考源模块级 let brainClient 反模式）；spawn 写、abort/finish 清、observe/intervene/result 复用最近 |
-| subagent-mcp 客户端 | App（无状态句柄） | 每次工具调用新建 client（sessionOps 直通不经状态机，task 生命周期在壳会话——无 per-task 状态，Scope 原语） |
-| HTTP/stdio server（http-mcp.ts） | App（进程） | http 长驻（--http --port 8125/8126/8127，service 管理）；每请求新建 McpServer（connect 只能连一次） |
+| HTTP/stdio server（http-mcp.ts） | App（进程） | http 长驻（--http --port 8125/8126，service 管理）；每请求新建 McpServer（connect 只能连一次） |
 
 > 明细见 spec §约束 + §核心决策（brainClient 反模式）；改 Scope 必须同步本表 + spec。
 
@@ -21,7 +20,6 @@
 
 - 新增 **cu_\* 工具** → `brain-link.ts` TOOLS 数组 + `call()`/`callCerebellum()` case 分发（11 工具固定；手写 stdio JSON-RPC 2024-11-05）
 - 新增 **e2e_\* 工具** → `e2e-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（官方 SDK McpServer；goals 端点薄封装）
-- 新增 **subagent_\* 工具** → `subagent-mcp/subagent-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（大脑委派 subagent，plan 23；后端直连 sessionOps——spawn/复用 + 任务书即返 task_id；等信号由大脑后台 bash 承担，不实现轮询）
 - 新增 **传输/共享层** → `http-mcp.ts` startHttpMcpServer（streamable-http；jsonSchemaToZodShape 参数透传）
 - 新增 **类型/环境变量** → `types.ts`（ToolDef/BrainLinkServerOptions/ClientFactory + ENV）
 - 新增 **判定/介入逻辑** → 不上移本模块（e2e_observe 无副作用、e2e_intervene 仅用户叫停；裁判 = 官方 goal 循环 + errHits 确定性程序）
@@ -52,4 +50,4 @@
 - plan: `project_develop_docs/plans/06-openhands-tools.md`（06 移植 ticket）
 - README: `src/openhands-tools/README.md`（外部认知——工具描述/API）
 - 审查专家: `.agents/agents/openhandstools-reviewer.md`（spec 决策表 + 已知坑）
-- 测试: `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts` + `src/openhands-tools/subagent-mcp/subagent-mcp.test.ts`
+- 测试: `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts`（steer 测试已随实现移入 `src/openhands-mcp/commands/steer.test.ts`，plan 27）

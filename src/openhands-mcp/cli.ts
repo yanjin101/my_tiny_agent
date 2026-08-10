@@ -11,8 +11,8 @@ import { createOpenHandsClient, OpenHandsTransport } from "../openhands-client/i
 import type { OpenHandsClient } from "../openhands-client/index.ts";
 import { buildRegistry } from "./registry.ts";
 import { buildHelpData } from "./commands/help.ts";
-import { err, ok } from "./output.ts";
-import type { CliOptions, CliResult } from "./types.ts";
+import { err } from "./output.ts";
+import type { CliOptions, CliResult, CommandResult } from "./types.ts";
 
 /** 解析参数：--flag value / --flag（boolean）/ --json '{"k":"v"}'（键无 --）→ flags；其余 → positionals */
 function parseArgs(args: string[]): { positionals: string[]; flags: Record<string, string | undefined> } {
@@ -73,29 +73,28 @@ function makeClient(options: CliOptions): OpenHandsClient {
   });
 }
 
-/** 主入口：解析命令 → 注册表查表 → 执行 → JSON 输出 */
-export async function runCli(args: string[], options: CliOptions): Promise<CliResult> {
+/** 主逻辑：命令查表 → 执行 → 结构化结果（CLI 与 HTTP 共享，零逻辑分叉）。
+ *  handler 经 ok()/err() 返回 {exitCode, out(JSON 字符串)}——解析回结构化对象给两个入口消费；
+ *  makeClient + close 在此完成（client 是 call 级：命令完成即释放 transport——04 三审 🔴-2）。 */
+export async function runCommand(
+  name: string,
+  flags: Record<string, string | undefined>,
+  positionals: string[],
+  options: CliOptions,
+): Promise<CommandResult> {
   const log = options.log ?? ((msg: string) => process.stderr.write(msg + "\n"));
-  const cmd = args[0] ?? "help";
-
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") {
-    // help --json = 顶层 CLIHelpResponse（scanner.ts 顶层 JSON.parse 直接消费，不走 ok() 包裹——04 三审 🔴-1 修正）
-    const help = buildHelpData([...buildRegistry(options).values()], options);
-    return { exitCode: 0, out: JSON.stringify(help, null, 2) + "\n" };
-  }
-
   const registry = buildRegistry(options);
-  const entry = registry.get(cmd);
+  const entry = registry.get(name);
   if (entry === undefined) {
-    return err("ERR_OPENHANDS_MCP_UNKNOWN_CMD", `未知命令: ${cmd}（help 查看命令表）`);
+    return { status: "error", code: "ERR_OPENHANDS_MCP_UNKNOWN_CMD", message: `未知命令: ${name}（help 查看命令表）` };
   }
 
   try {
-    const { positionals, flags } = parseArgs(args.slice(1));
     const client = makeClient(options);
     const ctx = { positionals, flags, client, log };
     try {
-      return await entry.handler(ctx);
+      const result = await entry.handler(ctx);
+      return JSON.parse(result.out) as CommandResult;
     } finally {
       // client 是 call 级：命令完成即释放 transport 连接（WS keep-alive 否则挂住进程——04 三审 🔴-2）
       await client.close();
@@ -104,6 +103,33 @@ export async function runCli(args: string[], options: CliOptions): Promise<CliRe
     const message = e instanceof Error ? e.message : String(e);
     const code =
       e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_MCP";
+    return { status: "error", code, message };
+  }
+}
+
+/** CLI 入口：解析参数 → runCommand → JSON 输出（exitCode + out；help 别名特判保留在此） */
+export async function runCli(args: string[], options: CliOptions): Promise<CliResult> {
+  const cmd = args[0] ?? "help";
+
+  if (cmd === "help" || cmd === "--help" || cmd === "-h") {
+    // help --json = 顶层 CLIHelpResponse（scanner.ts 顶层 JSON.parse 直接消费，不走 ok() 包裹——04 三审 🔴-1 修正）
+    const help = buildHelpData([...buildRegistry(options).values()], options);
+    return { exitCode: 0, out: JSON.stringify(help, null, 2) + "\n" };
+  }
+
+  let positionals: string[];
+  let flags: Record<string, string | undefined>;
+  try {
+    ({ positionals, flags } = parseArgs(args.slice(1)));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    const code =
+      e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : "ERR_OPENHANDS_MCP";
     return err(code, message);
   }
+
+  const result = await runCommand(cmd, flags, positionals, options);
+  return result.status === "ok"
+    ? { exitCode: 0, out: JSON.stringify({ status: "ok", data: result.data }, null, 2) + "\n" }
+    : { exitCode: 1, out: JSON.stringify({ status: "error", code: result.code, message: result.message }, null, 2) + "\n" };
 }

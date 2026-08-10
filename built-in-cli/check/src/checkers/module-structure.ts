@@ -1,16 +1,23 @@
 // =============================================================================
 // 可移植 check: src/{module}/ 结构检查
 // 规则从 config.dirs.source + config.checks.moduleStructure 读取
+// 模块名规则（用户拍板"模块名必须在 spec 有用户讨论的定义"）：
+//   src/{module}/ 必须对应 {specDir}/{module}.md + spec 含用户拍板引用
 // =============================================================================
 
-import { readdirSync, existsSync } from "node:fs";
+import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Checker, CheckResult, Diagnostic } from "../types.ts";
 import type { CheckConfig } from "../config.ts";
 
+/** baseline key：module-structure/MODULE_SPEC_MISSING/{module} 或 SPEC_USER_DECISION_MISSING/{module} */
+function baselineReason(config: CheckConfig, code: string, moduleName: string): string | undefined {
+  return config.baseline?.[`module-structure/${code}/${moduleName}`] as string | undefined;
+}
+
 export const moduleStructureChecker: Checker = {
   name: "module-structure",
-  description: "src/{module}/ 有 types.ts + README.md + agent.md",
+  description: "src/{module}/ 有 types.ts + README.md + agent.md + 对应 spec（模块名必须在 spec 有用户定义）",
 
   async check(rootDir: string, config: CheckConfig): Promise<CheckResult> {
     const diagnostics: Diagnostic[] = [];
@@ -67,6 +74,33 @@ export const moduleStructureChecker: Checker = {
           sourcePath: moduleDir,
           docRef: "project_develop_docs/specs/modules/agent-md.md",
         });
+      }
+
+      // 模块名规则（用户拍板：模块名必须在 spec 有用户讨论的定义，不能无中生有）
+      const specRel = join(cfg.specDir, `${entry.name}.md`);
+      const specPath = join(rootDir, specRel);
+      if (cfg.requireSpec && !existsSync(specPath)) {
+        const reason = baselineReason(config, "MODULE_SPEC_MISSING", entry.name);
+        diagnostics.push({
+          code: "MODULE_SPEC_MISSING",
+          severity: reason ? "warning" : "error",
+          message: `${config.dirs.source}/${entry.name}/ 无对应 spec（${specRel}）——模块名必须在 spec 有用户讨论的定义（用户拍板）${reason ? ` [baseline 已知存量] ${reason}` : ""}`,
+          sourcePath: moduleDir,
+          docRef: specRel,
+        });
+      } else if (cfg.requireUserDecision && existsSync(specPath)) {
+        // spec 决策表须含用户拍板引用（"用户"字样）——防无中生有（宽松匹配：spec 任意处含"用户"即过）
+        const specText = readFileSync(specPath, "utf-8");
+        if (!specText.includes("用户")) {
+          const reason = baselineReason(config, "SPEC_USER_DECISION_MISSING", entry.name);
+          diagnostics.push({
+            code: "SPEC_USER_DECISION_MISSING",
+            severity: reason ? "warning" : "error",
+            message: `${specRel} 决策表无用户拍板引用（未含"用户"字样）——模块名必须在 spec 有用户讨论的定义（用户拍板）${reason ? ` [baseline 已知存量] ${reason}` : ""}`,
+            sourcePath: specPath,
+            docRef: specRel,
+          });
+        }
       }
     }
 

@@ -3,44 +3,51 @@
 > 创建日期: 2026-08-08 20:20
 > 场景: openhands-client 核心骨架落地后，首个消费方——控制面 CLI（CLI Harness 标准），主 agent（大脑）经命令行操控被管会话
 > 关联 spec: `project_develop_docs/specs/modules/openhands-mcp.md`
+> 更新: 2026-08-10 **v2 service 形态**（用户拍板：service 级 + HTTP JSON API + 内部托管 steer mcp + computer_use = goal 命令封装）——serve 移除后主 agent 会话操控入口回归本模块
 
-## 目标终态
+## 目标终态（v2）
 
-`src/openhands-mcp/` 是一个自包含的控制面 CLI 模块：大脑在终端敲 `openhands-mcp <command>` 操控 openhands-client 被管会话，命令经**注册表**分发到 handler，handler 经门面 `createOpenHandsClient`（call 级实例 + App 级 transport 复用）执行并返回 `StateSnapshot`，统一 JSON 输出。模块纯逻辑（runCli 注入 clientFactory/log），可测不依赖真实壳。
+`src/openhands-mcp/` 是自包含的控制面模块，**双形态**：
+- **CLI 形态**（v1 保留）：大脑在终端敲 `openhands-mcp <command>`，命令经**注册表**分发到 handler，handler 经门面 `createOpenHandsClient` 执行，统一 JSON 输出
+- **service 形态**（v2 新增，用户拍板）：`--http --port` 长驻 HTTP 服务（service manager 托管 8130），暴露 **HTTP JSON API**（`POST /api/command {name,args}` → `{status,data}`）——**包 runCli 逻辑**（args 转 flags/positionals → 注册表 handler → JSON 输出，与 CLI 同一套 runCli，零逻辑分叉）；**内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）；**computer_use 工具（主 agent 工具面）= goal 命令封装**（后端 openhands-mcp，不用保留 computer_use 名字）
 
-## 架构
+## v2 service 架构
 
 ```
-┌─────────────┐   argv    ┌──────────────────────────────────────────┐
-│ 大脑/用户    │ ────────► │ src/openhands-mcp/                        │
-└─────────────┘           │  bin.js ─► runCli(args, CliOptions)       │
-                          │    │                                      │
-                          │    ▼                                      │
-                          │  registry.ts（命令注册表，15 命令）        │
-                          │  command-help.ts / command-run.ts / ...   │
-                          │    │                                      │
-                          │    ▼                                      │
-                          │  makeClient(stateDir, workflowRef)        │
-                          │    │  OPENHANDS_BASE_URL?                 │
-                          │    ├──► OpenHandsTransport（App 级复用）   │
-                          │    └──► InMemoryTransport（默认/测试）     │
-                          │    ▼                                      │
-                          └───► createOpenHandsClient（call 级实例）   │
-                                │                                      │
-                                ▼                                      │
-                        src/openhands-client/（门面 + 状态机 + 读写）    │
-                                │                                      │
-                                ▼                                      │
-                        openhands-acp-agent-server（壳，REST/WS）      │
-└──────────────────────────────────────────────────────────────────┘
+┌──────────────┐  fetch POST /api/command   ┌───────────────────────────────────────────────┐
+│ computer_use │ ──── {name:"goal",args} ──► │ openhands-mcp service（--http --port 8130）   │
+│ 工具（主 agent）│                            │  http-server.ts（长驻 HTTP）                   │
+└──────────────┘                              │    │ POST /api/command {name,args}           │
+┌──────────────┐                              │    ▼                                        │
+│ 大脑          │ ── steer_start/status ─────► │  runCli 逻辑复用（args→flags→registry→JSON）  │
+│（被管会话）    │    （内部托管 steer）          │    │                                        │
+└──────────────┘                              │    ▼                                        │
+│                                            │  registry.ts（命令注册表：lifecycle/judgment/  │
+│                                            │    goal/judge/steer）                         │
+│                                            │    │                                        │
+│                                            │    ▼                                        │
+│                                            │  makeClient(stateDir)                        │
+│                                            │    │  OPENHANDS_BASE_URL?                    │
+│                                            │    ├──► OpenHandsTransport（App 级复用）      │
+│                                            │    └──► InMemoryTransport（默认/测试）        │
+│                                            │    ▼                                        │
+│                                            └───► createOpenHandsClient（call 级实例）      │
+│                                                  │                                        │
+│                                                  ▼                                        │
+│                                          src/openhands-client/（门面 + 状态机 + 读写）      │
+│                                                  │                                        │
+│                                                  ▼                                        │
+│                                          openhands-acp-agent-server（壳，REST/WS）          │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ```mermaid
 graph TD
-    U[大脑/用户] -->|argv| B[bin.js]
-    B --> R[runCli]
-    R --> REG[registry.ts 命令注册表]
-    REG --> H[handler]
+    CU[computer_use 工具 主agent] -->|POST /api/command goal| HS[http-server]
+    BR[大脑 被管会话] -->|steer_start/steer_status| HS
+    HS -->|args→flags| RC[runCli 复用]
+    RC --> REG[registry 注册表]
+    REG --> H[handler: lifecycle/judgment/goal/judge/steer]
     H --> MC[makeClient]
     MC -->|OPENHANDS_BASE_URL| T1[OpenHandsTransport App级]
     MC -->|默认| T2[InMemoryTransport]
@@ -157,3 +164,79 @@ graph TD
 - **Scope 原语**：client call 级（每次命令 new，从 state 恢复，用完即弃）；transport App 级（OPENHANDS_BASE_URL 时单例复用连接）；无模块级可变 let 存"最近会话"；**单会话**（stateDir 定位当前会话，无 --session）
 - **门面单向**：只 import `src/openhands-client/index.ts`（门面），门面不反向 import；无 ESM 环
 - **裁剪不背债**：tool-service/mcp-config/readWorkflowVersion 本次不移植（spec 拍板），不留死注入点
+
+---
+
+## v2：service 形态设计（2026-08-10 用户拍板）
+
+### service 端点（http-server.ts 新增）
+
+```typescript
+// src/openhands-mcp/http-server.ts — service 模式入口（--http --port，service manager 托管）
+export interface HttpApiServerOptions {
+  port: number;
+  stateDir: string;
+  projectRoot?: string;
+  clientFactory?: (opts: { dir: string; workflowRef: string | null }) => OpenHandsClient; // 测试注入
+  log?: (msg: string) => void;
+}
+export interface HttpApiServer { port: number; close(): Promise<void>; }
+
+// POST /api/command {name, args} → {status:"ok",data} / {status:"error",code,message}
+// 处理：name → 注册表查命令；args（Record<string,string>）→ 转 flags（key 不带 --）；
+//   → 复用 runCli 核心（抽 runCommand(name, flags, options) 纯函数——CLI 与 HTTP 共享）
+// 非 GET 端点仅 /api/command 一个（简单；不搞 REST 资源化）
+```
+
+**关键决策：runCli 复用**——抽 `runCommand(name, flags, positionals, options)` 纯函数（返回 `{status, data?} | {status, code, message}`），CLI 入口（bin.js）与 HTTP 入口（/api/command）都调它，**零逻辑分叉**。help 是 CLI 专属（help --json 顶层契约），HTTP 不暴露 help。
+
+### steer 内部托管
+
+- **steer 命令**（`commands/steer.ts` 新增，复用 openhands-tools/steer-mcp 的 steer_start/steer_status 实现逻辑——sessionOps 直连 + 任务书注入 + 状态查询）注册进 registry：`steer_start {task, session?}` / `steer_status {task_id}`
+- service 模式：`POST /api/command {name:"steer_start"|"steer_status", args}` 即大脑纠偏入口（术语表：openhands-mcp 托管 steer mcp）
+- 独立 `src/openhands-tools/steer-mcp/` server（http 8127）**停用移除**：service-manager 删 key，PORTS.steerMcp 删除，ORPHAN_PATTERNS 调整；steer-mcp 测试迁移到 openhands-mcp（steer 命令测试）
+- CLI 形态：`openhands-mcp steer_start --task "..." --session "..."` 也可用（主 agent 手动监督）
+
+### computer_use 工具改造（主 agent 工具面 = goal 封装）
+
+- `src/tools/builtins/computer-use/computer-use.ts`：后端 `OPENHANDS_SERVE_URL`（serve 已删）→ **`OPENHANDS_MCP_URL`**（默认 `http://127.0.0.1:8130`）
+- **语义 = goal 命令封装**（用户拍板："就是 goal 命令的封装"）：fetch `POST {OPENHANDS_MCP_URL}/api/command`，body `{name:"goal", args:{action, objective, "max-iterations"?}}` → 返回 `{status, data}`；**不用保留 computer_use 这个名字**（工具改名，见下）
+- **工具改名**：computer_use → **`goal_control`**（2026-08-10 用户拍板——主 agent 工具面"下发目标/控制 goal 循环"的入口）；action = start/stop/resume（goal 子操作）+ objective 参数
+- 删除：`events` 长轮询动作（serve 专属端点，openhands-mcp 无 events 命令）、`OPENHANDS_SERVE_URL` 引用、/api/command + /api/events 旧端点映射
+- 测试：`computer-use.test.ts` 改造——mock fetch 到 OPENHANDS_MCP_URL，断言 goal 参数透传 + {status,data} 契约
+
+### v2 关键流程（/api/command 请求）
+
+```mermaid
+sequenceDiagram
+    participant CU as computer_use 工具（主 agent）
+    participant HS as http-server（service 8130）
+    participant RC as runCommand（runCli 复用）
+    participant C as client(call级)
+    participant S as agent-server
+
+    CU->>HS: POST /api/command {name:"goal",args:{action:"start",objective:"..."}}
+    HS->>RC: runCommand("goal", flags, [])
+    RC->>C: makeClient → client.goalStart({objective})
+    C->>S: POST /api/conversations/goal_start
+    S-->>C: StateSnapshot(RUNNING)
+    C-->>RC: snapshot
+    RC-->>HS: {status:"ok",data:snapshot}
+    HS-->>CU: JSON
+```
+
+### v2 边界
+
+| 模块职责 | 不属于本模块的 |
+|---------|---------------|
+| CLI 命令面（v1）+ HTTP JSON API（v2 service） | 命令执行逻辑（openhands-client 状态机/读写模型） |
+| 内部托管 steer（steer_start/steer_status） | steer 业务语义（监督者会话行为——supervisor.agent.md 角色定义） |
+| computer_use 工具改造为 goal 封装（OPENHANDS_MCP_URL） | 大脑侧工具面（cu_*/e2e_* 仍属 openhands-tools） |
+| service 注册（service-manager PORTS.openhandsMcp=8130） | agent-server 托管（壳，外部引用） |
+
+### v2 设计原则（增量）
+
+- **runCli 复用零分叉**：HTTP 不重复实现命令逻辑——抽 runCommand 纯函数，CLI/HTTP 共享
+- **service 是 CLI 的超集形态**：同一注册表、同一 handler、同一 client 生命周期（call 级）；service 只是把命令面变成 HTTP JSON 契约
+- **steer 从 openhands-tools 移入 openhands-mcp**：术语表"openhands-mcp 托管 steer mcp"；openhands-tools 不再持有 steer server（独立 8127 移除）
+- **computer_use 不背 serve 债**：旧动作（events/OPENHANDS_SERVE_URL）删除，不留死代码；goal 语义 + OPENHANDS_MCP_URL

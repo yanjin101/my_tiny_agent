@@ -31,6 +31,12 @@ export interface CheckConfig {
       /** 每个 src/ 模块必须有 agent.md（模块 AI 开发指南，进模块先读） */
       requireAgentMd: boolean;
       skipModules: string[];
+      /** 模块名必须在 spec 有用户讨论的定义（用户拍板）：src/{module}/ 必须对应 {specDir}/{module}.md */
+      requireSpec: boolean;
+      /** spec 文件目录（相对 root）——默认 project_develop_docs/specs/modules */
+      specDir: string;
+      /** spec 决策表须含用户拍板引用（"用户"字样）——防无中生有 */
+      requireUserDecision: boolean;
     };
     agentMdRules: {
       enabled: boolean;

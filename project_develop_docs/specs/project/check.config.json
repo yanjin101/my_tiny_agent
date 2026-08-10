@@ -37,7 +37,10 @@
         "profiles",
         "test"
       ],
-      "requireAgentMd": true
+      "requireAgentMd": true,
+      "requireSpec": true,
+      "specDir": "project_develop_docs/specs/modules",
+      "requireUserDecision": true
     },
     "hooksStructure": {
       "enabled": true,
@@ -428,5 +431,13 @@
       "severity": "error"
     }
   },
-  "baseline": {}
+  "baseline": {
+    "module-structure/MODULE_SPEC_MISSING/agent-profiles": "存量模块无独立 spec（角色加载归 profile-metadata.md 覆盖），2026-08-10 模块名规则上线登记",
+    "module-structure/MODULE_SPEC_MISSING/cli-harness": "存量模块无独立 spec（CLI 扩展标准见 develop-workflow skill 的 cli-harness-spec.md），2026-08-10 模块名规则上线登记",
+    "module-structure/MODULE_SPEC_MISSING/compaction": "存量模块无独立 spec（上下文压缩，全量替换机制），2026-08-10 模块名规则上线登记",
+    "module-structure/MODULE_SPEC_MISSING/helpers": "存量模块无独立 spec（通用工具函数集合），2026-08-10 模块名规则上线登记",
+    "module-structure/MODULE_SPEC_MISSING/memory": "存量模块无独立 spec（AgentStore/EngramStore），2026-08-10 模块名规则上线登记",
+    "module-structure/MODULE_SPEC_MISSING/tools": "存量模块无独立 spec（ToolRegistry 归 tool-system-v2.md 覆盖），2026-08-10 模块名规则上线登记",
+    "module-structure/MODULE_SPEC_MISSING/tui": "存量模块无独立 spec（纯展示层 AppTUI），2026-08-10 模块名规则上线登记"
+  }
 }

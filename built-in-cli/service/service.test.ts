@@ -166,7 +166,7 @@ export async function run() {
           calls.push(cmd);
           if (cmd.includes("Get-NetTCPConnection")) {
             netConnCalls++;
-            // 前 2 次 = 端口预检（8123 + 8127，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
+            // 前 2 次 = 端口预检（8123 + 8130，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
             return netConnCalls <= 2 ? "" : "12345\r\n";
           }
           if (cmd.includes("Start-Process")) return "12345\r\n";
@@ -178,9 +178,9 @@ export async function run() {
       const mgr = createServiceManager({ projectRoot: tmp }, io);
       const r = await mgr.serviceStart();
       assert.equal(r.status, "ok");
-      assert.deepEqual(r.procs, ["screen-tools", "subagent-mcp"], "agent-server 未配置 → 拉起 screen-tools + subagent-mcp");
+      assert.deepEqual(r.procs, ["screen-tools", "openhands-mcp"], "agent-server 未配置 → 拉起 screen-tools + openhands-mcp");
       assert.equal(r.ports.screenTools, 8123);
-      assert.equal(r.ports.subagentMcp, 8127);
+      assert.equal(r.ports.openhandsMcp, 8130);
       // Start-Process 命令带 tsx cli.mjs 与 http-entry-screen 入口
       const startCmd = calls.find((c) => c.includes("Start-Process"));
       assert.ok(startCmd?.includes("http-entry-screen.ts"), "screen-tools 入口正确");
@@ -192,7 +192,7 @@ export async function run() {
   });
 
   // ---- 6 serviceDefs 服务定义 ----
-  test("serviceDefs：agent-server 未配置 → screen-tools + subagent-mcp（8123/8127）；配置 → 追加 agent-server（8000）", () => {
+  test("serviceDefs：agent-server 未配置 → screen-tools + openhands-mcp（8123/8130）；配置 → 追加 agent-server（8000）", () => {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
       const defs = serviceDefs({ projectRoot: tmp });
@@ -204,12 +204,13 @@ export async function run() {
       assert.ok(defs[0]?.args.some((a) => a.includes("--port")), "--port 参数");
       assert.equal(defs[0]?.args[defs[0]!.args.indexOf("--port") + 1], "8123", "端口参数 8123");
 
-      const subagent = defs.find((d) => d.key === "subagent-mcp");
-      assert.ok(subagent !== undefined, "含 subagent-mcp（brain-subagent，plan 23）");
-      assert.equal(subagent.port, 8127);
-      assert.equal(subagent.command, process.execPath, "node 解释器");
-      assert.ok(subagent.args.some((a) => a.includes("subagent-mcp") && a.includes("subagent-mcp.ts")), "subagent-mcp 入口脚本参数");
-      assert.equal(subagent.args[subagent.args.indexOf("--port") + 1], "8127", "端口参数 8127");
+      const mcp = defs.find((d) => d.key === "openhands-mcp");
+      assert.ok(mcp !== undefined, "含 openhands-mcp（控制面 service，plan 27——内部托管 steer mcp）");
+      assert.equal(mcp.port, 8130);
+      assert.equal(mcp.command, process.execPath, "node 解释器");
+      assert.ok(mcp.args.some((a) => a.includes("openhands-mcp") && a.includes("main.ts")), "openhands-mcp 入口脚本参数");
+      assert.ok(mcp.args.some((a) => a === "--http"), "--http 参数（service 形态）");
+      assert.equal(mcp.args[mcp.args.indexOf("--port") + 1], "8130", "端口参数 8130");
 
       const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
       assert.equal(defs2.length, 3);

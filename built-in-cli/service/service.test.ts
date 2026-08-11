@@ -293,6 +293,9 @@ export async function run() {
       assert.ok(mcp.args.some((a) => a.includes("openhands-mcp") && a.includes("main.ts")), "openhands-mcp 入口脚本参数");
       assert.ok(mcp.args.some((a) => a === "--http"), "--http 参数（service 形态）");
       assert.equal(mcp.args[mcp.args.indexOf("--port") + 1], "8130", "端口参数 8130");
+      // pit 78 预防（2026-08-11）：agent-server 配置 → 注入 OPENHANDS_BASE_URL（连真实壳，防 InMemory 假会话）；
+      // 未配置 → 不注入（InMemory 兜底，B1 精神）
+      assert.equal(mcp.env?.OPENHANDS_BASE_URL, undefined, "agent-server 未配置 → 不注入（InMemory 兜底，B1）");
 
       const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
       assert.equal(defs2.length, 5, "agent-server 配置 → 5 个定义（agent-server + idle-watchdog 附带拉起）");
@@ -301,6 +304,12 @@ export async function run() {
       assert.equal(agent?.cwd, tmp);
       assert.equal(agent?.port, 8000);
       assert.deepEqual(agent?.args, ["-m", "openhands.agent_server", "--port", "8000"]);
+      // pit 78 预防：agent-server 配置 → openhands-mcp 注入 OPENHANDS_BASE_URL（连真实壳，防 InMemory 假会话）
+      assert.equal(
+        defs2.find((d) => d.key === "openhands-mcp")?.env?.OPENHANDS_BASE_URL,
+        "http://127.0.0.1:8000",
+        "agent-server 配置 → OPENHANDS_BASE_URL 注入真实壳",
+      );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

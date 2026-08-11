@@ -1,23 +1,27 @@
 // =============================================================================
 // 测试：service（App 级进程管理）——mock 化单测（不真实拉起进程）
-// 覆盖（plan 验收标准）：
+// 覆盖（plan 验收标准 + 对抗式审查 F1-F5 处置）：
 //   1 pid 文件读写（writePidFile/readPidFile 到临时目录）
 //   2 端口预检 portListenPids（mock execSync 返回 PID）
 //   3 进程树判断 pidDescendsFrom（mock execSync 返回父 PID 链）
 //   4 孤儿枚举 killOrphans（mock execFile 返回 PID 列表 + mock execSync taskkill）
-//   5 serviceStart 防重（已有 pid 文件 → ERR_SERVICE_RUNNING）
+//   5 serviceStart 防重（已有 pid 文件且全部存活 → ERR_SERVICE_RUNNING）+ 增量补拉
+//     （F1：部分存活 → 只补拉缺失条目，不动存活服务，保留原 started_at）
 //   6 serviceDefs 服务定义正确（screen-tools 8123 / openhands-mcp 8130 / brain-dashboard 8124 / agent-server 8000，无盘符字面量）
 //   7 brain-dashboard-server 端点（plan 28：静态 200 + HTML 注入 + 壳不可达 502 结构化错误 + 壳可达透传）
 // 补充：serviceStart 端口占用 → ERR_SERVICE_PORT_BUSY；成功路径全链路（Start-Process PID → readyCheck → 写 pid 文件）
+// 对抗式审查处置：F2 taskkill 失败分支（Get-Process 确认——活保条目重试 / 死移除条目）；
+//   F4 env 数值非法回退默认；F5 ORPHAN_PATTERNS 精确化 idle-watchdog\.ts
 // =============================================================================
 
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { ServiceIo } from "./types.ts";
 import { startBrainDashboardServer } from "./brain-dashboard-server.ts";
+import { createWatchdog, parsePositiveNumber, watchdogTick } from "./idle-watchdog.ts";
 import { createServiceManager, killOrphans, pidDescendsFrom, portListenPids, serviceDefs } from "./service-manager.ts";
 
 /** mock io：未覆盖的副作用一律抛错（防静默绕过），测试显式注入需要的部分 */
@@ -30,6 +34,16 @@ function makeIo(over: Partial<ServiceIo>): ServiceIo {
     fetch: async () => new Response("", { status: 200 }),
     ...over,
   };
+}
+
+/** 轮询等待条件成立（超时抛错）——createWatchdog 异步 tick 测试用 */
+async function waitFor(cond: () => boolean, ms: number, what: string): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`waitFor 超时（${ms}ms）: ${what}`);
 }
 
 export async function run() {
@@ -109,16 +123,81 @@ export async function run() {
     assert.deepEqual(await killOrphans(io), [], "杀不动的跳过");
   });
 
-  // ---- 5 serviceStart 防重 ----
-  test("serviceStart：已有 pid 文件且进程存活 → ERR_SERVICE_RUNNING（不静默重拉）", async () => {
+  // ---- 5 serviceStart 防重 + 增量补拉（F1）----
+  test("serviceStart：已有 pid 文件且全部存活 → ERR_SERVICE_RUNNING（并发 start 防重，增量模式不破坏）", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
       const mgr = createServiceManager(
         { projectRoot: tmp },
         makeIo({ execSync: (cmd) => (cmd.includes("Get-Process") ? "1\r\n" : "9999\r\n") }),
       );
-      mgr.writePidFile({ started_at: "2026-01-01T00:00:00.000Z", procs: { "screen-tools": { pid: 12345, port: 8123 } } });
+      // 全部 defs 条目存活（agent-server 未配置 → defs = screen-tools/openhands-mcp/brain-dashboard）
+      mgr.writePidFile({
+        started_at: "2026-01-01T00:00:00.000Z",
+        procs: {
+          "screen-tools": { pid: 12345, port: 8123 },
+          "openhands-mcp": { pid: 12346, port: 8130 },
+          "brain-dashboard": { pid: 12347, port: 8124 },
+        },
+      });
       await assert.rejects(mgr.serviceStart(), /ERR_SERVICE_RUNNING/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("serviceStart：pid 文件部分存活（agent-server 被 watchdog 回收）→ 增量补拉缺失条目，不动存活服务", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const calls: string[] = [];
+      let netConnCalls = 0;
+      const io = makeIo({
+        execSync: (cmd) => {
+          calls.push(cmd);
+          if (cmd.includes("Get-Process")) {
+            // 常驻 3 服务存活（12345/12346/12347）；idle-watchdog 死条目（7777，回收后 watchdog 已退出）
+            const m = cmd.match(/Process -Id (\d+)/);
+            const pid = Number(m?.[1]);
+            return pid === 7777 ? "0\r\n" : "1\r\n";
+          }
+          if (cmd.includes("Get-NetTCPConnection")) {
+            netConnCalls++;
+            // 第 1 次 = 补拉项端口预检（agent-server 8000）→ 空闲；第 2 次 = PID 校验 → 本次启动 PID 监听
+            return netConnCalls <= 1 ? "" : "8888\r\n";
+          }
+          if (cmd.includes("Start-Process")) return "8888\r\n";
+          if (cmd.includes("ParentProcessId")) return "9999\r\n";
+          return "";
+        },
+        fetch: async () => new Response("", { status: 200 }),
+      });
+      const mgr = createServiceManager({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp }, io);
+      // 场景（watchdog 回收后）：agent-server 条目已移除（回收）+ idle-watchdog 条目在但进程已退出 + 常驻 3 服务存活
+      mgr.writePidFile({
+        started_at: "2026-08-11T00:00:00.000Z",
+        procs: {
+          "screen-tools": { pid: 12345, port: 8123 },
+          "openhands-mcp": { pid: 12346, port: 8130 },
+          "brain-dashboard": { pid: 12347, port: 8124 },
+          "idle-watchdog": { pid: 7777 },
+        },
+      });
+      const r = await mgr.serviceStart();
+      assert.equal(r.status, "ok");
+      assert.equal(r.mode, "incremental", "部分存活 → 增量模式");
+      assert.deepEqual(r.procs, ["agent-server", "idle-watchdog"], "只补拉缺失条目（agent-server 条目缺失 + idle-watchdog 进程死）");
+      // 存活服务不动：Start-Process 只发生 2 次（agent-server + idle-watchdog），不含 screen-tools
+      const startCmds = calls.filter((c) => c.includes("Start-Process"));
+      assert.equal(startCmds.length, 2, `只 Start-Process 补拉项（实测 ${startCmds.length} 次）`);
+      assert.ok(startCmds.every((c) => !c.includes("http-entry-screen.ts")), "存活服务 screen-tools 不重拉");
+      // pid 文件：保留存活条目（原 PID）+ 新增补拉条目；started_at 保留原值
+      const pf = mgr.readPidFile();
+      assert.equal(pf?.started_at, "2026-08-11T00:00:00.000Z", "增量保留原 started_at");
+      assert.equal(pf?.procs["screen-tools"]?.pid, 12345, "存活条目保留原 PID（不动进程）");
+      assert.equal(pf?.procs["openhands-mcp"]?.pid, 12346, "存活条目保留原 PID");
+      assert.equal(pf?.procs["brain-dashboard"]?.pid, 12347, "存活条目保留原 PID");
+      assert.equal(pf?.procs["agent-server"]?.pid, 8888, "补拉 agent-server 条目写入");
+      assert.equal(pf?.procs["idle-watchdog"]?.pid, 8888, "补拉 idle-watchdog 条目写入");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -216,7 +295,7 @@ export async function run() {
       assert.equal(mcp.args[mcp.args.indexOf("--port") + 1], "8130", "端口参数 8130");
 
       const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
-      assert.equal(defs2.length, 4);
+      assert.equal(defs2.length, 5, "agent-server 配置 → 5 个定义（agent-server + idle-watchdog 附带拉起）");
       const agent = defs2.find((d) => d.key === "agent-server");
       assert.equal(agent?.command, "python");
       assert.equal(agent?.cwd, tmp);
@@ -226,6 +305,21 @@ export async function run() {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+/** 生成带 agent-server + screen-tools 条目的 pid 文件，返回路径（watchdog 单测夹具） */
+function writePidWithAgentServer(tmp: string): string {
+  const pidFile = join(tmp, ".mypi", "service", "service.pid.json");
+  mkdirSync(dirname(pidFile), { recursive: true });
+  writeFileSync(
+    pidFile,
+    JSON.stringify({
+      started_at: "2026-08-11T00:00:00.000Z",
+      procs: { "agent-server": { pid: 4242, port: 8000 }, "screen-tools": { pid: 123, port: 8123 } },
+    }),
+    "utf-8",
+  );
+  return pidFile;
+}
 
   // ---- 6b brain-dashboard 服务定义（plan 28：观测页静态托管 8124）----
   test("serviceDefs：brain-dashboard 定义完整（8124 端口 / 命令 / 就绪探测 / 无盘符字面量）", () => {
@@ -251,6 +345,326 @@ export async function run() {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  // ---- 6c idle-watchdog 服务定义（plan 29：agent-server 配置时附带拉起，无端口无 readyCheck）----
+  test("serviceDefs：agent-server 配置 → 含 idle-watchdog（env SERVICE_IDLE_TIMEOUT_SECONDS 默认 600，无端口无就绪探测）", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const defs = serviceDefs({ projectRoot: tmp });
+      assert.ok(defs.find((d) => d.key === "idle-watchdog") === undefined, "agent-server 未配置 → 无 idle-watchdog（无回收对象不拉起）");
+      const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
+      const wd = defs2.find((d) => d.key === "idle-watchdog");
+      assert.ok(wd !== undefined, "agent-server 配置 → 含 idle-watchdog");
+      assert.equal(wd.command, process.execPath, "node 解释器");
+      assert.ok(wd.args.some((a) => a.includes("idle-watchdog.ts")), "入口脚本 = built-in-cli/service/idle-watchdog.ts");
+      assert.equal(wd.port, undefined, "无端口（端口预检跳过）");
+      assert.equal(wd.readyCheck, undefined, "无 readyCheck（进程存活即可，跳过就绪等待）");
+      assert.equal(wd.env?.SERVICE_IDLE_TIMEOUT_SECONDS, process.env.SERVICE_IDLE_TIMEOUT_SECONDS ?? "600", "SERVICE_IDLE_TIMEOUT_SECONDS 默认 600 透传");
+      assert.equal(wd.env?.SHELL_API_BASE, process.env.SHELL_API_BASE ?? "http://127.0.0.1:8000", "SHELL_API_BASE 默认壳地址 8000");
+      // no-user-path 硬规则：args 无硬编码盘符字面量（派生自 projectRoot）
+      for (const a of [...(wd.args ?? [])]) {
+        if (/[A-Za-z]:[\\/]/.test(a)) {
+          assert.ok(a.startsWith(tmp), `含盘符路径必须派生自 projectRoot（实测 ${a}）`);
+        }
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6d serviceStart 拉起 idle-watchdog（pid 文件条目，验收标准 2 mock 验证）----
+  test("serviceStart：agent-server 配置 → pid 文件含 idle-watchdog 条目（无端口）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const io = makeIo({
+        execSync: (cmd) => {
+          if (cmd.includes("Get-NetTCPConnection")) return ""; // 端口空闲（预检 + PID 校验）
+          if (cmd.includes("Start-Process")) return "5555\r\n";
+          return "";
+        },
+        fetch: async () => new Response("", { status: 200 }),
+      });
+      const mgr = createServiceManager({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp }, io);
+      const r = await mgr.serviceStart();
+      assert.equal(r.status, "ok");
+      assert.ok(r.procs.includes("agent-server"), "拉起 agent-server");
+      assert.ok(r.procs.includes("idle-watchdog"), "附带拉起 idle-watchdog");
+      const pf = mgr.readPidFile();
+      assert.ok(pf?.procs["idle-watchdog"] !== undefined, "pid 文件含 idle-watchdog 条目");
+      assert.equal(pf?.procs["idle-watchdog"]?.port, undefined, "idle-watchdog 条目无端口");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6e watchdogTick 轮询逻辑（mock fetch：阈值/回收/壳不可达判定）----
+  test("watchdogTick：idle_time 超阈值 → taskkill /T 整树 + pid 文件移除 agent-server 条目 + recycled", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const kills: string[] = [];
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => { kills.push(cmd); return ""; },
+        },
+      });
+      assert.equal(r.action, "recycled");
+      if (r.action === "recycled") {
+        assert.equal(r.pid, 4242, "回收的是 agent-server PID");
+      }
+      assert.deepEqual(kills, ["taskkill /F /T /PID 4242"], "taskkill /F /T 整树杀 agent-server PID");
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid: number }> };
+      assert.equal(after.procs["agent-server"], undefined, "agent-server 条目已移除（下次 start 重拉）");
+      assert.equal(after.procs["screen-tools"].pid, 123, "其他服务条目保留");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：taskkill 失败但进程仍存活（Get-Process 确认 '1'）→ 保留条目 + continue（下轮重试，F2）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const calls: string[] = [];
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => {
+            calls.push(cmd);
+            if (cmd.includes("Get-Process")) return "1\r\n"; // 进程仍存活
+            throw new Error("taskkill 失败（权限/进程被锁）");
+          },
+        },
+      });
+      assert.equal(r.action, "continue", "进程仍存活 → 保条目下轮重试");
+      assert.ok(calls.some((c) => c.includes("Get-Process")), "taskkill 失败后 Get-Process 确认存活");
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid: number }> };
+      assert.equal(after.procs["agent-server"]?.pid, 4242, "条目保留（进程未脱离管理）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：taskkill 失败但进程已死（Get-Process 确认 '0'）→ 移除条目 + recycled（F2）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => {
+            if (cmd.includes("Get-Process")) return "0\r\n"; // 进程已死
+            throw new Error("taskkill 失败（进程已不存在）");
+          },
+        },
+      });
+      assert.equal(r.action, "recycled", "进程确认已死 → 回收完成");
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid?: number }> };
+      assert.equal(after.procs["agent-server"], undefined, "agent-server 条目移除");
+      assert.equal(after.procs["screen-tools"].pid, 123, "其他服务条目保留");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：idle_time 未超阈值 → continue，不 taskkill", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const kills: string[] = [];
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 100 }), { status: 200 }),
+          execSync: (cmd) => { kills.push(cmd); return ""; },
+        },
+      });
+      assert.equal(r.action, "continue", "未超阈值 → 继续轮询");
+      assert.deepEqual(kills, [], "不触发 taskkill");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：壳不可达（fetch 抛错）+ agent-server 条目在 → continue（不误杀）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const kills: string[] = [];
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => { throw new Error("ECONNREFUSED 壳未启动"); },
+          execSync: (cmd) => { kills.push(cmd); return ""; },
+        },
+      });
+      assert.equal(r.action, "continue", "壳不可达 + 条目在 → 继续轮询");
+      assert.deepEqual(kills, [], "不误杀");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：壳非 2xx + agent-server 条目在 → continue（不误杀）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: { fetch: async () => new Response("", { status: 500 }), execSync: () => "" },
+      });
+      assert.equal(r.action, "continue", "壳非 2xx → 按壳不可达处理");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：idle_time 缺失/非数字 → continue（不触发回收）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: { fetch: async () => new Response(JSON.stringify({}), { status: 200 }), execSync: () => "" },
+      });
+      assert.equal(r.action, "continue", "idle_time 无效 → 不回收（保守）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：壳不可达 + pid 文件无 agent-server 条目 → exit（使命结束）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      // 模拟 agent-server 已被回收/stop：从 pid 文件移除条目
+      const data = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, unknown> };
+      delete data.procs["agent-server"];
+      writeFileSync(pidFile, JSON.stringify(data), "utf-8");
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: { fetch: async () => { throw new Error("ECONNREFUSED"); }, execSync: () => "" },
+      });
+      assert.equal(r.action, "exit", "条目不在 → watchdog 使命结束退出");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：pid 文件不存在（service start 就绪窗口）→ continue 不退出", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = join(tmp, ".mypi", "service", "service.pid.json"); // 不创建
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: { fetch: async () => { throw new Error("ECONNREFUSED"); }, execSync: () => "" },
+      });
+      assert.equal(r.action, "continue", "pid 文件未写入 → 继续等（防启动竞态误退）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6f createWatchdog 轮询循环（interval 注入，onExit 回调验证——不真 process.exit）----
+  test("createWatchdog：超阈值 → 回收后退出（onExit 回调，不再轮询）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const kills: string[] = [];
+      const exits: Array<{ action: string }> = [];
+      const wd = createWatchdog({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        intervalMs: 5,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => { kills.push(cmd); return ""; },
+        },
+        onExit: (r) => { exits.push({ action: r.action }); wd.stop(); },
+      });
+      wd.start();
+      await waitFor(() => exits.length > 0, 3000, "watchdog 超阈值回收");
+      await new Promise((r) => setTimeout(r, 50)); // 等一小段时间确认无第二轮
+      assert.equal(exits[0]?.action, "recycled");
+      assert.equal(exits.length, 1, "回收后不再轮询");
+      assert.ok(kills.includes("taskkill /F /T /PID 4242"), "回收触发 taskkill");
+      wd.stop();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("createWatchdog：未超阈值 → 持续轮询不回收（tick 计数验证）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithAgentServer(tmp);
+      const kills: string[] = [];
+      let fetchCalls = 0;
+      const wd = createWatchdog({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        intervalMs: 5,
+        io: {
+          fetch: async () => { fetchCalls++; return new Response(JSON.stringify({ idle_time: 100 }), { status: 200 }); },
+          execSync: (cmd) => { kills.push(cmd); return ""; },
+        },
+      });
+      wd.start();
+      await waitFor(() => fetchCalls >= 3, 3000, "未超阈值应持续轮询（≥3 轮）");
+      wd.stop();
+      assert.ok(fetchCalls >= 3, `轮询 ≥3 次（实测 ${fetchCalls}）`);
+      assert.deepEqual(kills, [], "全程不 taskkill");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6f-2 env 数值校验（F4：空串/非法/非正数回退默认值）----
+  test("parsePositiveNumber：空串/非法/非正数回退默认值，合法值保留（对抗式审查 F4）", () => {
+    assert.equal(parsePositiveNumber(undefined, 600), 600, "undefined → 默认");
+    assert.equal(parsePositiveNumber("", 600), 600, "空串 → 默认（防 0 立即回收误杀）");
+    assert.equal(parsePositiveNumber("abc", 600), 600, "非法 → 默认（防 NaN 永不回收）");
+    assert.equal(parsePositiveNumber("0", 30000), 30000, "0 → 默认（防忙轮询打爆）");
+    assert.equal(parsePositiveNumber("-5", 600), 600, "负数 → 默认");
+    assert.equal(parsePositiveNumber("700", 600), 700, "合法正数保留");
+    assert.equal(parsePositiveNumber("30.5", 30000), 30.5, "小数间隔保留");
+  });
+
+  // ---- 6g 孤儿兜底覆盖 watchdog（ORPHAN_PATTERNS 含 idle-watchdog\.ts，F5 精确化）----
+  test("killOrphans：commandline 枚举模式含 idle-watchdog\\.ts（孤儿兜底覆盖 watchdog，精确化防误伤）", async () => {
+    let psCmd = "";
+    const io = makeIo({
+      execFileP: async (_cmd, args) => { psCmd = args.join(" "); return "7777\r\n"; },
+      execSync: () => "",
+    });
+    await killOrphans(io);
+    assert.ok(psCmd.includes("idle-watchdog\\.ts"), `ORPHAN_PATTERNS 精确化为 idle-watchdog\\.ts（实测片段: ${psCmd.slice(0, 200)}）`);
+    assert.ok(psCmd.includes("-cmatch"), "枚举 -cmatch 大小写敏感（pit 79）");
   });
 
   // ---- 7 brain-dashboard-server 端点（plan 28：静态托管 + 薄转发壳 REST，真实启动 port 0）----

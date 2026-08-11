@@ -3,10 +3,11 @@
 // 移植自参考源 infra/service-manager.mts（参考源 = MYPI_REF），适配：
 //   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
 //   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
-//   - 服务注册表 4 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
+//   - 服务注册表 4+1 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
 //     service，plan 27——内部托管 steer mcp，独立 steer-mcp 8127 已停用移除）/ brain-dashboard
 //     （观测页静态托管，plan 28——node:http 自包含 + 薄转发壳 REST）/ agent-server
-//     （外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）
+//     （外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）/
+//     idle-watchdog（agent-server 空闲回收，plan 29——随 agent-server 配置附带拉起，无端口无 readyCheck）
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）、
 //     brain-link/e2e-mcp 服务定义（本项目无此进程）
 //   - ORPHAN_PATTERNS 按本项目实际进程名精简：entry.ts / win-ocr / http-entry-screen / agent_server / screen-mcp
@@ -22,6 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { CLIHelpResponse, PidFile, ServiceIo, ServiceManagerEnv, ServiceProc } from "./types.ts";
+import { DEFAULT_IDLE_TIMEOUT_SECONDS } from "./idle-watchdog.ts";
 
 // ---- 路径（去盘符硬编码：SERVICE_PROJECT_ROOT ?? 从本文件上溯到项目根）----
 function detectProjectRoot(fromUrl: string): string {
@@ -144,6 +146,20 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
         }
       },
     });
+    // idle-watchdog：agent-server 空闲回收（plan 29，用户拍板——watchdog 常驻 +
+    // 仅回收 agent-server + 默认阈值 10min）。随 agent-server 配置附带拉起（agent-server 未配 →
+    // 无回收对象，不拉起）。无端口（端口预检跳过 `if (!def.port) continue`）无 readyCheck
+    // （进程存活即可，跳过就绪等待——pending 过滤 d.readyCheck）。
+    // env 透传（同现有 envStr 注入模式）：SHELL_API_BASE（壳地址）+ SERVICE_IDLE_TIMEOUT_SECONDS（空闲阈值）。
+    defs.push({
+      key: "idle-watchdog",
+      command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
+      args: [tsxCli, join(env.projectRoot, "built-in-cli", "service", "idle-watchdog.ts")],
+      env: {
+        SHELL_API_BASE: process.env.SHELL_API_BASE ?? `http://127.0.0.1:${PORTS.agentServer}`,
+        SERVICE_IDLE_TIMEOUT_SECONDS: process.env.SERVICE_IDLE_TIMEOUT_SECONDS ?? String(DEFAULT_IDLE_TIMEOUT_SECONDS),
+      },
+    });
   }
   return defs;
 }
@@ -162,11 +178,14 @@ export const defaultIo: ServiceIo = {
 // 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
 // http-entry-screen（screen-tools http 常驻）/ openhands-mcp（openhands-mcp 控制面 service）/
 // brain-dashboard-server（观测页静态托管）/ openhands.agent_server（agent-server 模块）/
-// screen-mcp（自研 MCP 引擎）。
+// screen-mcp（自研 MCP 引擎）/ idle-watchdog（agent-server 空闲回收 watchdog，plan 29）。
 // pit 79 修复（2026-08-11）：① agent_server → openhands\.agent_server（精确匹配
 //   `python -m openhands.agent_server`，防误伤命令行含 SERVICE_AGENT_SERVER_* env 的自身进程）；
 //   ② 枚举用 -cmatch（大小写敏感）——env 变量名大写 AGENT_SERVER 不再匹配小写模式。
-const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "screen-mcp"];
+// 对抗式审查 F5：idle-watchdog → idle-watchdog\.ts（精确匹配实际命令行
+//   `...built-in-cli/service/idle-watchdog.ts`——Start-Process 参数经正斜杠转换仍含 .ts 后缀；
+//   防误伤 `rg idle-watchdog` / `git diff idle-watchdog` 等命令行含裸词的无关进程）。
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "screen-mcp", "idle-watchdog\\.ts"];
 
 export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
   const killed: string[] = [];
@@ -242,7 +261,7 @@ function serviceError(code: string, message: string): Error {
 
 // ---- 管理器（env/io 注入：测试用临时目录 + mock io，运行期用默认值）----
 export interface ServiceManager {
-  serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS }>;
+  serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS; mode?: "full" | "incremental" }>;
   serviceStop(): Promise<{ status: string; killed: string[]; orphans: string[] }>;
   serviceStatus(): Promise<{ status: string; pidFile: PidFile | null; procs: Array<{ key: string; alive: boolean; port?: number }> }>;
   readPidFile(): PidFile | null;
@@ -267,40 +286,60 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
     writeFileSync(pidFile, JSON.stringify(data, null, 2), "utf-8");
   }
 
-  // ---- 防重辅助：pid 文件中任一进程存活？----
-  async function anyProcAlive(pidFileData: PidFile, ioImpl: ServiceIo): Promise<boolean> {
-    for (const p of Object.values(pidFileData.procs)) {
-      try {
-        const out = ioImpl.execSync(
-          `powershell -NoProfile -Command "if (Get-Process -Id ${p.pid} -ErrorAction SilentlyContinue) { '1' } else { '0' }"`,
-          { timeout: 10_000 },
-        );
-        if (out.trim().endsWith("1")) return true;
-      } catch { /* 检测失败视为不可用 */ }
-    }
+  // ---- 防重/增量辅助：单个 PID 是否存活（Get-Process 确定性事实源）----
+  async function isProcAlive(pid: number, ioImpl: ServiceIo): Promise<boolean> {
+    try {
+      const out = ioImpl.execSync(
+        `powershell -NoProfile -Command "if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { '1' } else { '0' }"`,
+        { timeout: 10_000 },
+      );
+      return out.trim().endsWith("1");
+    } catch { /* 检测失败视为不可用 */ }
     return false;
   }
 
-  async function serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS }> {
+  async function serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS; mode?: "full" | "incremental" }> {
     // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/openhands-mcp/brain-dashboard 才是本仓真实服务
     if (env.agentServerPy === undefined || env.agentServerPy.length === 0) {
       console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + openhands-mcp 8130 + brain-dashboard 8124");
     }
 
-    // 防重复：已有 pid 文件且进程存活 → 报错（不静默重拉）；stale（进程已死）→ 视为残留，清掉允许重拉
+    const defs = serviceDefs(env, io);
+
+    // 防重/增量判定（对抗式审查 F1——plan 29 watchdog 回收 agent-server 后需能重新拉起）：
+    // 已有 pid 文件 → 查每个条目存活，三态：
+    //   全部存活（defs 条目都在 aliveKeys）→ ERR_SERVICE_RUNNING（并发 start 防重语义不破坏）
+    //   部分存活（agent-server 被回收/进程退出）→ 增量补拉：存活服务跳过（不动进程），
+    //     缺失条目按补拉项走端口预检/Start-Process/就绪/PID 校验
+    //   全部死亡（stale）→ 清理后全量 start（保持现有语义）
     const existing = readPidFile();
+    let mode: "full" | "incremental" = "full";
+    const aliveEntries: PidFile["procs"] = {}; // 增量模式保留的存活条目（原 pid/port，不重拉）
     if (existing) {
-      const anyAlive = await anyProcAlive(existing, io);
-      if (anyAlive) {
-        throw serviceError(ERR.RUNNING, `service 已在运行（${existing.started_at}），先 service stop 再 start`);
+      const aliveKeys = new Set<string>();
+      for (const [key, p] of Object.entries(existing.procs)) {
+        if (await isProcAlive(p.pid, io)) aliveKeys.add(key);
       }
-      console.error(`[service] 检测到 stale pid 文件（进程已死）——清理后重新拉起`);
-      rmSync(pidFile, { force: true });
+      const missingKeys = defs.map((d) => d.key).filter((k) => !aliveKeys.has(k));
+      if (aliveKeys.size > 0) {
+        if (missingKeys.length === 0) {
+          throw serviceError(ERR.RUNNING, `service 已在运行（${existing.started_at}），先 service stop 再 start`);
+        }
+        mode = "incremental";
+        for (const [key, p] of Object.entries(existing.procs)) {
+          if (aliveKeys.has(key)) aliveEntries[key] = p;
+        }
+        console.error(`[service] 增量补拉：存活 ${[...aliveKeys].join(",")} 不动，补拉 ${missingKeys.join(",")}（watchdog 回收/进程退出场景）`);
+      } else {
+        console.error(`[service] 检测到 stale pid 文件（进程已死）——清理后重新拉起`);
+        rmSync(pidFile, { force: true });
+      }
     }
+    const targetDefs = mode === "incremental" ? defs.filter((d) => !aliveEntries[d.key]) : defs;
 
     // 坑 57 v2：start 前置端口占用检查——残留进程占端口直接报错，不静默拉起新进程
-    const defs = serviceDefs(env, io);
-    for (const def of defs) {
+    //（增量模式只查补拉项——存活服务端口被占是常态，跳过不误报）
+    for (const def of targetDefs) {
       if (!def.port) continue;
       const pids = portListenPids(def.port, io);
       if (pids.length > 0) {
@@ -314,8 +353,8 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
     const procs: PidFile["procs"] = {};
     const started: string[] = [];
 
-    // 第一步：并行 Start-Process 全部服务（只拿 PID，不等待就绪——一个服务慢不阻塞其他）
-    for (const def of defs) {
+    // 第一步：并行 Start-Process 全部目标服务（只拿 PID，不等待就绪——一个服务慢不阻塞其他）
+    for (const def of targetDefs) {
       // Windows 完全脱离：PowerShell Start-Process 启动独立进程（无 Job 继承，
       // 父进程退出子进程存活；taskkill /T 杀整树仍有效——坑 51/坑 55）。
       // ⚠️ 踩坑：Start-Process 的 -RedirectStandardError/-RedirectStandardOutput
@@ -353,9 +392,9 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
       started.push(def.key);
     }
 
-    // 第二步：统一 readyCheck（全部启动后各自等就绪，总预算 90s）
+    // 第二步：统一 readyCheck（目标服务全部启动后各自等就绪，总预算 90s）
     const readyDeadline = Date.now() + 90_000;
-    const pending = defs.filter((d) => d.readyCheck);
+    const pending = targetDefs.filter((d) => d.readyCheck);
     while (pending.length > 0 && Date.now() < readyDeadline) {
       for (const def of [...pending]) {
         if (await def.readyCheck!()) {
@@ -376,8 +415,9 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
 
     // 坑 57 v2：验证端口响应者 = 本次启动 PID——readyCheck 只探测端口可达，
     // 残留旧进程占端口会误判成功（实际服务的是旧进程）。确定性事实源：netstat LISTEN PID。
+    //（增量模式只校验补拉项——存活服务端口由旧进程监听是常态）
     const pidMismatch: string[] = [];
-    for (const def of defs) {
+    for (const def of targetDefs) {
       if (!def.port) continue;
       const expected = procs[def.key]?.pid;
       if (expected === undefined) continue;
@@ -390,8 +430,12 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
       throw serviceError(ERR.PID_MISMATCH, `${pidMismatch.join("；")}——端口被残留进程占用，本次启动未监听成功，先清理再 start`);
     }
 
-    writePidFile({ started_at: new Date().toISOString(), procs });
-    return { status: "ok", procs: started, ports: PORTS };
+    // 写回 pid 文件：全量 = 全新（新 started_at）；增量 = 保留存活条目 + 新增补拉条目（保留原 started_at）
+    const finalProcs = { ...aliveEntries, ...procs };
+    writePidFile({ started_at: mode === "incremental" && existing ? existing.started_at : new Date().toISOString(), procs: finalProcs });
+    const result: { status: string; procs: string[]; ports: typeof PORTS; mode?: "full" | "incremental" } = { status: "ok", procs: started, ports: PORTS };
+    if (mode === "incremental") result.mode = mode;
+    return result;
   }
 
   async function serviceStop(): Promise<{ status: string; killed: string[]; orphans: string[] }> {
@@ -417,16 +461,8 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
     if (!pidFileData) return { status: "stopped", pidFile: null, procs: [] };
     const procs = [];
     for (const [key, p] of Object.entries(pidFileData.procs)) {
-      let alive = false;
-      try {
-        // 用 PowerShell 检测（tasklist /FI 在 Git Bash 会被 MSYS 路径转换破坏）
-        const out = io.execSync(
-          `powershell -NoProfile -Command "if (Get-Process -Id ${p.pid} -ErrorAction SilentlyContinue) { '1' } else { '0' }"`,
-          { timeout: 10_000 },
-        );
-        alive = out.trim().endsWith("1");
-      } catch { alive = false; }
-      procs.push({ key, alive, port: p.port });
+      // 用 PowerShell 检测（tasklist /FI 在 Git Bash 会被 MSYS 路径转换破坏）——复用 isProcAlive（防重/增量同源）
+      procs.push({ key, alive: await isProcAlive(p.pid, io), port: p.port });
     }
     return { status: "running", pidFile: pidFileData, procs };
   }
@@ -439,7 +475,7 @@ export function buildHelp(baseDir: string): CLIHelpResponse {
   return {
     version: "1.0",
     cli: "service",
-    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + agent-server 8000）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
+    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + agent-server 8000 + idle-watchdog 空闲回收）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
     base_dir: baseDir,
     commands: [
       { name: "help", description: "显示命令表（help --json 契约）", params: { type: "object", properties: {}, required: [] } },

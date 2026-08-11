@@ -20,7 +20,9 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 | `SERVICE_AGENT_SERVER_PY` | agent-server python 解释器 | 未设 → 跳过 agent-server（start 提示，不报错） |
 | `SERVICE_AGENT_SERVER_CWD` | agent-server 工作目录 | — |
 | `SHELL_BASE_URL` | 观测页 WS 直连目标（注入 `window.SHELL_BASE_URL`，页面可配置覆盖） | `http://127.0.0.1:8000` |
-| `SHELL_API_BASE` | brain-dashboard 薄转发壳 REST 地址（`/api/sessions`、`/api/sessions/{id}/events`） | `http://127.0.0.1:8000` |
+| `SHELL_API_BASE` | 壳 REST 地址——brain-dashboard 薄转发（`/api/sessions`）+ idle-watchdog 轮询（`/server_info`） | `http://127.0.0.1:8000` |
+| `SERVICE_IDLE_TIMEOUT_SECONDS` | agent-server 空闲回收阈值（秒，plan 29：watchdog 轮询 `/server_info` 的 idle_time 超阈值 → taskkill agent-server + 移除 pid 文件条目，下次 start 增量补拉） | `600`（10min，用户拍板） |
+| `IDLE_WATCHDOG_INTERVAL_MS` | idle-watchdog 轮询间隔（毫秒，`/server_info` 轮询频率；测试注入小值用） | `30000` |
 
 ## 输出（JSON）
 
@@ -39,6 +41,9 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 | openhands-mcp | node + tsx 跑 `src/openhands-mcp/main.ts --http` | 8130 | POST `/api/command {name:"goal"}` → 200 |
 | brain-dashboard | node + tsx 跑 `built-in-cli/service/brain-dashboard-server.ts` | 8124 | GET `/brain-dashboard.html` → 200 |
 | agent-server | `SERVICE_AGENT_SERVER_PY` + `python -m openhands.agent_server` | 8000 | GET `/api/conversations/search?limit=1` → ok |
+| idle-watchdog | node + tsx 跑 `built-in-cli/service/idle-watchdog.ts`（agent-server 配置时附带拉起） | —（无端口） | —（进程存活即可） |
+
+> idle-watchdog（plan 29，2026-08-11）：agent-server 空闲回收编排器——每 30s 轮询 `/server_info` 的 `idle_time`（空闲秒数，轮询自身不刷新空闲钟），超 `SERVICE_IDLE_TIMEOUT_SECONDS`（默认 600）→ taskkill agent-server（按 pid 文件 PID）+ 移除 pid 文件条目（下次 start 重拉）→ 自身退出。仅回收 agent-server（screen-tools/openhands-mcp/brain-dashboard 常驻，复用价值 40 倍差）。
 
 > agent-server 是外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）：`SERVICE_AGENT_SERVER_PY` 未设时从 serviceDefs **排除**（B1 决策）——screen-tools/openhands-mcp 才是本仓真实服务，agent-server 缺配置不阻塞 start。
 

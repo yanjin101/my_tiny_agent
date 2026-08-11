@@ -16,6 +16,8 @@ graph TD
     CLI -->|import| SM[service-manager.ts]
     SM -->|Start-Process 脱离父进程| ST[screen-tools http 8123]
     SM -->|引用外部 SDK| AS[agent-server 8000 OpenHands SDK]
+    SM -->|附带拉起（2026-08-11）| WD[idle-watchdog<br/>轮询 /server_info idle_time]
+    WD -->|超时 → taskkill| AS
     ST -->|spawn| MCP[screen-mcp 引擎（OCR）]
     SM -->|pid 文件| PF[.mypi/service/service.pid.json]
     SM -->|taskkill /T 杀整树| KILL[进程树清理]
@@ -54,6 +56,19 @@ sequenceDiagram
     SM->>OS: 删 pid 文件
     CLI-->>U: { status: ok, killed, orphans }
 ```
+
+## 空闲回收 watchdog（2026-08-11 用户拍板）
+
+**定位**：service manager = 外部编排器（对齐官方 runtime-api 模式）——agent-server 是纯常驻（无自退参数），空闲回收是编排器职责。**仅回收 agent-server**（screen-tools/openhands-mcp/brain-dashboard 常驻，复用价值 40 倍差）。
+
+**形态**：`service start` 附带拉起独立 watchdog 子进程（`built-in-cli/service/idle-watchdog.ts`，node:http 零依赖）：
+- 轮询 agent-server `/server_info`（间隔 30s）→ `idle_time`（空闲秒数，取证 `server_details_router.py:117` = now - last_event_time）> 阈值 → **taskkill agent-server 进程**（按 pid 文件取 PID）+ 从 pid 文件移除 agent-server 条目（下次 start 重新拉起）
+- 阈值：`SERVICE_IDLE_TIMEOUT_SECONDS`（默认 600 = 10min，用户拍板；官方 runtime-api 惯例 20min）
+- 轮询自身不刷新空闲钟（server_details 系列端点不调 `update_last_execution_time`——取证确认，安全）
+- ACP 场景 30s 心跳（干活时 idle_time 不增）——空闲判定正确
+- watchdog 自身生命周期归 service：pid 文件记录（key `idle-watchdog`）+ `service stop` 杀整树 + ORPHAN_PATTERNS 加 `idle-watchdog`
+
+**回收后**：agent-server 从 pid 文件移除 → 下次 `service start` 重新拉起（按需自动拉起涉及消费方触发，复杂度高，不做——2026-08-11 用户确认方向）。
 
 ## 关键机制（移植保留，坑预防不丢）
 

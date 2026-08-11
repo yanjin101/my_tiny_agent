@@ -65,6 +65,7 @@ async function runAll() {
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
+    await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
     // 命中即停（不跑全量段）；未命中 → exitCode 1 + 自然退出（不强制 exit）
     if (!matched) {
       console.error(`\n⚠️ --only ${onlyFilter} 未命中任何已注册模块（对照上方模块名）`);
@@ -164,6 +165,10 @@ async function runAll() {
   // service 进程管理测试（09 移植，built-in-cli/service）
   const serviceTest = await import("../../built-in-cli/service/service.test.ts");
   await serviceTest.run();
+
+  // trace 消费 CLI 测试（plan 30：目录分层 + 分组 + 原始事件流，built-in-cli/trace）
+  const traceTest = await import("../../built-in-cli/trace/trace.test.ts");
+  await traceTest.run();
 
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const msTest = await import("../../built-in-cli/check/src/checkers/module-structure.test.ts");

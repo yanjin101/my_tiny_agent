@@ -58,7 +58,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 
 - `types.ts`：ServiceProc / PidFile / ServiceManagerEnv / ServiceIo（模块类型单一事实源）
 - `service-manager.ts`：核心逻辑（serviceDefs / pid 文件 / portListenPids / pidDescendsFrom / killOrphans / createServiceManager + runCli）
-- `brain-dashboard-server.ts`：brain-dashboard 静态托管服务（node:http 零依赖；静态托管观测页 + 薄转发壳 REST `/api/sessions`、`/api/sessions/{id}/events`，plan 28）
+- `brain-dashboard-server.ts`：brain-dashboard 静态托管服务（node:http 零依赖；静态托管观测页 + 薄转发壳 REST `/api/sessions`、`/api/sessions/{id}/events`，plan 28；**POST `/api/events/{sessionId}` 原始事件落盘**（记录端 C，plan 30——观测页 app.js 转发 agent-server WS 原始事件 → 原样 append `.mypi/traces/events/{sessionId}.jsonl`，env `BRAIN_DASHBOARD_EVENTS_DIR` 可注入））
 - `bin.js`：tsx wrapper（node 直接运行，spawn tsx 跑 service-manager.ts）
 - `service.test.ts`：mock 单测（io 注入，不真实拉起进程）
 - 测试注册进 `src/test/run-all.ts`（`npx tsx src/test/run-all.ts --only service`）

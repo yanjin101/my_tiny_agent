@@ -1,17 +1,18 @@
 // =============================================================================
 // 测试：trace-recorder（壳内小脑链路记录端）
 // 闭环验证覆盖 plan 全部原始目标：
-//   1 基本配对：run → subagent 根 + tool 子 span（tool_call_id 配对，parentSpanId 正确）
-//   2 升级记录：escalate → subagent attrs.upgrades[]
+//   1 基本配对：run → run 根 + tool 子 span（tool_call_id 配对，parentSpanId 正确）
+//   2 升级记录：escalate → run attrs.upgrades[]
 //   3 孤儿容忍：terminal 无 start → 孤儿 tool span 落盘、不抛错
 //   4 失败隔离：traces 目录不可写 → recorder 不抛，client 命令仍正常
-//   5 文件命名：computer-use-<sessionId>.jsonl
+//   5 文件命名：conversation-<sessionId>.jsonl（落盘 conversations/ 子目录——目录分层模拟）
+// 命名对齐（2026-08-11）：根 span kind/name = run（壳会话一次 run()，交互级）；前缀 conversation-
 // =============================================================================
 
 import { strict as assert } from "node:assert";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { createOpenHandsClient } from "./index.ts";
 import { TraceRecorder, type TraceSpan } from "./trace-recorder.ts";
@@ -47,7 +48,8 @@ export async function run() {
     caseCounter += 1;
     const root = mkdtempSync(join(tmpdir(), `trace-recorder-${caseCounter}-`));
     const stateDir = join(root, "state");
-    const tracesDir = join(root, "traces");
+    // 目录分层模拟：recorder.dir = .mypi/traces/conversations/（recorder 落盘该子目录，消费端按目录区分来源）
+    const tracesDir = join(root, "traces", "conversations");
     const transport = new InMemoryTransport();
     const client = createOpenHandsClient({
       dir: stateDir,
@@ -59,8 +61,8 @@ export async function run() {
   }
 
   function readSpans(tracesDir: string, sessionId: string): TraceSpan[] {
-    const file = join(tracesDir, `computer-use-${sessionId}.jsonl`);
-    assert.ok(existsSync(file), `trace 文件应存在: computer-use-${sessionId}.jsonl`);
+    const file = join(tracesDir, `conversation-${sessionId}.jsonl`);
+    assert.ok(existsSync(file), `trace 文件应存在: conversation-${sessionId}.jsonl`);
     return readFileSync(file, "utf-8")
       .trim()
       .split("\n")
@@ -68,7 +70,7 @@ export async function run() {
       .map((l) => JSON.parse(l) as TraceSpan);
   }
 
-  test("基本配对：run → subagent 根 + tool 子 span（配对/层级/时长/状态）", async () => {
+  test("基本配对：run → run 根 + tool 子 span（配对/层级/时长/状态）", async () => {
     const { client, transport, recorder, tracesDir } = setup();
     try {
       // run：IDLE → RUNNING（InMemory sessionNew 返回 mem-1）
@@ -91,27 +93,27 @@ export async function run() {
         raw_output: "captured: screen.png",
       });
 
-      // finish：RUNNING → FINISHED（关闭 subagent 根）
+      // finish：RUNNING → FINISHED（关闭 run 根）
       await client.cleanup();
 
       const spans = readSpans(tracesDir, sessionId!);
-      assert.equal(spans.length, 2, "应落盘 subagent 根 + tool 子 span");
+      assert.equal(spans.length, 2, "应落盘 run 根 + tool 子 span");
 
-      const root = spans.find((s) => s.kind === "subagent");
+      const root = spans.find((s) => s.kind === "run");
       const tool = spans.find((s) => s.kind === "tool");
-      assert.ok(root, "应有 subagent 根 span");
+      assert.ok(root, "应有 run 根 span");
       assert.ok(tool, "应有 tool 子 span");
 
-      assert.equal(root!.name, "subagent.run");
+      assert.equal(root!.name, "run");
       assert.equal(root!.status, "ok");
       assert.equal(root!.parentSpanId, undefined, "根 span 无父");
       assert.equal(root!.attrs.subagentType, "kimi-acp");
-      assert.equal(root!.attrs.toolCount, 1, "subagent attrs 记录工具数");
+      assert.equal(root!.attrs.toolCount, 1, "run attrs 记录工具数");
       assert.ok(root!.endedAt !== undefined && root!.duration !== undefined, "根 span 应有结束时间/时长");
       assert.ok(root!.startedAt <= root!.endedAt!, "startedAt ≤ endedAt");
 
       assert.equal(tool!.name, "tool.exec");
-      assert.equal(tool!.parentSpanId, root!.spanId, "tool 子 span 挂在 subagent 根下");
+      assert.equal(tool!.parentSpanId, root!.spanId, "tool 子 span 挂在 run 根下");
       assert.equal(tool!.status, "ok");
       assert.equal(tool!.attrs.toolName, "screen-capture");
       assert.equal(tool!.attrs.isError, false);
@@ -119,11 +121,11 @@ export async function run() {
       assert.ok(tool!.duration !== undefined, "tool span 应有时长");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
   });
 
-  test("升级记录：escalate → subagent attrs.upgrades[]", async () => {
+  test("升级记录：escalate → run attrs.upgrades[]", async () => {
     const { client, transport, recorder, tracesDir } = setup();
     try {
       await client.run();
@@ -138,8 +140,8 @@ export async function run() {
       await client.cleanup();
 
       const spans = readSpans(tracesDir, sessionId!);
-      const root = spans.find((s) => s.kind === "subagent");
-      assert.ok(root, "应有 subagent 根 span");
+      const root = spans.find((s) => s.kind === "run");
+      assert.ok(root, "应有 run 根 span");
       const upgrades = root!.attrs.upgrades as Array<{ level: number; reason: string; state: string }>;
       assert.ok(Array.isArray(upgrades) && upgrades.length === 1, "upgrades 应记录 1 条升级");
       assert.equal(upgrades[0]!.level, 2);
@@ -147,7 +149,7 @@ export async function run() {
       assert.ok(upgrades[0]!.reason.includes("OCR"), "升级 reason 完整记录");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
   });
 
@@ -172,10 +174,10 @@ export async function run() {
       assert.ok(orphan, "孤儿 tool span 应落盘");
       assert.equal(orphan!.status, "error", "failed → error 状态");
       assert.equal(orphan!.attrs.isError, true);
-      assert.equal(orphan!.parentSpanId, spans.find((s) => s.kind === "subagent")?.spanId, "孤儿挂 subagent 根下");
+      assert.equal(orphan!.parentSpanId, spans.find((s) => s.kind === "run")?.spanId, "孤儿挂 run 根下");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
   });
 
@@ -184,8 +186,10 @@ export async function run() {
     try {
       // 让 traces 目录不可写：先删目录，再放一个同名文件占位（appendFileSync 会失败）
       rmSync(tracesDir, { recursive: true, force: true });
-      // 占位：traces 作为文件存在 → mkdirSync recursive 会抛 EEXIST/ENOTDIR
+      // 占位：traces/conversations 作为文件存在 → mkdirSync recursive 会抛 EEXIST/ENOTDIR
+      //（先建父目录 traces/——占位文件写入前父目录必须存在）
       const { writeFileSync } = await import("node:fs");
+      mkdirSync(dirname(tracesDir), { recursive: true });
       writeFileSync(tracesDir, "i am a file, not a dir", "utf-8");
 
       // 事件流照常（recorder 内部 warn，不冒泡）
@@ -209,11 +213,11 @@ export async function run() {
       assert.ok(sessionId, "session 仍存在");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
   });
 
-  test("workflowVersion：注入版本 → subagent 根 span attrs 记录，未注入 → 无该字段", async () => {
+  test("workflowVersion：注入版本 → run 根 span attrs 记录，未注入 → 无该字段", async () => {
     // 注入版本 → 写入 attrs
     const { client, recorder, tracesDir } = setup({ workflowVersion: "v2" });
     try {
@@ -221,12 +225,12 @@ export async function run() {
       const sessionId = client.status().session_id;
       await client.cleanup();
       const spans = readSpans(tracesDir, sessionId!);
-      const root = spans.find((s) => s.kind === "subagent");
-      assert.ok(root, "应有 subagent 根 span");
+      const root = spans.find((s) => s.kind === "run");
+      assert.ok(root, "应有 run 根 span");
       assert.equal(root!.attrs.workflowVersion, "v2", "注入版本应写入 attrs");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
 
     // 未注入版本 → 无 workflowVersion 字段（向后兼容）
@@ -236,16 +240,16 @@ export async function run() {
       const sessionId2 = c2.status().session_id;
       await c2.cleanup();
       const spans2 = readSpans(d2, sessionId2!);
-      const root2 = spans2.find((s) => s.kind === "subagent");
-      assert.ok(root2, "应有 subagent 根 span");
+      const root2 = spans2.find((s) => s.kind === "run");
+      assert.ok(root2, "应有 run 根 span");
       assert.equal(root2!.attrs.workflowVersion, undefined, "未注入版本不应写字段");
     } finally {
       r2.dispose();
-      rmSync(join(d2, ".."), { recursive: true, force: true });
+      rmSync(join(d2, "..", ".."), { recursive: true, force: true });
     }
   });
 
-  test("结论卡片：finish → engine.output → subagent attrs.conclusion（HTML 结论卡片渲染源）", async () => {
+  test("结论卡片：finish → engine.output → run attrs.conclusion（HTML 结论卡片渲染源）", async () => {
     const { client, transport, recorder, tracesDir } = setup();
     try {
       await client.run();
@@ -269,14 +273,14 @@ export async function run() {
       await client.finish("任务完成，达到预期目标");
 
       const spans = readSpans(tracesDir, sessionId!);
-      const root = spans.find((s) => s.kind === "subagent");
-      assert.ok(root, "应有 subagent 根 span");
+      const root = spans.find((s) => s.kind === "run");
+      assert.ok(root, "应有 run 根 span");
       assert.equal(root!.attrs.conclusion, "done: 任务完成，达到预期目标", "conclusion 应来自 engine.output");
       assert.equal(root!.attrs.errHits, 1, "errHits 应计数工具错误");
       assert.equal(root!.status, "error", "有 errHits → 根 span 标 error");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
   });
 
@@ -288,12 +292,12 @@ export async function run() {
       await client.cleanup();
 
       const spans = readSpans(tracesDir, sessionId!);
-      const root = spans.find((s) => s.kind === "subagent");
-      assert.ok(root, "应有 subagent 根 span");
+      const root = spans.find((s) => s.kind === "run");
+      assert.ok(root, "应有 run 根 span");
       assert.ok(typeof root!.attrs.conclusion === "string" && (root!.attrs.conclusion as string).length > 0, "结论卡片不应恒空（兜底文案）");
     } finally {
       recorder.dispose();
-      rmSync(join(tracesDir, ".."), { recursive: true, force: true });
+      rmSync(join(tracesDir, "..", ".."), { recursive: true, force: true });
     }
   });
 

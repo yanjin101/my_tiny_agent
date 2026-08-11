@@ -112,9 +112,9 @@ export function renderHtml(traceId: string, summary: TraceSummary, tree: SpanTre
     return Math.floor(ms / 60000) + "m " + Math.round((ms % 60000) / 1000) + "s";
   }
 
-  // ---- 小白摘要区（分层读者）：从 subagent 根 span attrs 渲染 ----
+  // ---- 小白摘要区（分层读者）：从 run 根 span attrs 渲染（壳会话一次 run()）----
   function renderReport() {
-    const roots = TREE.filter(function (n) { return n.span.kind === "subagent"; });
+    const roots = TREE.filter(function (n) { return n.span.kind === "run"; });
     if (roots.length === 0) return; // 纯内部链路 → 优雅降级
     const a = roots[0].span.attrs;
     const hasConcl = typeof a.conclusion === "string" && a.conclusion.length > 0;
@@ -184,13 +184,15 @@ export function renderHtml(traceId: string, summary: TraceSummary, tree: SpanTre
       const isErr = s.attrs.isError === true;
       const preview = typeof s.attrs.resultPreview === "string" ? s.attrs.resultPreview : "";
       payload = esc(name) + (isErr ? ' <span class="badge err">ERROR</span>' : "") + (preview ? " → " + esc(preview.slice(0, 60)) : "");
-    } else if (s.kind === "run") {
+    } else if (s.kind === "round") {
+      // 一轮循环（迭代级，trace hook 根）：toolCount/tokens 汇总
       const extra = [];
       if (typeof s.attrs.toolCount === "number") extra.push(s.attrs.toolCount + " 工具");
       if (typeof s.attrs.tokens === "number") extra.push(s.attrs.tokens + " tokens");
-      if (extra.length) payload = "(" + extra.join(", ") + ")";
-    } else if (s.kind === "subagent") {
-      // 壳内小脑链路（design trace.md）：workflowRef/stage/工具数/升级数
+      payload = (extra.length ? "(" + extra.join(", ") + ")" : "") +
+        ' <span class="badge kind">引擎</span>';
+    } else if (s.kind === "run") {
+      // 壳会话一次 run()（交互级，TraceRecorder 根）：workflowRef/stage/工具数/升级数
       const extra = [];
       if (typeof s.attrs.workflowRef === "string") extra.push("workflow: " + s.attrs.workflowRef);
       if (typeof s.attrs.stage === "string") extra.push("stage: " + s.attrs.stage);
@@ -229,7 +231,7 @@ export function renderHtml(traceId: string, summary: TraceSummary, tree: SpanTre
   }
 
   document.getElementById("trace-tree").innerHTML = TREE.map(function (n) { return render(n); }).join("");
-  renderReport(); // 小白摘要区（分层读者）——无 subagent 根时优雅降级
+  renderReport(); // 小白摘要区（分层读者）——无 run 根时优雅降级
 })();
 </script>
 </body>

@@ -142,9 +142,9 @@ my_tiny_agent/
 │   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
 │   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
 │   │   └── src/               types / config / runner / checkers / formats
-│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / agent-server 8000 + **idle-watchdog 空闲回收（2026-08-11，plan 29：轮询 /server_info 超阈值自动回收 agent-server）**）
+│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / agent-server 8000 + **idle-watchdog 空闲回收（2026-08-11，plan 29：轮询 /server_info 超阈值自动回收 agent-server）**；brain-dashboard-server 含 **POST /api/events/{id} 原始事件落盘**（plan 30：观测页转发 agent-server WS 原始事件 → .mypi/traces/events/））
 │   ├── window-facts/       ← Win32 窗口事实源 CLI（ctypes 只读：list/active/self-test，screen 工具服务确定性通道，2026-08-09 移植）
-│   └── trace/              ← trace 消费 CLI（mytiny-trace：ls/show --json/html 回放 .mypi/traces/ span 树，CLI Harness 标准，2026-08-10 移植）
+│   └── trace/              ← trace 消费 CLI（mytiny-trace：ls/show --json/html 回放 .mypi/traces/ span 树——目录分层 conversations/agent_core/events，plan 30，CLI Harness 标准，2026-08-10 移植）
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
 │   ├── index.ts            装配/入口（memory 恢复 → createTools(注入) → Agent → TUI → hooks）
 │   ├── agent.ts            Agent React Loop

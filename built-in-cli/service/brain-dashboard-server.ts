@@ -4,6 +4,7 @@
 //   - 静态托管 src/openhands-client/brain-dashboard/（观测页资产，openhands-client 模块）
 //   - GET /api/sessions           薄转发壳 /api/conversations/search（投影观测页字段）
 //   - GET /api/sessions/{id}/events  薄转发壳 /api/conversations/{id}/events/search
+//   - POST /api/events/{sessionId}   记录端 C（plan 30）：原始事件原样落盘 .mypi/traces/events/（浏览器转发）
 //   - 壳不可达/非 2xx → 结构化错误 JSON（5xx + error 字段，可查，不崩）
 // 边界：built-in-cli 独立包，严禁 import src/openhands-client（module-boundaries 红线）——
 //   薄转发壳 REST 即可（浏览器经本服务同源访问，无 CORS）。
@@ -11,8 +12,8 @@
 // 用法：node tsx <本文件> --port 8124（service manager 拉起）
 // =============================================================================
 
-import { createServer, type Server, type ServerResponse } from "node:http";
-import { readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,6 +26,8 @@ function detectProjectRoot(fromUrl: string): string {
 const PROJECT_ROOT = process.env.SERVICE_PROJECT_ROOT ?? detectProjectRoot(import.meta.url);
 // 静态目录可注入（测试/自定义）；默认 = openhands-client 模块观测页资产（随仓库版本化）
 const STATIC_DIR = process.env.BRAIN_DASHBOARD_STATIC_DIR ?? join(PROJECT_ROOT, "src", "openhands-client", "brain-dashboard");
+// 原始事件落盘目录可注入（测试）；默认 <projectRoot>/.mypi/traces/events/（记录端 C，trace plan 30 目录分层）
+const EVENTS_DIR = process.env.BRAIN_DASHBOARD_EVENTS_DIR ?? join(PROJECT_ROOT, ".mypi", "traces", "events");
 
 /** 静态文件 MIME（纯静态，无新依赖） */
 const MIME: Record<string, string> = {
@@ -42,6 +45,8 @@ export interface BrainDashboardOptions {
   host?: string;
   /** 静态目录（测试注入；默认 <projectRoot>/src/openhands-client/brain-dashboard） */
   staticDir?: string;
+  /** 原始事件落盘目录（测试注入；默认 <projectRoot>/.mypi/traces/events） */
+  eventsDir?: string;
   /** 壳 REST 地址（SHELL_API_BASE；默认 http://127.0.0.1:8000） */
   shellApiBase?: string;
   /** 壳地址（SHELL_BASE_URL；注入页面 window.SHELL_BASE_URL，观测页 WS 直连目标） */
@@ -67,8 +72,33 @@ function parseLimit(raw: string | null, fallback: number): number | null {
   return Number.isInteger(n) && n >= 1 ? Math.min(n, 100) : null;
 }
 
+/** 读请求体（node:http 流式；限 1MB 防滥用）——返回 utf-8 文本 */
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > 1_000_000) {
+        reject(new Error("body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
+    req.on("error", reject);
+  });
+}
+
+/** sessionId 文件名安全校验（防路径穿越：禁止 /、\、..、空、控制字符、首字符点——events/<id>.jsonl 落盘用） */
+function safeSessionId(id: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
+}
+
 export async function startBrainDashboardServer(options: BrainDashboardOptions = {}): Promise<BrainDashboardServer> {
   const staticDir = normalize(options.staticDir ?? STATIC_DIR);
+  const eventsDir = normalize(options.eventsDir ?? EVENTS_DIR);
   const shellApiBase = (options.shellApiBase ?? process.env.SHELL_API_BASE ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
   const shellBaseUrl = (options.shellBaseUrl ?? process.env.SHELL_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
@@ -163,6 +193,34 @@ export async function startBrainDashboardServer(options: BrainDashboardOptions =
       if (data === null) return;
       const items = (data as Record<string, unknown>)?.items;
       json(res, 200, { ok: true, items: Array.isArray(items) ? items : [] });
+      return;
+    }
+
+    // ---- POST /api/events/{sessionId} — 记录端 C：原始事件原样落盘（trace plan 30，浏览器转发）----
+    if (method === "POST" && path.startsWith("/api/events/")) {
+      let id: string;
+      try { id = decodeURIComponent(path.slice("/api/events/".length)); }
+      catch { id = ""; } // 非法 %XX → 400
+      if (!safeSessionId(id)) {
+        json(res, 400, { ok: false, code: "ERR_BRAIN_DASHBOARD_PARAM", message: "sessionId 非法（文件名安全校验失败）" });
+        return;
+      }
+      let body: string;
+      try { body = await readBody(req); }
+      catch (e) {
+        json(res, 400, { ok: false, code: "ERR_BRAIN_DASHBOARD_PARAM", message: `请求体读取失败: ${e instanceof Error ? e.message : String(e)}` });
+        return;
+      }
+      try {
+        mkdirSync(eventsDir, { recursive: true });
+        // 原样 append（不加工、不删除字段——event 语义忠实记录）；每行一个原始事件（JSONL）
+        appendFileSync(join(eventsDir, `${id}.jsonl`), body + "\n", "utf-8");
+        json(res, 200, { ok: true });
+      } catch (e) {
+        // 记录端失败隔离：只 warn 不崩（服务继续），返回 5xx 可查
+        console.warn(`[brain-dashboard] 原始事件落盘失败: ${String(e)}`);
+        json(res, 500, { ok: false, code: "ERR_BRAIN_DASHBOARD_EVENTS_WRITE", message: "原始事件落盘失败" });
+      }
       return;
     }
 

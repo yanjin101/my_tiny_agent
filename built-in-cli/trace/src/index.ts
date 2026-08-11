@@ -2,39 +2,41 @@
  * built-in-cli/trace/src/index.ts — 命令分发
  *
  * 命令：
- * - ls               列 trace（新→旧）
- * - show <traceId>   重建 span 树（文本 / --json 嵌套树）
- * - html <traceId>   生成自包含 HTML 决策链路视图
+ * - ls               列 trace（按目录分组：conversations/agent_core/events）
+ * - show <traceId>   重建 span 树（文本 / --json 嵌套树；events/ 文件输出原始事件流视图）
+ * - html <traceId>   生成自包含 HTML 决策链路视图（仅 span 树 trace）
  * - help --json      命令清单 + 参数 schema（CLI Harness 标准）
  */
 
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   buildTree,
   listTraces,
+  readEvents,
   readTrace,
+  renderEventLines,
   renderTree,
   resolveTrace,
   traceDir,
 } from "./reader.ts";
 import { renderHtml } from "./html.ts";
-import type { CliResponse, TraceSummary } from "./types.ts";
+import type { CliResponse, TraceGroup, TraceSummary } from "./types.ts";
 
 const HELP: { name: string; description: string; commands: Record<string, { description: string; params?: Record<string, string> }> } = {
   name: "mytiny-trace",
   description: "mytiny trace 消费 CLI — 读取 .mypi/traces/ 的 span 数据",
   commands: {
     ls: {
-      description: "列出所有 trace（新→旧）",
+      description: "列出所有 trace（按目录分组：conversations/ 壳会话、agent_core/ 引擎实例、events/ 原始事件）",
       params: { "--json": "JSON 输出" },
     },
     show: {
-      description: "重建指定 trace 的 span 树（--json 输出嵌套树供 Agent 读取）",
-      params: { "<traceId>": "traceId 或前缀", "--json": "JSON 输出（嵌套 span 树）" },
+      description: "重建指定 trace 的 span 树（--json 输出嵌套树供 Agent 读取；events/ 原始事件文件输出逐行原始事件流）",
+      params: { "<traceId>": "traceId 或前缀", "--json": "JSON 输出（嵌套 span 树 / 原始事件数组）" },
     },
     html: {
-      description: "生成自包含 HTML 决策链路视图（人读）",
+      description: "生成自包含 HTML 决策链路视图（人读，仅 span 树 trace）",
       params: { "<traceId>": "traceId 或前缀", "--out <path>": "输出文件路径（默认 .mypi/traces/traces-<traceId>.html）" },
     },
     help: {
@@ -43,6 +45,13 @@ const HELP: { name: string; description: string; commands: Record<string, { desc
     },
   },
 };
+
+/** 文本模式的分组展示标签（trace 对象类型：壳会话 / 引擎实例 / 原始事件） */
+const GROUP_LABELS: Array<{ group: TraceGroup; label: string }> = [
+  { group: "conversations", label: "壳会话 (conversations/)" },
+  { group: "agent_core", label: "引擎实例 (agent_core/)" },
+  { group: "events", label: "原始事件 (events/)" },
+];
 
 export function helpJson(): CliResponse {
   return {
@@ -84,7 +93,7 @@ export async function main(args: string[]): Promise<void> {
 
   switch (cmd) {
     case "ls":
-      out(lsCommand(appRoot));
+      out(lsCommand(appRoot, json));
       break;
     case "show":
       out(showCommand(appRoot, rest));
@@ -100,22 +109,44 @@ export async function main(args: string[]): Promise<void> {
   }
 }
 
-function lsCommand(appRoot: string): CliResponse {
-  const summaries = listTraces(appRoot);
-  if (summaries.length === 0) {
-    return { status: "ok", data: "没有本地 trace（.mypi/traces/ 为空）。运行 mypi 产生工具调用后重试。" };
-  }
-  const data = summaries.map((t) => ({
+/** 摘要格式化（json 模式直接输出；文本模式按目录分组后逐条渲染） */
+function summaryJson(t: TraceSummary): Record<string, unknown> {
+  return {
     traceId: t.traceId,
     sessionId: t.sessionId,
     spanCount: t.spanCount,
     startedAt: new Date(t.startedAt).toISOString(),
     durationMs: t.durationMs,
-  }));
-  return { status: "ok", data };
+  };
 }
 
-function showCommand(appRoot: string, rest: string[]): CliResponse {
+export function lsCommand(appRoot: string, json: boolean): CliResponse {
+  const summaries = listTraces(appRoot);
+  if (summaries.length === 0) {
+    return { status: "ok", data: "没有本地 trace（.mypi/traces/ 为空）。运行 mypi 产生工具调用后重试。" };
+  }
+  // 按 trace 对象类型分组（目录分层）：壳会话 / 引擎实例 / 原始事件
+  const grouped: Record<TraceGroup, unknown[]> = {
+    conversations: summaries.filter((t) => t.group === "conversations").map(summaryJson),
+    agent_core: summaries.filter((t) => t.group === "agent_core").map(summaryJson),
+    events: summaries.filter((t) => t.group === "events").map(summaryJson),
+  };
+  if (json) {
+    return { status: "ok", data: grouped };
+  }
+  // 文本模式：按目录分组展示（events/ 文件行数语义 = 事件数）
+  const text: Record<string, string[]> = {};
+  for (const { group, label } of GROUP_LABELS) {
+    const items = (grouped[group] as Array<Record<string, unknown>>).map((it) => {
+      const countLabel = group === "events" ? `${String(it.spanCount)} 事件` : `${String(it.spanCount)} span`;
+      return `${String(it.traceId)}  ${countLabel}  开始=${String(it.startedAt)}  耗时=${String(it.durationMs)}ms`;
+    });
+    if (items.length) text[label] = items;
+  }
+  return { status: "ok", data: text };
+}
+
+export function showCommand(appRoot: string, rest: string[]): CliResponse {
   const reference = rest.find((a) => !a.startsWith("--"));
   const json = rest.includes("--json");
   if (!reference) {
@@ -127,7 +158,22 @@ function showCommand(appRoot: string, rest: string[]): CliResponse {
     return { status: "error", code: "ERR_TRACE_NOT_FOUND", message: resolved.error };
   }
   const trace = resolved.trace as TraceSummary;
-  const spans = readTrace(appRoot, trace.traceId);
+  // 原始事件文件（events/）不参与 span 树重建——输出原始事件流视图（逐行原样）
+  if (trace.group === "events") {
+    const events = readEvents(appRoot, trace.traceId);
+    return {
+      status: "ok",
+      data: json
+        ? {
+            traceId: trace.traceId,
+            sessionId: trace.sessionId,
+            eventCount: events.length,
+            events: events.map((e) => e.parsed).filter((p) => p !== null),
+          }
+        : renderEventLines(events),
+    };
+  }
+  const spans = readTrace(appRoot, trace.traceId, trace.group);
   const tree = buildTree(spans);
   return {
     status: "ok",
@@ -141,7 +187,7 @@ function showCommand(appRoot: string, rest: string[]): CliResponse {
   };
 }
 
-function htmlCommand(appRoot: string, rest: string[]): CliResponse {
+export function htmlCommand(appRoot: string, rest: string[]): CliResponse {
   const reference = rest.find((a) => !a.startsWith("--"));
   const outArg = rest.find((a) => a.startsWith("--out="))?.slice("--out=".length);
   if (!reference) {
@@ -153,11 +199,21 @@ function htmlCommand(appRoot: string, rest: string[]): CliResponse {
     return { status: "error", code: "ERR_TRACE_NOT_FOUND", message: resolved.error };
   }
   const trace = resolved.trace as TraceSummary;
-  const spans = readTrace(appRoot, trace.traceId);
+  // 原始事件文件不参与 span 树重建 → html（span 树视图）不支持
+  if (trace.group === "events") {
+    return {
+      status: "error",
+      code: "ERR_TRACE_NOT_FOUND",
+      message: `"${trace.traceId}" 是原始事件流（events/），不参与 span 树重建。用 \`mytiny-trace show ${trace.traceId}\` 查看原始事件。`,
+    };
+  }
+  const spans = readTrace(appRoot, trace.traceId, trace.group);
   const tree = buildTree(spans);
   const html = renderHtml(trace.traceId, trace, tree);
-  const outPath = outArg ?? join(traceDir(appRoot), `traces-${trace.traceId}.html`);
+  // 决策 8（plan 30）：根目录不再混放文件——html 产物默认进 .mypi/traces/html/（旧格式 traces-<id>.html 在根目录已归档）
+  const outPath = outArg ?? join(traceDir(appRoot), "html", `traces-${trace.traceId}.html`);
   try {
+    mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, html, "utf-8");
   } catch (err) {
     return {

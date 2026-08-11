@@ -15,7 +15,7 @@
 //   12 复用陈旧结论（对抗式审查 🟡-2）：历史旧结论 ≠ 本次产出 → 返回本次；finished 未翻转
 //      （产出 == 历史）→ 不立即 break 返回陈旧，继续轮询等新产出
 // 不依赖真实 client（fake clientFactory 注入，sessionOps mock）。
-// trace 成功路径用自建 fixture（.mypi/traces/{traceId}.jsonl 最小合法 trace），测试结束清理——
+// trace 成功路径用自建 fixture（.mypi/traces/conversations/{traceId}.jsonl 最小合法 trace），测试结束清理——
 // 不依赖真实 .mypi/traces 既有数据。
 // =============================================================================
 
@@ -26,13 +26,14 @@ import { runCli } from "../cli.ts";
 import { buildVerifyMessage, extractVerdict, truncateEvidence } from "./judge.ts";
 import type { ConversationSummary } from "../../openhands-client/index.ts";
 
-/** trace fixture：最小合法 span（mytiny-trace show 可分析），供 loadTraceAnalysis 成功路径用 */
-const TRACE_ID = "judge-test-1";
+/** trace fixture：最小合法 span（mytiny-trace show 可分析），供 loadTraceAnalysis 成功路径用
+ *  traceId 带 conversation- 前缀 + 落盘 conversations/ 子目录（消费端 2026-08-11 目录分层按前缀/目录定位） */
+const TRACE_ID = "conversation-judge-test-1";
 const TRACE_FIXTURE = {
   traceId: TRACE_ID,
   spanId: "s1",
   name: "run",
-  kind: "subagent",
+  kind: "run",
   startedAt: 1000,
   endedAt: 2000,
   duration: 1000,
@@ -41,13 +42,14 @@ const TRACE_FIXTURE = {
 };
 
 /** 大 trace fixture（审查 🟡-2）：attrs 塞超限 payload → show --json 输出 >MAX_TRACE_EVIDENCE_CHARS → 触发注入截断 */
-const BIG_TRACE_ID = "judge-test-big";
+const BIG_TRACE_ID = "conversation-judge-test-big";
 const BIG_ATTRS_PAYLOAD = "y".repeat(9000);
 
 export async function run() {
   // 0. 建 trace fixture（成功路径证据源）——测试结束清理，不依赖真实 .mypi/traces 数据
   const cwd = process.cwd();
-  const tracesDir = join(cwd, ".mypi", "traces");
+  // 目录分层（2026-08-11）：span 树文件落 conversations/ 子目录（消费端按目录分组读取，根目录不再读）
+  const tracesDir = join(cwd, ".mypi", "traces", "conversations");
   const traceFile = join(tracesDir, `${TRACE_ID}.jsonl`);
   mkdirSync(tracesDir, { recursive: true });
   writeFileSync(traceFile, `${JSON.stringify(TRACE_FIXTURE)}\n`, "utf8");

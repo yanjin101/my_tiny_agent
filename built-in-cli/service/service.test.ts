@@ -677,7 +677,7 @@ function writePidWithAgentServer(tmp: string): string {
   });
 
   // ---- 7 brain-dashboard-server 端点（plan 28：静态托管 + 薄转发壳 REST，真实启动 port 0）----
-  test("brain-dashboard-server：静态 200 + HTML 注入 + 壳不可达 502 结构化错误 + 壳可达透传", async () => {
+  test("brain-dashboard-server：静态 200 + HTML 注入 + 壳不可达 502 结构化错误 + 壳可达透传 + 原始事件落盘（记录端 C）", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
       // 静态目录注入临时目录（真实资产路径由 server 默认派生，测试聚焦路由/注入/转发逻辑）
@@ -690,6 +690,7 @@ function writePidWithAgentServer(tmp: string): string {
       const s = await startBrainDashboardServer({
         port: 0,
         staticDir,
+        eventsDir: join(tmp, "events"),
         fetchImpl: async (url) => {
           if (!shellUp) throw new Error("ECONNREFUSED 壳未启动");
           const u = String(url);
@@ -748,6 +749,41 @@ function writePidWithAgentServer(tmp: string): string {
         // 6) 未知路径 → 404 JSON
         const nfRes = await fetch(`${s.baseUrl}/api/nope`);
         assert.equal(nfRes.status, 404);
+
+        // 7) 记录端 C（plan 30）：POST 原始事件 → 200，原样落盘 events/<id>.jsonl（每行一个原始事件，不加工）
+        const evDir = join(tmp, "events");
+        const rawEventBody = JSON.stringify({ kind: "state_update", value: { execution_status: "running" } });
+        const postRes = await fetch(`${s.baseUrl}/api/events/sess-1`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+          body: rawEventBody,
+        });
+        assert.equal(postRes.status, 200, "POST 原始事件 → 200");
+        const evFile = join(evDir, "sess-1.jsonl");
+        assert.ok(existsSync(evFile), "原始事件文件落盘 events/sess-1.jsonl");
+        assert.equal(readFileSync(evFile, "utf-8"), rawEventBody + "\n", "原始事件原样 append（不加工、不删除字段）");
+
+        // 8) 同一会话二次 POST → 追加（JSONL 多行，忠实记录）
+        const evBody2 = JSON.stringify({ kind: "agent_message_chunk", text: "hi" });
+        const evRes2 = await fetch(`${s.baseUrl}/api/events/sess-1`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+          body: evBody2,
+        });
+        assert.equal(evRes2.status, 200);
+        const lines = readFileSync(evFile, "utf-8").trim().split("\n");
+        assert.equal(lines.length, 2, "追加写（两行）");
+        assert.equal(lines[1], evBody2, "第二行 = 第二次原始事件");
+
+        // 9) 路径穿越防护：../ 或 / 的 sessionId → 400，不落盘
+        const traversalRes = await fetch(`${s.baseUrl}/api/events/${encodeURIComponent("../evil")}`, {
+          method: "POST",
+          body: rawEventBody,
+        });
+        assert.equal(traversalRes.status, 400, "含路径分隔符的 sessionId → 400（防路径穿越）");
+        assert.ok(!existsSync(join(evDir, "..", "evil.jsonl")), "穿越目标不落盘");
+        const emptyRes = await fetch(`${s.baseUrl}/api/events/`, { method: "POST", body: rawEventBody });
+        assert.equal(emptyRes.status, 400, "空 sessionId → 400");
       } finally {
         await s.close();
       }

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大脑观测面板</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🧠 大脑观测</h1>
+  <div class="status">
+    <div class="st">小脑 <span class="dot" id="cb-dot"></span><span id="cb-status" class="badge">-</span></div>
+    <div class="st">大脑 <span class="dot" id="brain-dot"></span><span id="brain-status" class="badge">-</span></div>
+    <div class="st">阶段 <span id="stage" class="badge">-</span></div>
+    <div class="st">连接 <span class="dot" id="conn-dot"></span><span id="conn-status" class="badge">-</span></div>
+  </div>
+  <div class="controls">
+    <select id="cb-select" title="小脑会话（手动切换）"></select>
+    <select id="brain-select" title="大脑会话（手动切换）"></select>
+    <input id="shell-url" type="text" placeholder="ws://127.0.0.1:8000" title="壳地址（WS 直连，可改——会话列表 REST 走同源 8124）">
+    <button id="shell-apply" title="应用壳地址并重连">应用</button>
+  </div>
+</header>
+<main>
+  <section class="panel" id="cb-panel">
+    <h2>小脑执行 <span class="hint">蓝状态 · 橙工具 · 绿阶段汇报</span></h2>
+    <div id="cb-conclusion" class="conclusion" hidden></div>
+    <div class="feed" id="cb-feed"></div>
+  </section>
+  <section class="panel" id="brain-panel">
+    <h2>大脑思考 <span class="hint">紫思考 · 绿决策 · 橙介入</span></h2>
+    <div class="feed" id="brain-feed"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

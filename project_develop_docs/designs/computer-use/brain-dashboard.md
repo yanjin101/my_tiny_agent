@@ -6,9 +6,9 @@
 ## 0. 一句话（trivial）
 
 - **三页面布局**：kimi 终端 + 大脑观测网页 + VS Code 操作面（右半不动，防干扰小脑 OCR）
-- **观测页只消费本项目 serve（同源 REST）+ 壳 WS（直连）**——大脑和小脑的会话事件都从壳拿（经本项目 serve 消费层端点），零额外服务
+- **观测页只消费托管服务（同源 REST）+ 壳 WS（直连）**——大脑和小脑的会话事件都从壳拿（经 service manager 托管的 brain-dashboard 服务消费层端点），零额外服务
 - **大脑思考 = 壳 WS 的 `agent_thought_chunk`**（D8 后大脑是壳内会话，思维链实时流出，不再读 brain-closure 日志）
-- **观测页收编进本项目**（2026-08-10 D2 推翻原版"壳静态目录"）：前端静态资产归本项目，serve 托管 + 消费层端点；WS 直连壳（浏览器 WebSocket 不受 CORS 限制）
+- **观测页归 openhands-client 模块**（2026-08-11 拍板，serve 移除后终态）：静态资产在 `src/openhands-client/brain-dashboard/`，service manager 静态托管（8124）+ 消费层端点；WS 直连壳（浏览器 WebSocket 不受 CORS 限制）
 
 ## 1. 架构总览
 
@@ -16,12 +16,12 @@
 flowchart LR
     subgraph 左半
         T["kimi 终端<br/>（用户对话面，~640px）"]
-        D["大脑观测网页<br/>/static/brain-dashboard.html（本项目 serve）<br/>（~640px）"]
+        D["大脑观测网页<br/>/brain-dashboard.html（openhands-client 模块）<br/>（~640px）"]
     end
     V["VS Code 操作面<br/>（小脑感知/操作区，1280px）"]
 
-    D -->|"REST /api/sessions（同源）"| P["本项目 serve :17892<br/>（观测宿主：静态托管 + 消费层端点）"]
-    P -->|"openhands-client 调壳"| S["壳 agent-server :8000<br/>（后端 API）"]
+    D -->|"REST /api/sessions（同源）"| P["brain-dashboard 服务 :8124<br/>（service manager 托管：静态 + 消费层端点）"]
+    P -->|"薄转发壳 REST"| S["壳 agent-server :8000<br/>（后端 API）"]
     D -->|"WS /sockets/events/{id}（直连，跨域）"| S
     S -->|"被管会话 1"| B["大脑（kimi acp）<br/>思考经 agent_thought_chunk"]
     S -->|"被管会话 2"| C["小脑（kimi acp）<br/>执行经 agent_message_chunk"]
@@ -29,29 +29,29 @@ flowchart LR
 ```
 
 **关键点**：
-- **观测页归本项目**（D2 推翻）：静态资产 + 同源 REST（/api/sessions、/api/sessions/{id}/events）——本项目是观测宿主，壳只是数据源；不反代（本项目不是壳的附庸）
+- **观测页归 openhands-client 模块**（D2 拍板）：静态资产在 `src/openhands-client/brain-dashboard/` + 托管服务同源 REST（/api/sessions、/api/sessions/{id}/events）——本项目是观测宿主，壳只是数据源；不反代（本项目不是壳的附庸）
 - **WS 直连壳**：浏览器 WebSocket 不受 CORS 限制 + 壳无 Origin 校验（Starlette 默认接受，首消息 auth）——零新依赖（serve 无 WS server）
 - **两会话事件统一**：观测页按 session 选会话（大脑会话 / 小脑会话），WS 各自连接，时间线合并展示
 - **大脑思考通道 = 壳 WS `agent_thought_chunk`**——D8 后大脑是壳内会话，kimi 的 thinking.delta 经 ACP → 壳 → WS 流出（壳侧需小改：AgentThoughtChunk 透传，见 openhands-shell.md §7）
 
-## 2. 部署（本项目 serve 托管）
+## 2. 部署（service manager 静态托管，2026-08-11）
 
 ```
-启动本项目 serve：npx tsx src/openhands-serve/serve.ts（端口 17892，静态托管 /static/）
-浏览器：http://127.0.0.1:17892/static/brain-dashboard.html
+service start 拉起 brain-dashboard（service manager 服务注册表新增，端口 8124，静态托管 src/openhands-client/brain-dashboard/）
+浏览器：http://127.0.0.1:8124/brain-dashboard.html
 WS 直连：ws://127.0.0.1:8000/sockets/events/{id}（壳地址经 env 注入 SHELL_BASE_URL 或页面配置）
 ```
 
-- 观测页静态资产在 `src/openhands-serve/static/`（随仓库版本化，不依赖壳静态目录）
-- serve 加 `/api/sessions`（openhands-client list() 调壳）+ `/api/sessions/{id}/events`（transport 映射壳 events/search）+ 静态托管
+- 观测页静态资产在 `src/openhands-client/brain-dashboard/`（随仓库版本化，不依赖壳静态目录）
+- 托管服务加 `/api/sessions`（**薄转发壳 REST** `/api/conversations/search`）+ `/api/sessions/{id}/events`（薄转发壳 `/api/conversations/{id}/events/search`）+ 静态托管——built-in-cli 独立包**不 import openhands-client**（module-boundaries 红线，plan 28 实现）
 - 三页面物理布局（spec D4）：左半拆 终端(~640px) + 观测页(~640px)，右半 VS Code(1280px) 不动
 
 ## 3. 观测页数据源（本项目 serve + 壳 WS）
 
 | 数据 | 通道 | 说明 |
 |------|------|------|
-| 会话列表 | 本项目 serve `GET /api/sessions`（同源） | openhands-client list() 调壳 conversations/search；大脑+小脑两会话，默认选最新 |
-| 会话历史 | 本项目 serve `GET /api/sessions/{id}/events`（同源） | transport 映射壳 events/search；初始加载 |
+| 会话列表 | 托管服务 `GET /api/sessions`（同源，8124） | 薄转发壳 conversations/search（brain-dashboard-server.ts 直 fetch，不 import openhands-client）；大脑+小脑两会话，默认选最新 |
+| 会话历史 | 托管服务 `GET /api/sessions/{id}/events`（同源，8124） | transport 映射壳 events/search；初始加载 |
 | 小脑实时事件 | WS `/sockets/events/{id}`（小脑会话，直连壳） | state_update / tool_call / agent_message_chunk / observation |
 | 大脑实时事件 | WS `/sockets/events/{id}`（大脑会话，直连壳） | **agent_thought_chunk**（思考）/ agent_message_chunk / tool_call（brain-control） |
 
@@ -109,8 +109,8 @@ sequenceDiagram
 | 依赖 | 谁提供 | 改动 |
 |------|--------|------|
 | 壳 agent-server :8000 | service 拉起（外部 SDK） | **壳侧小改**：AgentThoughtChunk → WS reasoning 透传（openhands-shell.md §7，D8 前置） |
-| 本项目 serve :17892 | 本项目 | 观测页静态托管 + /api/sessions + /api/sessions/{id}/events（消费层端点，复用 openhands-client 调壳） |
-| 观测页静态文件 | **本项目**（src/openhands-serve/static/brain-dashboard.html） | 收编自壳静态目录（2026-08-10 D2 推翻）；WS 地址经 env SHELL_BASE_URL 注入 |
+| brain-dashboard 托管服务 :8124 | service manager | 观测页静态托管 + /api/sessions + /api/sessions/{id}/events（消费层端点，薄转发壳 REST，不 import openhands-client） |
+| 观测页静态文件 | **openhands-client 模块**（src/openhands-client/brain-dashboard/brain-dashboard.html） | 归 openhands-client（2026-08-11 拍板，serve 移除后终态）；WS 地址经 env SHELL_BASE_URL 注入 |
 | 两会话事件流 | 壳原生 WS（直连） | 无（大脑会话 = D8 落地产物） |
 
 **不引入**：无新 npm 依赖（纯静态 HTML/JS/CSS + node:http）；不 import 壳代码（只消费 API）；无 brain-events 端点（D8 消解）；**无 WS server**（观测页 WS 直连壳——浏览器 WebSocket 不受 CORS 限制）。
@@ -133,8 +133,8 @@ sequenceDiagram
 4. 三页面布局（工作区 1392）✅
 5. 闭环验证：小脑实时渲染 ✅（状态/工具/时间戳流）；大脑思维链 ✅（**坑 63 已解决，plan 19 端到端验证：壳 WS StreamingDeltaEvent 24 个/22 个 reasoning_content 非空，观测页 brain-dashboard.html:275 消费渲染**；caveat：thinking 未开启或模型加密思考时 reasoning_content 可能为空 → 面板降级不显示，链路本身通）
 
-**收编待办（2026-08-10 D2 推翻后，plan 16-brain-dashboard 实施）**：
-- 观测页 HTML 复制进 `src/openhands-serve/static/brain-dashboard.html`（本项目资产）
-- serve 加：静态托管 /api/sessions（client.list()）/api/sessions/{id}/events（transport 映射壳 events/search）
-- 观测页 REST 改走本项目 serve 同源；WS 直连壳（SHELL_BASE_URL env 注入）
+**重定位待办（2026-08-11 拍板，serve 移除后——观测页随 serve 删除已移除，plan 28 承接）**：
+- 观测页重建到 `src/openhands-client/brain-dashboard/brain-dashboard.html`（openhands-client 模块资产；参考已归档 serve 版本 + plan 19 验证链路）
+- service manager 新增 brain-dashboard 静态托管服务（8124）：静态文件 + /api/sessions（client.list()）+ /api/sessions/{id}/events（transport 映射壳 events/search）
+- 观测页 REST 走托管服务同源；WS 直连壳（SHELL_BASE_URL env 注入）
 - 坑 63：大脑思维链 reasoning_content 空——**已解决（plan 19，2026-08-10）**：端到端实测 kimi acp 发 thinking.delta（config `[thinking] enabled=true` 生效），壳 WS StreamingDeltaEvent.reasoning_content 非空；caveat 见 §8 已实现 5

@@ -1,0 +1,391 @@
+"use strict";
+// =============================================================================
+// brain-dashboard/app.js — 观测页逻辑（openhands-client 模块资产，零 npm 依赖）
+// 数据流（design §4.2）：REST 走托管服务同源（/api/sessions、/api/sessions/{id}/events）；
+// WS 直连壳（浏览器 WebSocket 不受 CORS 限制）——SHELL_BASE_URL 由托管服务注入
+// window.SHELL_BASE_URL（env SHELL_BASE_URL），页面输入框可改（localStorage 持久化）。
+// 事件 → 面板映射（design §4.3）：
+//   state_update           → 左：状态机变化（状态色）
+//   tool_call（screen_*）  → 左：屏幕操作（工具色）
+//   agent_message_chunk    → 左：阶段汇报/结论（阶段色）
+//   agent_thought_chunk    → 右：思考流（紫）
+//   agent_message_chunk    → 右：大脑决策/结论（绿）
+//   tool_call（brain-control）→ 右：大脑介入动作（橙）
+// 兼容双形态：观测页直连壳 → 壳原始事件类名（ConversationStateUpdateEvent / ACPToolCallEvent /
+//   AgentMessageChunkEvent / StreamingDeltaEvent / ObservationEvent / MessageEvent）为主，
+//   消费层小写 kind（state_update / tool_call / agent_message_chunk / thought_chunk）备用。
+// =============================================================================
+
+const BASE = "";
+const DEFAULT_SHELL = "http://127.0.0.1:8000";
+const LS_KEY = "brain-dashboard.shell-base";
+
+// 壳地址优先级：页面配置（localStorage）> 托管服务注入（window.SHELL_BASE_URL）> 默认
+let shellBase = localStorage.getItem(LS_KEY) || window.SHELL_BASE_URL || DEFAULT_SHELL;
+
+let sessions = [];
+let brainSessionId = null;
+let cbSessionId = null;
+let userOverride = { brain: false, cb: false }; // 🟡-5 处置（agent-98）：用户手动选择后不被 30s 自动选择覆盖
+let wsBrain = null;
+let wsCb = null;
+let lastBrainId = null;
+let lastCbId = null;
+let brainThinkingEl = null; // 当前累积中的思考块（坑 63-2：增量 token 累积成块，非碎片日志）
+
+const $ = (id) => document.getElementById(id);
+
+function fmtTs(ts) {
+  try {
+    return new Date(ts).toLocaleTimeString("zh-CN", { hour12: false });
+  } catch {
+    return "";
+  }
+}
+function wsUrl(sessionId) {
+  // http://host:port → ws://host:port（SHELL_BASE_URL 可能已是 ws://）
+  return shellBase.replace(/^http/, "ws").replace(/\/+$/, "") + "/sockets/events/" + sessionId;
+}
+
+// ---- 顶部状态区（spec §2.1：两会话状态 + 当前阶段 + 连接指示）----
+function setStatus(kind, status) {
+  const dot = kind === "brain" ? $("brain-dot") : $("cb-dot");
+  const badge = kind === "brain" ? $("brain-status") : $("cb-status");
+  const st = String(status ?? "unknown");
+  badge.textContent = st;
+  dot.className = "dot";
+  if (st === "running") { dot.classList.add("green"); badge.className = "badge green"; }
+  else if (st === "stuck" || st === "error") { dot.classList.add("red"); badge.className = "badge red"; }
+  else if (st === "finished") { dot.classList.add("blue"); badge.className = "badge blue"; }
+  else if (st === "waiting_for_confirmation" || st === "paused") { dot.classList.add("orange"); badge.className = "badge orange"; }
+}
+
+function setStage(stage) {
+  const s = String(stage ?? "");
+  if (s.length === 0 || s === "null" || s === "undefined") return;
+  $("stage").textContent = s;
+  $("stage").className = "badge purple";
+}
+
+/** 连接指示（聚合两会话 WS：全开 = 绿，部分 = 蓝，断开 = 红） */
+function refreshConn() {
+  const open = [wsBrain, wsCb].filter((w) => w !== null && w.readyState === WebSocket.OPEN).length;
+  const dot = $("conn-dot");
+  const badge = $("conn-status");
+  dot.className = "dot";
+  if (open === 2) { dot.classList.add("green"); badge.className = "badge green"; badge.textContent = "已连接"; }
+  else if (open === 1) { dot.classList.add("blue"); badge.className = "badge blue"; badge.textContent = "部分连接"; }
+  else { badge.className = "badge red"; badge.textContent = "断开"; }
+}
+
+// ---- 事件流渲染（每行 HH:MM:SS 时间戳；textContent 防 XSS）----
+function appendEvent(feedId, cls, ts, text, opts = {}) {
+  const feed = $(feedId);
+  const div = document.createElement("div");
+  div.className = "event " + cls;
+  const t = document.createElement("span");
+  t.className = "ts";
+  t.textContent = fmtTs(ts);
+  div.appendChild(t);
+  if (opts.twoLine) {
+    // 固定两行：第一行中文标签，第二行英文值（独立块，完整不截断）
+    const [label, value] = String(text).split("\n");
+    const l = document.createElement("span"); l.className = "tl-label"; l.textContent = label;
+    const v = document.createElement("span"); v.className = "tl-value"; v.textContent = value;
+    div.appendChild(l); div.appendChild(v);
+  } else {
+    const body = document.createElement("span");
+    body.textContent = text;
+    div.appendChild(body);
+  }
+  if (opts.thought) {
+    div.classList.add("thought", "collapsed");
+    div.title = "点击展开/折叠";
+    div.addEventListener("click", () => div.classList.toggle("collapsed"));
+  }
+  if (opts.errhit) div.classList.add("errhit"); // 程序裁判：errHits 非空标红
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+  while (feed.children.length > 500) feed.removeChild(feed.firstChild);
+}
+
+// ---- 会话识别（serve 版沿用）：title 含"大脑"/"brain"→ 大脑；workflow/屏幕/screen → 小脑 ----
+function classifySession(s) {
+  const title = String(s.title ?? "");
+  if (title.includes("大脑") || title.includes("brain")) return "brain";
+  if (title.includes("workflow") || title.includes("屏幕") || title.includes("screen")) return "cerebellum";
+  return "unknown";
+}
+
+// ---- 会话列表（托管服务同源 /api/sessions，默认选最新；坑 64：仅变化时重载历史）----
+async function loadSessions() {
+  try {
+    const res = await fetch(`${BASE}/api/sessions?limit=20`);
+    if (!res.ok) {
+      appendEvent("cb-feed", "ev-system", Date.now(), `会话发现失败: HTTP ${res.status}（壳未启动？）`);
+      return;
+    }
+    const data = await res.json();
+    sessions = data.sessions ?? data.items ?? [];
+    const brainSel = $("brain-select");
+    const cbSel = $("cb-select");
+    brainSel.innerHTML = '<option value="">自动</option>';
+    cbSel.innerHTML = '<option value="">自动</option>';
+    for (const s of sessions) {
+      const label = `${String(s.id).slice(0, 8)} [${s.execution_status}]`;
+      brainSel.appendChild(new Option(label, s.id));
+      cbSel.appendChild(new Option(label, s.id));
+    }
+    // 默认选择：活跃（running/paused/waiting）优先，按分类识别；兜底按 created_at 最新两个
+    const active = sessions.filter((s) => ["running", "paused", "waiting_for_confirmation"].includes(s.execution_status));
+    const pool = active.length > 0 ? active : sessions;
+    let newBrain = null;
+    let newCb = null;
+    for (const s of pool) {
+      const c = classifySession(s);
+      if (c === "brain" && !newBrain) newBrain = s.id;
+      if (c === "cerebellum" && !newCb) newCb = s.id;
+    }
+    if (!newCb && !newBrain && pool.length >= 2) {
+      const sorted = [...pool].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+      newBrain = sorted[0].id;
+      newCb = sorted[1].id;
+    } else if (!newCb && pool.length >= 1) {
+      const others = sessions.filter((s) => s.id !== newBrain);
+      if (others.length > 0) newCb = others[0].id;
+    } else if (!newBrain && pool.length >= 1) {
+      const others = sessions.filter((s) => s.id !== newCb);
+      if (others.length > 0) newBrain = others[0].id;
+    }
+    // 🟡-5 处置（agent-98）：用户手动选择过 → 保留原值，不被 30s 自动选择覆盖
+    brainSessionId = userOverride.brain ? brainSessionId : newBrain;
+    cbSessionId = userOverride.cb ? cbSessionId : newCb;
+    brainSel.value = brainSessionId ?? "";
+    cbSel.value = cbSessionId ?? "";
+    for (const s of sessions) {
+      if (s.id === brainSessionId) setStatus("brain", s.execution_status);
+      if (s.id === cbSessionId) setStatus("cb", s.execution_status);
+    }
+    connect();
+    if (cbSessionId && cbSessionId !== lastCbId) { loadHistory(cbSessionId, "cerebellum"); lastCbId = cbSessionId; }
+    if (brainSessionId && brainSessionId !== lastBrainId) { loadHistory(brainSessionId, "brain"); lastBrainId = brainSessionId; }
+  } catch (e) {
+    appendEvent("brain-feed", "ev-system", Date.now(), `会话发现失败: ${e.message}`);
+  }
+}
+
+// ---- 大脑思考累积块（坑 63-2）：完整显示一段思考，非 token 碎片；超 2000 字固化折叠 ----
+function brainThinking(ts, delta) {
+  if (!brainThinkingEl) {
+    brainThinkingEl = document.createElement("div");
+    brainThinkingEl.className = "event ev-thought thinking-block";
+    const t = document.createElement("span");
+    t.className = "ts";
+    t.textContent = fmtTs(ts);
+    brainThinkingEl.appendChild(t);
+    const body = document.createElement("span");
+    body.className = "thought-body";
+    body.textContent = "";
+    brainThinkingEl.appendChild(body);
+    $("brain-feed").appendChild(brainThinkingEl);
+    $("brain-feed").scrollTop = $("brain-feed").scrollHeight;
+  }
+  const body = brainThinkingEl.querySelector(".thought-body");
+  body.textContent += delta;
+  $("brain-feed").scrollTop = $("brain-feed").scrollHeight;
+  if (body.textContent.length > 2000) {
+    brainThinkingEl.classList.add("thought", "collapsed");
+    brainThinkingEl.title = "点击展开/折叠";
+    brainThinkingEl.addEventListener("click", () => brainThinkingEl.classList.toggle("collapsed"));
+    brainThinkingEl = null; // 下一段思考开新块
+  }
+}
+
+// ---- 结论（errHits 程序裁判）：extractErrHits 返回 errHits 数组（非空 = 渲染错误标红）----
+function extractErrHits(text) {
+  const m = String(text).match(/"errHits"\s*:\s*\[([^\]]*)\]/);
+  if (!m) return null;
+  const items = m[1].split(",").map((s) => s.trim()).filter(Boolean);
+  return items.length > 0 ? items : null;
+}
+
+/** 小脑结论大字区（左面板顶部固定，errHits 非空红字醒目） */
+function setConclusion(text, errHits) {
+  const box = $("cb-conclusion");
+  box.hidden = false;
+  box.classList.toggle("errhit", errHits !== null && errHits.length > 0);
+  box.innerHTML = "";
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = errHits !== null && errHits.length > 0 ? `结论（errHits ${errHits.length}）:` : "结论:";
+  box.appendChild(label);
+  const body = document.createElement("span");
+  body.textContent = " " + String(text).slice(0, 800);
+  box.appendChild(body);
+}
+
+/** 消息文本提取（兼容 MessageEvent.llm_message.content 数组 / AgentMessageChunkEvent.text 等） */
+function extractMessageText(e) {
+  const llm = e.llm_message;
+  if (llm && Array.isArray(llm.content)) {
+    return llm.content.map((c) => (c && typeof c.text === "string" ? c.text : "")).join("");
+  }
+  if (typeof e.text === "string" && e.text.length > 0) return e.text;
+  if (e.message && typeof e.message.content === "string") return e.message.content;
+  if (typeof e.message === "string") return e.message;
+  if (typeof e.content === "string") return e.content;
+  return "";
+}
+
+// ---- 事件 → 面板映射（design §4.3）----
+function normKind(e) {
+  return String(e.kind ?? e.type ?? "");
+}
+function isKind(e, names) {
+  const k = normKind(e);
+  return names.some((n) => k === n || k.toLowerCase() === n.toLowerCase());
+}
+
+function handleEvent(sessionKind, e) {
+  const k = normKind(e);
+  const ts = e.timestamp ?? Date.now();
+  const panel = sessionKind === "brain" ? "brain-feed" : "cb-feed";
+
+  // state_update（ConversationStateUpdateEvent）：execution_status 状态机变化 + stage 阶段
+  if (isKind(e, ["state_update", "conversation_state_update", "ConversationStateUpdateEvent"])) {
+    const value = e.value ?? {};
+    const status = String(value.execution_status ?? e.status ?? e.execution_status ?? "");
+    if (status) {
+      setStatus(sessionKind, status);
+      if (sessionKind === "cerebellum") appendEvent("cb-feed", "ev-state", ts, `状态: ${status}`);
+    }
+    const stage = value.stage ?? value.current_stage ?? (value.key === "stage" ? value.value : null);
+    if (stage) setStage(stage);
+    return;
+  }
+
+  // tool_call（ACPToolCallEvent / tool_call_start|terminal|progress）：screen_* → 小脑（橙）；brain-control → 大脑（橙）
+  if (isKind(e, ["tool_call", "tool_call_start", "tool_call_terminal", "tool_call_progress", "acp_tool_call", "ACPToolCallEvent"])) {
+    const name = String(e.title ?? e.tool_name ?? e.tool_call_id ?? "tool").replace(/^mcp__[^_]+__/, "");
+    const isBrainTool = sessionKind === "brain" || /^(cu_|e2e_|brain)/.test(name);
+    if (isBrainTool) {
+      if (brainThinkingEl) brainThinkingEl = null; // 思考块固化
+      appendEvent("brain-feed", "ev-brain-tool", ts, `${name.startsWith("cu_") ? "决策" : "介入"}\n${name}`, { twoLine: true });
+    } else {
+      appendEvent("cb-feed", "ev-tool", ts, `工具: ${name}`);
+    }
+    return;
+  }
+
+  // agent_thought_chunk（StreamingDeltaEvent.reasoning_content / thought_chunk）：大脑思考流（紫）
+  if (isKind(e, ["agent_thought_chunk", "thought_chunk", "StreamingDeltaEvent"])) {
+    const rc = e.reasoning_content ?? e.text ?? "";
+    if (typeof rc === "string" && rc.length > 0) brainThinking(ts, rc);
+    return;
+  }
+
+  // agent_message_chunk（AgentMessageChunkEvent / MessageEvent）：大脑决策（绿） / 小脑阶段汇报（绿）
+  if (isKind(e, ["agent_message_chunk", "AgentMessageChunkEvent", "message", "MessageEvent"])) {
+    if (sessionKind === "brain" && brainThinkingEl) brainThinkingEl = null; // 思考结束固化
+    const s = extractMessageText(e);
+    if (s.length > 0) {
+      if (sessionKind === "brain") appendEvent("brain-feed", "ev-brain-msg", ts, `大脑: ${s.slice(0, 120)}`);
+      else appendEvent("cb-feed", "ev-stage", ts, `阶段汇报: ${s.slice(0, 300)}`);
+    }
+    return;
+  }
+
+  // observation（ObservationEvent，finish 工具）= 结论：errHits 非空标红 + 大字区
+  if (isKind(e, ["observation", "ObservationEvent"])) {
+    if (String(e.tool_name ?? "") === "finish") {
+      const obs = e.observation ?? {};
+      const content = Array.isArray(obs.content)
+        ? obs.content.map((c) => (c && typeof c.text === "string" ? c.text : "")).join("")
+        : String(obs.text ?? e.text ?? "");
+      if (content.length > 0) {
+        const errHits = extractErrHits(content);
+        if (sessionKind === "brain") {
+          appendEvent("brain-feed", "ev-conclusion", ts, `大脑结论: ${content.slice(0, 400)}`);
+        } else {
+          appendEvent("cb-feed", "ev-conclusion", ts, `小脑结论: ${content.slice(0, 400)}`, { errhit: errHits !== null });
+          setConclusion(content, errHits);
+          setStage("完成");
+        }
+      }
+    }
+    return;
+  }
+}
+
+// ---- WS 直连壳（浏览器 WebSocket 不受 CORS 限制，壳无 Origin 校验）----
+// 🟡-4 处置（对抗式审查 agent-98）：仅会话变化或 WS 断开（非 OPEN）才重建——30s tick 不打断实时流；断开天然重连
+function connect() {
+  const connectOne = (sessionId, kind) => {
+    const existing = kind === "brain" ? wsBrain : wsCb;
+    if (existing) {
+      if (existing.sessionId === sessionId && existing.readyState === WebSocket.OPEN) return; // 已连同一会话，不重建
+      existing.close();
+    }
+    if (!sessionId) { if (kind === "brain") wsBrain = null; else wsCb = null; refreshConn(); return; }
+    const ws = new WebSocket(wsUrl(sessionId));
+    ws.sessionId = sessionId;
+    ws.onopen = () => refreshConn();
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      handleEvent(kind, msg.event ?? msg);
+    };
+    ws.onerror = () => refreshConn();
+    ws.onclose = () => refreshConn();
+    if (kind === "brain") wsBrain = ws; else wsCb = ws;
+  };
+  connectOne(brainSessionId, "brain");
+  connectOne(cbSessionId, "cerebellum");
+  refreshConn();
+}
+
+// ---- 历史加载（托管服务同源 /api/sessions/{id}/events，初始填充两面板）----
+async function loadHistory(sessionId, sessionKind) {
+  if (!sessionId) return;
+  try {
+    const res = await fetch(`${BASE}/api/sessions/${encodeURIComponent(sessionId)}/events?limit=100`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const events = data.items ?? data.events ?? [];
+    const feedId = sessionKind === "brain" ? "brain-feed" : "cb-feed";
+    $(feedId).innerHTML = "";
+    if (sessionKind === "cerebellum") $("cb-conclusion").hidden = true; // 重置结论大字区
+    for (const e of events) handleEvent(sessionKind, e);
+    $(feedId).scrollTop = $(feedId).scrollHeight;
+  } catch { /* 历史加载失败不阻塞 */ }
+}
+
+// ---- 手动切换会话 / 壳地址配置 ----
+$("cb-select").addEventListener("change", (ev) => {
+  if (!ev.target.value) return;
+  cbSessionId = ev.target.value;
+  userOverride.cb = true; // 🟡-5 处置（agent-98）：手动选择后不被自动选择覆盖
+  connect();
+  loadHistory(cbSessionId, "cerebellum");
+});
+$("brain-select").addEventListener("change", (ev) => {
+  if (!ev.target.value) return;
+  brainSessionId = ev.target.value;
+  userOverride.brain = true; // 🟡-5 处置（agent-98）：手动选择后不被自动选择覆盖
+  connect();
+  loadHistory(brainSessionId, "brain");
+});
+$("shell-url").value = shellBase;
+$("shell-apply").addEventListener("click", () => {
+  const v = String($("shell-url").value || "").trim();
+  if (!v) return;
+  shellBase = v;
+  localStorage.setItem(LS_KEY, v);
+  loadSessions(); // 重拉会话 + 重连（新壳地址）
+});
+
+// ---- 启动 ----
+(async () => {
+  await loadSessions(); // 内含 loadHistory（带去重，坑 64）
+  setInterval(loadSessions, 30000);
+})();

@@ -2,7 +2,7 @@
 
 > 创建日期: 2026-08-10 20:30
 > 场景: 用户拍板（2026-08-10）："把serve模块移除 使用agent-server"——serve 模块无用户拍板（主 agent 依据"移植清单有 serve"自行设计 spec/design/plan，spec 决策表无 serve 模块本身用户原话），属"无中生有"；用户心智模型"openhand核心定位是 agent server，状态端点是用户的可观测性端点"——serve 职责回归壳（agent-server）+ openhands-client 消费层。同时拍板新硬规则："所有模块名必须在 spec 有用户讨论的定义，不能无中生有"。
-> 状态：已完成（serve 移除（Step 1）+ 模块名规则 check（Step 4）+ serve 注释清理完成；剩余监督功能项（原 Step 2/3）按 2026-08-10 术语表重定向由 **plan 27** 承接——steer 命令内部托管 openhands-mcp / computer_use → goal_control / supervisor 角色用例。审查/postmortem 由 plan 27 批次统一覆盖）
+> 状态：已完成（serve 移除（Step 1）+ 模块名规则 check（Step 4）+ serve 注释清理完成；剩余监督功能项（原 Step 2/3）按 2026-08-10 术语表重定向由 **plan 27** 承接——steer 命令内部托管 openhands-mcp / computer_use → goal_control / supervisor 角色用例。审查/postmortem 由 plan 27 批次统一覆盖；**观测页去处已拍板（2026-08-11）：归 openhands-client 模块 + service manager 静态托管，由 plan 28 承接**）
 > 关联 spec: `project_develop_docs/archive/serve-removed-2026-08-10/spec-openhands-serve.md`（已移除归档）+ `project_develop_docs/specs/modules/openhands-mcp.md`（steer 命令）+ `project_develop_docs/specs/project/check.config.json`（module-structure 扩展）
 > 关联 design: `project_develop_docs/archive/serve-removed-2026-08-10/design-openhands-serve.md`（移除决策与替代架构 v2）
 > Blocked by: 25-judge-steer-split（已完成——steer 语义已拆，监督端点从 judge 解耦）
@@ -31,7 +31,7 @@
   - terminology.md（若有 serve 相关词条）
   - 历史 plan/audits 保留（标注历史参考，不改内容）
 - **待用户确认（plan 批准时定）**：
-  - 观测页（brain-dashboard.html + static/ + /api/sessions 消费层端点）去处：A 还回壳静态目录（D2 推翻）/ B 独立托管（built-in-cli 或 openhands-mcp）/ C 移除（随 serve 删除已移除，待确认终态）
+  - 观测页（brain-dashboard.html + static/ + /api/sessions 消费层端点）去处：A 还回壳静态目录（D2 推翻）/ B 独立托管（built-in-cli 或 openhands-mcp）/ C 移除（随 serve 删除已移除）——**已拍板（2026-08-11）：归 openhands-client 模块 + service manager 静态托管（plan 28 承接）**
   - 监督桥形态：supervisor-bridge.sh 保留改调 openhands-mcp steer（推荐）/ 移入 openhands-mcp 内部（用户已拍板：监督 = subagent CLI 加载 supervisor agent.md——方向已定，实现待 openhands-mcp 形态）
   - **computer_use 工具面（src/tools/builtins/computer-use/，大脑通道 design §8）**：连 serve HTTP（OPENHANDS_SERVE_URL 17892，/api/command + /api/events）——serve 已删失联，功能已被 openhands-mcp 命令面替代；存废/改造待用户拍板（plan 26 验收标准 1 该工具面 17892 引用豁免登记）
 

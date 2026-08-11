@@ -3,8 +3,9 @@
 // 移植自参考源 infra/service-manager.mts（参考源 = MYPI_REF），适配：
 //   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
 //   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
-//   - 服务注册表 3 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
-//     service，plan 27——内部托管 steer mcp，独立 steer-mcp 8127 已停用移除）/ agent-server
+//   - 服务注册表 4 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
+//     service，plan 27——内部托管 steer mcp，独立 steer-mcp 8127 已停用移除）/ brain-dashboard
+//     （观测页静态托管，plan 28——node:http 自包含 + 薄转发壳 REST）/ agent-server
 //     （外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）、
 //     brain-link/e2e-mcp 服务定义（本项目无此进程）
@@ -30,10 +31,11 @@ function detectProjectRoot(fromUrl: string): string {
 
 export const ROOT = process.env.SERVICE_PROJECT_ROOT ?? detectProjectRoot(import.meta.url);
 
-// ---- 端口分配（单一事实源，参考源 design §3.2 精简为 3 个）----
+// ---- 端口分配（单一事实源，参考源 design §3.2 精简为 4 个）----
 export const PORTS = {
   screenTools: 8123,
   openhandsMcp: 8130,
+  brainDashboard: 8124,
   agentServer: 8000,
 } as const;
 
@@ -82,6 +84,37 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
         }
       },
     },
+    {
+      // brain-dashboard 观测页静态托管（plan 28：观测页归 openhands-client 模块 +
+      // service manager 静态托管——内容与进程分离，同 screen-tools/screen-mcp 分工）。
+      // node:http 自包含：静态托管 src/openhands-client/brain-dashboard/ + 消费层端点
+      // （/api/sessions、/api/sessions/{id}/events 薄转发壳 REST，壳不可达 → 结构化错误）。
+      // 壳地址 env 注入（SHELL_BASE_URL 页面 WS 直连 + SHELL_API_BASE 薄转发目标），默认 8000。
+      key: "brain-dashboard",
+      command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
+      args: [
+        tsxCli,
+        join(env.projectRoot, "built-in-cli", "service", "brain-dashboard-server.ts"),
+        "--port",
+        String(PORTS.brainDashboard),
+      ],
+      env: {
+        SHELL_BASE_URL: process.env.SHELL_BASE_URL ?? "http://127.0.0.1:8000",
+        SHELL_API_BASE: process.env.SHELL_API_BASE ?? "http://127.0.0.1:8000",
+      },
+      port: PORTS.brainDashboard,
+      readyCheck: async () => {
+        try {
+          // 就绪探测 = 观测页静态文件 200（静态托管本身不依赖壳，壳缺省也能 start）
+          const r = await io.fetch(`http://127.0.0.1:${PORTS.brainDashboard}/brain-dashboard.html`, {
+            signal: AbortSignal.timeout(2000),
+          });
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      },
+    },
   ];
 
   // agent-server：外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）。agentServerPy 未提供时
@@ -121,8 +154,8 @@ export const defaultIo: ServiceIo = {
 // ---- 孤儿清理（坑 51 兜底）：枚举 commandline 匹配的进程，taskkill /T ----
 // 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
 // http-entry-screen（screen-tools http 常驻）/ openhands-mcp（openhands-mcp 控制面 service）/
-// agent_server（agent-server 模块）/ screen-mcp（自研 MCP 引擎）
-const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "agent_server", "screen-mcp"];
+// brain-dashboard-server（观测页静态托管）/ agent_server（agent-server 模块）/ screen-mcp（自研 MCP 引擎）
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "agent_server", "screen-mcp"];
 
 export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
   const killed: string[] = [];
@@ -238,9 +271,9 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
   }
 
   async function serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS }> {
-    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/openhands-mcp 才是本仓真实服务
+    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/openhands-mcp/brain-dashboard 才是本仓真实服务
     if (env.agentServerPy === undefined || env.agentServerPy.length === 0) {
-      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + openhands-mcp 8130");
+      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + openhands-mcp 8130 + brain-dashboard 8124");
     }
 
     // 防重复：已有 pid 文件且进程存活 → 报错（不静默重拉）；stale（进程已死）→ 视为残留，清掉允许重拉
@@ -395,7 +428,7 @@ export function buildHelp(baseDir: string): CLIHelpResponse {
   return {
     version: "1.0",
     cli: "service",
-    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + agent-server 8000）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
+    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + agent-server 8000）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
     base_dir: baseDir,
     commands: [
       { name: "help", description: "显示命令表（help --json 契约）", params: { type: "object", properties: {}, required: [] } },

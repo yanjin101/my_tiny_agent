@@ -1,7 +1,7 @@
 # service — App 级进程管理 CLI
 
 > 创建日期: 2026-08-09
-> 场景: 长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + agent-server 外部引用 8000）需要统一生命周期——start 拉起 + pid 文件 + 就绪探测、stop 杀整树 + 孤儿兜底、status 活性查询。移植自参考源 `infra/service-manager.mts`（参考源 = MYPI_REF，344 行）的 App 级进程管理（参考源 design §3.2：所有长驻进程由 service 统一管理，唯一停止路径 = service stop）。
+> 场景: 长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页托管 8124 + agent-server 外部引用 8000）需要统一生命周期——start 拉起 + pid 文件 + 就绪探测、stop 杀整树 + 孤儿兜底、status 活性查询。移植自参考源 `infra/service-manager.mts`（参考源 = MYPI_REF，344 行）的 App 级进程管理（参考源 design §3.2：所有长驻进程由 service 统一管理，唯一停止路径 = service stop）。
 
 ## 用法
 
@@ -16,14 +16,16 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 
 | 变量 | 作用 | 缺省 |
 |------|------|------|
-| `SERVICE_PROJECT_ROOT` | 项目根（启动命令/入口路径基准） | 自动探测（本文件上溯 3 级） |
+| `SERVICE_PROJECT_ROOT` | 项目根（启动命令/入口路径基准） | 自动探测（本文件上溯 2 级） |
 | `SERVICE_AGENT_SERVER_PY` | agent-server python 解释器 | 未设 → 跳过 agent-server（start 提示，不报错） |
 | `SERVICE_AGENT_SERVER_CWD` | agent-server 工作目录 | — |
+| `SHELL_BASE_URL` | 观测页 WS 直连目标（注入 `window.SHELL_BASE_URL`，页面可配置覆盖） | `http://127.0.0.1:8000` |
+| `SHELL_API_BASE` | brain-dashboard 薄转发壳 REST 地址（`/api/sessions`、`/api/sessions/{id}/events`） | `http://127.0.0.1:8000` |
 
 ## 输出（JSON）
 
 ```json
-{"status":"ok","data":{"status":"ok","procs":["screen-tools","openhands-mcp"],"ports":{"screenTools":8123,"openhandsMcp":8130,"agentServer":8000}}}
+{"status":"ok","data":{"status":"ok","procs":["screen-tools","openhands-mcp","brain-dashboard"],"ports":{"screenTools":8123,"openhandsMcp":8130,"brainDashboard":8124,"agentServer":8000}}}
 {"status":"ok","data":{"status":"ok","killed":["screen-tools(12345)"],"orphans":[]}}
 {"status":"ok","data":{"status":"running","pidFile":{"started_at":"...","procs":{...}},"procs":[{"key":"screen-tools","alive":true,"port":8123}]}}
 {"status":"error","code":"ERR_SERVICE_RUNNING","message":"service 已在运行（...），先 service stop 再 start"}
@@ -35,6 +37,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 |-----|------|------|---------|
 | screen-tools | node + tsx 跑 `src/screen-tools/http-entry-screen.ts` | 8123 | POST `/mcp` ping → 200 |
 | openhands-mcp | node + tsx 跑 `src/openhands-mcp/main.ts --http` | 8130 | POST `/api/command {name:"goal"}` → 200 |
+| brain-dashboard | node + tsx 跑 `built-in-cli/service/brain-dashboard-server.ts` | 8124 | GET `/brain-dashboard.html` → 200 |
 | agent-server | `SERVICE_AGENT_SERVER_PY` + `python -m openhands.agent_server` | 8000 | GET `/api/conversations/search?limit=1` → ok |
 
 > agent-server 是外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）：`SERVICE_AGENT_SERVER_PY` 未设时从 serviceDefs **排除**（B1 决策）——screen-tools/openhands-mcp 才是本仓真实服务，agent-server 缺配置不阻塞 start。
@@ -44,12 +47,13 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 - **Start-Process 完全脱离**：PowerShell `Start-Process` 启动独立进程（无 Job 继承，父退出子存活；`taskkill /T` 杀整树仍有效——参考源坑 51/55）。
 - **⚠️ 不用 Redirect**：`Start-Process` 的 `-RedirectStandardError/-RedirectStandardOutput` 对会 spawn 子进程树的长驻服务挂起（子进程继承管道 → 等 EOF 永不返回，参考源 2026-08-06 踩坑）。日志由各服务进程自写（screen-tools http-entry 已 console.error 到 stdout）。
 - **坑 57 v2 端口预检 + PID 校验**：start 前置端口占用检查（残留进程直接报错）；readyCheck 只探测端口可达，残留旧进程占端口会误判成功 → 用 netstat LISTEN PID + 进程树归属（`pidDescendsFrom`）验证响应者 = 本次启动 PID。
-- **孤儿兜底（坑 51）**：TaskStop/异常退出只杀顶层 → 孤儿。stop 除按 pid 文件杀整树外，再枚举 commandline 匹配的进程（entry.ts / win-ocr / http-entry-screen / openhands-mcp / agent_server / screen-mcp）taskkill /T。
+- **孤儿兜底（坑 51）**：TaskStop/异常退出只杀顶层 → 孤儿。stop 除按 pid 文件杀整树外，再枚举 commandline 匹配的进程（entry.ts / win-ocr / http-entry-screen / openhands-mcp / agent_server / screen-mcp / brain-dashboard-server）taskkill /T。
 
 ## 实现
 
 - `types.ts`：ServiceProc / PidFile / ServiceManagerEnv / ServiceIo（模块类型单一事实源）
 - `service-manager.ts`：核心逻辑（serviceDefs / pid 文件 / portListenPids / pidDescendsFrom / killOrphans / createServiceManager + runCli）
+- `brain-dashboard-server.ts`：brain-dashboard 静态托管服务（node:http 零依赖；静态托管观测页 + 薄转发壳 REST `/api/sessions`、`/api/sessions/{id}/events`，plan 28）
 - `bin.js`：tsx wrapper（node 直接运行，spawn tsx 跑 service-manager.ts）
 - `service.test.ts`：mock 单测（io 注入，不真实拉起进程）
 - 测试注册进 `src/test/run-all.ts`（`npx tsx src/test/run-all.ts --only service`）

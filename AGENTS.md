@@ -33,6 +33,7 @@
   - 迭代级一轮循环 → `round`（**禁用 `turn`**；存量 `turn_start`/`turn_end` 描述时加注"实指迭代级"）
   - 被管 agent → `小脑`（kimi agent runtime / kimi acp）；壳 → `agent-server`（OpenHands）；大脑 → 主 agent + 用户；`openhands-client` = agent 消费层（**禁用 `managed-agent`/`对接层`/`调度层`**）
   - 状态术语：写壳状态机用 OpenHands 8 态（IDLE/RUNNING/…）；写 ACP 协议事件**不要**引入 v2 的 `state_update` 状态名（当前壳跑 ACP v1，无统一状态枚举）
+  - 工具生命周期语义：`judge`（验证裁决，临时，状态在 agent runtime session）vs `steer`（监督纠偏，可复用，openhands-mcp 托管）——**禁用 `subagent-mcp`**（统一 `steer mcp`，2026-08-10 用户拍板）
   - 方法论：`确定性工程 × Agent 混合驱动`（写"某环节由确定性工程保证"必须指出具体机制；写"交给 Agent"必须说明为何需要动态决策）
   - 语义纠偏：`记忆召回`≠`RAG`、`wire 重放`≠`记忆召回`、OTel 与 OTLP 不混用
   - 引号豁免：确需引用禁用词本身（如描述存量 `turn_start`、kimi 的 `turn` 概念）用引号包裹，否则报违规
@@ -141,7 +142,7 @@ my_tiny_agent/
 │   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
 │   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
 │   │   └── src/               types / config / runner / checkers / formats
-│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植）
+│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / agent-server 8000）
 │   ├── window-facts/       ← Win32 窗口事实源 CLI（ctypes 只读：list/active/self-test，screen 工具服务确定性通道，2026-08-09 移植）
 │   └── trace/              ← trace 消费 CLI（mytiny-trace：ls/show --json/html 回放 .mypi/traces/ span 树，CLI Harness 标准，2026-08-10 移植）
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
@@ -155,7 +156,7 @@ my_tiny_agent/
 │   ├── tools/              ToolRegistry + 12 内置工具（state/memory 工具工厂注入句柄）
 │   ├── hooks/              observe-only 事件订阅（仅装配层 import）
 │   ├── memory/             AgentStore（{cwd}/.mypi/agents）+ EngramStore（engram.md）
-│   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport）
+│   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport；**brain-dashboard/ 观测页资产（2026-08-11 重定位，service manager 8124 托管**——serve 移除后观测页归本模块））
 │   ├── openhands-mcp/      OpenHands 控制面（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植；**service 级 2026-08-10**：--http --port 长驻 HTTP JSON API（POST /api/command，service manager 托管 8130）+ **内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）+ goal_control 工具（主 agent 工具面）= goal 命令封装）
 │   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环；steer 已移入 openhands-mcp 内部托管——2026-08-10 plan 27），不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）

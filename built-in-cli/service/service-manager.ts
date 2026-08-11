@@ -68,6 +68,13 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
       key: "openhands-mcp",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
       args: [tsxCli, join(env.projectRoot, "src", "openhands-mcp", "main.ts"), "--http", "--port", String(PORTS.openhandsMcp)],
+      // e2e 测试发现缺口（2026-08-11）：未注入 OPENHANDS_BASE_URL → openhands-mcp 用 InMemoryTransport
+      // （goal/run 不连真实壳，壳侧无会话、观测页看不到）。agent-server 配置时注入真实壳地址；
+      // 未配置 → 不注入（InMemory 兜底，B1 精神——agent-server 缺配置不阻塞 openhands-mcp 启动）
+      env:
+        env.agentServerPy !== undefined && env.agentServerPy.length > 0
+          ? { OPENHANDS_BASE_URL: `http://127.0.0.1:${PORTS.agentServer}` }
+          : undefined,
       port: PORTS.openhandsMcp,
       readyCheck: async () => {
         try {
@@ -154,18 +161,22 @@ export const defaultIo: ServiceIo = {
 // ---- 孤儿清理（坑 51 兜底）：枚举 commandline 匹配的进程，taskkill /T ----
 // 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
 // http-entry-screen（screen-tools http 常驻）/ openhands-mcp（openhands-mcp 控制面 service）/
-// brain-dashboard-server（观测页静态托管）/ agent_server（agent-server 模块）/ screen-mcp（自研 MCP 引擎）
-const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "agent_server", "screen-mcp"];
+// brain-dashboard-server（观测页静态托管）/ openhands.agent_server（agent-server 模块）/
+// screen-mcp（自研 MCP 引擎）。
+// pit 79 修复（2026-08-11）：① agent_server → openhands\.agent_server（精确匹配
+//   `python -m openhands.agent_server`，防误伤命令行含 SERVICE_AGENT_SERVER_* env 的自身进程）；
+//   ② 枚举用 -cmatch（大小写敏感）——env 变量名大写 AGENT_SERVER 不再匹配小写模式。
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "screen-mcp"];
 
 export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
   const killed: string[] = [];
-  // 用 PowerShell 枚举匹配进程（不含自身）
+  // 用 PowerShell 枚举匹配进程（不含自身）；pit 79：-cmatch 大小写敏感（防 env 变量名误伤）
   let ps = "";
   try {
     ps = await io.execFileP(
       "powershell",
       ["-NoProfile", "-Command",
-        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '(${ORPHAN_PATTERNS.join("|")})' -and $_.ProcessId -ne $PID } | Select-Object -ExpandProperty ProcessId`],
+        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -cmatch '(${ORPHAN_PATTERNS.join("|")})' -and $_.ProcessId -ne $PID } | Select-Object -ExpandProperty ProcessId`],
       { timeout: 10_000 },
     );
   } catch { /* PowerShell 不可用/超时 → 无枚举结果 */ }

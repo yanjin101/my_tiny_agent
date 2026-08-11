@@ -30,14 +30,16 @@ whenToUse: 测试失败（判据红）/ 集成测试熔断 / 运行报错 / 审�
 
 - **先看 stderr/日志/退出码**（坑 77 教训：几次失败只看 e.message 不看 e.stderr，反复试错）
 - 最小复现（隔离变量，一次改一个假设）
-- **熔断**：同一方向最多 2 次尝试（用户级规则）——超了立即退出进审计（落盘 pit + 复盘），不无限试错
+- **升级判定（不停 bug fix，除非大改）**：同一方向尝试 2 次后评估——
+  - **小修复可解决**（重试/隔离/单点小改）→ **继续修，不停**（bug fix 流程持续，不因次数停止）
+  - **需要大范围代码修改**（改架构/机制/接口/多模块，为避免 bug 动结构）→ **进入开发流程**（`develop-workflow` spec→design→plan→实施——不 bug 式硬修）
 - 定位到根因后写清"为什么"（机制/调用链），不是"改到不报错"
 
 ### Step 3：最小修复
 
 - 只改 bug 相关代码，**不 scope creep**（不顺手重构/清理/优化）
 - 修复写注释（坑号 + 根因，如"坑 77：powershell 命令行层吞反斜杠"）
-- 边界：若 bug 暴露的是更大设计问题（接口缺/机制错）→ 停止，按 develop-workflow 走（补 spec/design/plan），不 bug 式硬修
+- 边界：**修复判定为"需要大范围代码修改"**（Step 2 升级判定）→ 停止 bug 式硬修，进入 `develop-workflow`（补 spec/design/plan 再实施）；**小修复则持续**（bug fix 流程不停，除非大改——用户拍板）
 
 ### Step 4：回归验证
 
@@ -52,6 +54,6 @@ whenToUse: 测试失败（判据红）/ 集成测试熔断 / 运行报错 / 审�
 
 ## 与相邻机制的关系
 
-- `integration-test-workflow`：测试判据红/熔断 → **紧接本 workflow**（Step 5 防复发 → 落盘）——"开发→测试→修复"闭环
-- `develop-workflow`：feature 开发流程；本模板是 bug 子集（Step 3 边界：bug 暴露大设计问题 → 回 develop-workflow）
+- `integration-test-workflow`：测试判据红/熔断（≥10 次或 ≥5min 退出测试）→ **紧接本 workflow**（Step 5 防复发 → 落盘）——"开发→测试→修复"闭环。**测试会熔断，bug fix 不停**（除非 Step 2 升级判定大改）
+- `develop-workflow`：feature 开发流程；本模板是 bug 子集（Step 2/3 升级判定：**需要大范围代码修改 → 回 develop-workflow**，小修复持续）
 - **不实例化**（见顶部）：修 bug 动态性强，bug 信息进 pit 落盘，不写 instance_workflow 实例文件——区别于 develop/integration-test-workflow（有明确判据需实例化）

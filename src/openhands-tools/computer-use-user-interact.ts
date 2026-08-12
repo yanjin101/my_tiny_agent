@@ -47,7 +47,7 @@ export function buildThreeScreenWorkflow(
   return [
     `搭屏 workflow（三分屏平铺——归一化坐标 ${formatNorm(n)}；绝对像素 = 归一化 × screen_screen_size，由小脑工具计算，小脑不决策）：`,
     `1. screen_windows_list 枚举当前窗口 → 按标题匹配三窗口 hwnd：USER（kimi 终端）/ DASH（brain-dashboard 观测页浏览器）/ VSCODE（VS Code 操作面）`,
-    `2. 缺失窗口 → screen_click 启动（点图标，如左下角 VS Code 图标）；观测页缺失 → 输入 URL http://127.0.0.1:8124`,
+    `2. 缺失窗口 → screen_click 启动（点图标，如左下角 VS Code 图标）；观测页缺失 → 打开浏览器输入 URL（输入先验 pit84：感知任务栏输入法 → 中文则左 Shift 切英文 → screen_type 输入 http://127.0.0.1:8124 → 感知地址栏确认 URL 完整上屏 → 回车导航 → 感知页面确认观测页加载）`,
     `3. screen_layout_windows（left_hwnd / mid_hwnd / right_hwnd，同开头归一化坐标）→ 三列连续平铺`,
     `4. screen_perceive 全屏 → 确认三块窗口可见（终端 / 观测页 / VS Code）`,
     `5. 回报大脑「三分屏就位」→ 大脑进入任务闭环`,
@@ -83,6 +83,10 @@ export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 
 - 决策分层：布局决策归 workflow（归一化坐标硬编码），小脑只执行不决策；任务期不移动窗口
   靠 workflow 纪律（软约束）
 - 屏 3 不动：VS Code 操作面任务期不操作不移动（防干扰 OCR 感知）
+- **输入先验（中文环境必备，pit84）**：`screen_type` 输入前，先感知**右下角任务栏输入法状态**
+  （中文/英文图标）——若为中文输入法，**先按左 Shift 切换英文再输入**（否则中文输入法拦截
+  逐字符 SendInput → 吞字符/不上屏——实测 URL 输入乱串根因）；输入后感知地址栏/输入框
+  确认内容完整上屏（"看输入"——不靠间接推断）
 
 【闭环协议（引用——按既有闭环协议执行，不重复展开）】
 - 本 goal 闭环流程 = 通用大脑闭环协议：start（收集任务前置知识 + 读坑记录/审计 + 读 workflow

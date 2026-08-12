@@ -70,3 +70,13 @@
 - 文档批量同步完成（agent-135：screen-tools/screen-mcp/openhands-client/openhands-tools 的 README+agent.md、AGENTS.md 结构树、terminology.md、specs/modules/openhands-tools.md）+ 主 agent 补 specs/modules/screen-tools.md + screen-mcp.md 6 处
 - plan 37 验收 1-9 + checklist 全勾（验收 10 端到端复测待做）
 - 端到端复测：service 重启（重新生成 approval-gate.patch.py——旧 4 条布局保护已清）→ e2e_spawn computer_use goal → 观察搭屏 + 闭环
+
+### Step 4 端到端复测（2026-08-13，被用户叫停 + 暴露 pit84）
+
+- 复测 1（84d38798）：大脑 ACPInitError Connection closed（kimi 连接关闭，会话初始化失败）——环境问题
+- 复测 2（2f0b1641）：机制验证成功——computer_use 封装层注入 ✓ / Bash 门控 reject ✓ / typeText 人类化输入正确（http://127.0.0.1:8124 + hwnd 聚焦 + content_changed）✓ / stop 命令链 ✓ / e2e_events 观测 ✓（limit 返回开头事件——增量待补）
+- **暴露 pit84（搭屏 URL 输入坑）**：① 地址栏定位不准（URL 进搜索框 → bing 搜索）；② **中文输入法吞字符**（"66问问豆包"拦截逐字符 SendInput——手动验证 OCR 无 TEST8124URL 实锤）；③ 不看输入（输入后无地址栏 region 感知确认——大脑自主摸索出此路径）
+- "合同谈判270018124" = 豆包浏览器标签页标题（搜索历史）——非小脑输入内容
+- 先验知识注入：computer-use-user-interact.ts 模板加"输入先验"（pit84：感知任务栏输入法 → 中文左 Shift 切英文 → 看输入）
+- 大脑 agent.md 机制取证（agent-136/137）：openhands-sdk 无 agent_settings system_prompt 注入（唯一通道 = agent_context.system_message_suffix）；原项目也不注入（大脑角色 = kimi 原生 AGENTS.md 注入链 + objective 模板）；`.mypi/e2e-brain/AGENTS.md` 未接线（大脑 cwd = 项目根）
+- **plan 37 收尾**（用户拍板）：验收 1-9 + 10 部分验证 → 状态已完成；沙箱门控（大脑 workspace bash）开 plan 38

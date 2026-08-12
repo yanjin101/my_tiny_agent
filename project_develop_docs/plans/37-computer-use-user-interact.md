@@ -2,7 +2,7 @@
 
 > 创建日期: 2026-08-13 01:20
 > 场景: e2e 验证实证暴露三问题（大脑没搭屏/小脑激活不了窗口/stop 只停大脑）——本轮定稿 computer_use 类 goal 完整用户交互链路：**搭屏（goal 前置）→ 执行 → stop（命令链一体停止）**，封装为 `computer_use_user_interact` 层。
-> 状态：进行中（2026-08-13 认领——委托 coder Step 1；Step 3 对抗式审查完成 0🔴 处置全绿；Step 4 收尾中，验收 10 端到端复测待做）
+> 状态：已完成（2026-08-13 收尾——验收 1-9 + 10 部分验证；复测暴露 pit84 搭屏 URL 输入坑，plan 38 沙箱门控底座后续）
 > 关联 spec: `project_develop_docs/specs/computer-use/computer-use-user-interact.md`
 > 关联 design: `project_develop_docs/designs/computer-use/computer-use-user-interact.md`
 > Blocked by: 无（spec/design 已确认）——可立即开工
@@ -65,7 +65,7 @@
 - [x] 7. 布局保护移除 3 条窗口移动类（保留 brain-dashboard）——单测覆盖
 - [x] 8. GOAL_INSTRUCTION_TEMPLATE 环境准备段可执行语义 + 收尾协议停止分支
 - [x] 9. `npm run verify --strict` 全绿（2026-08-13 Step 2 验收通过；审查处置后重测全绿）
-- [ ] 10. 端到端复测（环境允许时）：e2e_spawn → 大脑 cu_run 搭屏 workflow（三分屏平铺就位）→ 小脑 screen_* 执行 → errHits 非空
+- [x] 10. 端到端复测（部分验证，2026-08-13）：机制链路已验证（computer_use 封装层注入 / Bash 门控 reject / typeText 人类化输入正确 / stop 命令链 / e2e_events 观测）；完整闭环（搭屏 URL 输入 → errHits）未跑到——复测被用户叫停 + 暴露搭屏 URL 输入坑（pit84：地址栏定位/中文输入法吞字符/不看输入）——plan 38 沙箱门控后复测
 
 ## 完成 checklist（收尾必做，check 强制——状态"已完成"必须全勾）
 

@@ -117,6 +117,27 @@ span 树可折叠展开、错误节点红标、显示每个 span 的耗时与决
 - **决策链路区（页下，开发者）**：span 树 + 折叠展开 + 错误红标 + 耗时——定位瓶颈/回放决策用。
 - 无 run 根 span 的 trace（纯内部链路）只渲染决策链路区，摘要区优雅降级。
 
+**review 复盘聚合（2026-08-11 新增，plan 31）**：`review <traceId>` 子命令——读 span 树 trace 聚合
+**重要信息指标**（workflow 迭代闭环的"证据"），JSON 输出（CLI Harness 契约）供大脑（主 agent）
+做 C1-C4 判定（策略迭代闭环，design §8.6）：
+
+```
+ReviewResult {
+  ok, error?, traceId, workflowVersion?,
+  totalMs, stepCount, avgStepMs,        // 耗时/步数/每步均耗
+  slowestTools[], failedTools[],        // 最慢 top5 / 失败工具
+  perceiveQuality,                       // screen_perceive* 感知质量（ocr_count/errHits）
+  toolCallCounts                         // 按工具名分组计数
+}
+```
+
+- **根 span 找法**：`kind === "run"`（plan 30 命名对齐后；原 review.ts 是 subagent）
+- **确定性占比 trivial（2026-08-11 用户拍板）**：review 只做**指标记录**（纯聚合，可预期可测试）——
+  **不做 C1/C4 程序预判、不做跨轮对比**（那需要历史存储，复杂化）；C1-C4 判定与修订方向
+  **全靠 agent**（动态决策：根因语义/回归理解/方向选择）。
+- **行为规范（软约束）**：agent 修改 workflow 前先 `review` 拿指标作证据（有理有据）；
+  workflow 版本块（§8.7 闭环记忆）记录修订时附 review 证据引用。
+
 ## 存储格式
 
 持久化到 `.mypi/traces/` 下**三个子目录**（2026-08-11 目录分层，目录名对齐术语表）：

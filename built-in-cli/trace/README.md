@@ -45,6 +45,7 @@ my_tiny_agent 可观测性消费 CLI——读取 `.mypi/traces/` 的 span 数据
 | `mytiny-trace ls [--json]` | 列 trace（traceId/sessionId/span 数/起止时间），新→旧，**按目录分组**（壳会话 conversations/ / 引擎实例 agent_core/ / 原始事件 events/） |
 | `mytiny-trace show <traceId\|前缀> [--json]` | 重建 span 树（精确 → 前缀 → 歧义报错）；文本树给人读，`--json` 输出**嵌套 span 树**给 Agent 读；`events/` 组 traceId 输出**原始事件流视图**（`--json`：`{eventCount, events[]}`） |
 | `mytiny-trace html <traceId\|前缀> [--out <path>]` | 生成自包含 HTML 决策链路视图（人读，树 + 展开详情 + 错误红标 + 耗时），默认输出 `.mypi/traces/html/traces-<traceId>.html`（决策 8：根目录不混放文件，plan 30）；仅支持 span 树 trace（`events/` 组拒绝，复用 `ERR_TRACE_NOT_FOUND`） |
+| `mytiny-trace review <traceId\|前缀> [--json]` | **复盘聚合指标**（workflow 迭代闭环证据，plan 31）：读 span 树 trace → 聚合 totalMs/stepCount/avgStepMs/slowestTools/failedTools/perceiveQuality/toolCallCounts/workflowVersion → JSON/文本输出。Agent（大脑）读它做 C1-C4 判定（策略迭代闭环） |
 | `mytiny-trace help --json` | 命令清单 + 参数 schema（CLI Harness 标准） |
 
 JSON 输出遵循 CLI Harness 契约：`{"status":"ok","data":...}` 或 `{"status":"error","code":"ERR_...","message":"..."}`。
@@ -82,6 +83,15 @@ npx tsx --import ./bin/register-raw-text-loader.mjs built-in-cli/trace/bin/trace
 
 ## 错误码
 
-- `ERR_TRACE_MISSING_ID` — show/html 缺 traceId
-- `ERR_TRACE_NOT_FOUND` — 无匹配 trace 或引用歧义
+- `ERR_TRACE_MISSING_ID` — show/html/review 缺 traceId
+- `ERR_TRACE_NOT_FOUND` — 无匹配 trace 或引用歧义（review 对 events/ 组同样拒绝，message 指引用 show 查看原始事件）
 - `ERR_TRACE_WRITE_HTML` — html 输出文件写入失败
+
+## review 复盘聚合（plan 31）
+
+**定位**：workflow 迭代闭环的"指标证据"——每轮 e2e 完成后，大脑跑 `review <traceId> --json` 拿聚合指标，做 C1-C4 判定（收益递减/卡点/回归/预算上限），决定是否修订 workflow。根 span 找法 `kind === "run"`（plan 30 命名对齐）。
+
+**混合驱动边界（2026-08-11 用户拍板）**：
+- **确定性工程（trivial）**：review 只做**重要信息指标记录**（纯聚合：耗时/步数/最慢/失败/感知质量/版本）——不做 C1/C4 程序预判、不做跨轮对比
+- **Agent 动态决策**：C1-C4 判定 + 修订方向全靠 agent（根因语义/回归理解/方向选择）
+- **行为规范（软约束）**：agent 修改 workflow 前先 `review` 拿指标作证据（有理有据）；workflow 版本块修订时附 review 证据引用——无证据不得修改

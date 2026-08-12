@@ -5,6 +5,7 @@
  * - ls               列 trace（按目录分组：conversations/agent_core/events）
  * - show <traceId>   重建 span 树（文本 / --json 嵌套树；events/ 文件输出原始事件流视图）
  * - html <traceId>   生成自包含 HTML 决策链路视图（仅 span 树 trace）
+ * - review <traceId> 复盘聚合重要信息指标（workflow 迭代闭环证据；--json 输出 ReviewResult）
  * - help --json      命令清单 + 参数 schema（CLI Harness 标准）
  */
 
@@ -21,6 +22,7 @@ import {
   traceDir,
 } from "./reader.ts";
 import { renderHtml } from "./html.ts";
+import { analyzeTrace, formatReview, type ReviewResult } from "./review.ts";
 import type { CliResponse, TraceGroup, TraceSummary } from "./types.ts";
 
 const HELP: { name: string; description: string; commands: Record<string, { description: string; params?: Record<string, string> }> } = {
@@ -38,6 +40,10 @@ const HELP: { name: string; description: string; commands: Record<string, { desc
     html: {
       description: "生成自包含 HTML 决策链路视图（人读，仅 span 树 trace）",
       params: { "<traceId>": "traceId 或前缀", "--out <path>": "输出文件路径（默认 .mypi/traces/traces-<traceId>.html）" },
+    },
+    review: {
+      description: "复盘聚合重要信息指标（workflow 迭代闭环证据：耗时/步数/最慢/失败工具/感知质量/工具计数）",
+      params: { "<traceId>": "traceId 或前缀", "--json": "JSON 输出（ReviewResult 字段齐全）" },
     },
     help: {
       description: "命令清单",
@@ -85,7 +91,7 @@ export async function main(args: string[]): Promise<void> {
       const data = r.data as unknown;
       if (typeof data === "string") console.log(data);
       else if (Array.isArray(data)) console.log(formatArray(data));
-      else if (data && typeof data === "object") console.log(formatObject(data));
+      else if (data && typeof data === "object") console.log(formatObject(data as Record<string, unknown>));
     } else {
       console.error(`[error] ${r.code}: ${r.message}`);
     }
@@ -100,6 +106,9 @@ export async function main(args: string[]): Promise<void> {
       break;
     case "html":
       out(htmlCommand(appRoot, rest));
+      break;
+    case "review":
+      out(reviewCommand(appRoot, rest));
       break;
     case "help":
     case undefined:
@@ -226,6 +235,35 @@ export function htmlCommand(appRoot: string, rest: string[]): CliResponse {
     status: "ok",
     data: { traceId: trace.traceId, htmlFile: outPath, bytes: Buffer.byteLength(html, "utf-8") },
   };
+}
+
+export function reviewCommand(appRoot: string, rest: string[]): CliResponse {
+  const reference = rest.find((a) => !a.startsWith("--"));
+  const json = rest.includes("--json");
+  if (!reference) {
+    return { status: "error", code: "ERR_TRACE_MISSING_ID", message: "缺少 traceId。用法: mytiny-trace review <traceId>" };
+  }
+  const summaries = listTraces(appRoot);
+  const resolved = resolveTrace(summaries, reference);
+  if (resolved.error) {
+    return { status: "error", code: "ERR_TRACE_NOT_FOUND", message: resolved.error };
+  }
+  const trace = resolved.trace as TraceSummary;
+  // 原始事件文件不参与 span 树重建 → review（span 树聚合）不支持
+  if (trace.group === "events") {
+    return {
+      status: "error",
+      code: "ERR_TRACE_NOT_FOUND",
+      message: `"${trace.traceId}" 是原始事件流（events/），不参与 span 树重建。用 \`mytiny-trace show ${trace.traceId}\` 查看原始事件。`,
+    };
+  }
+  const spans = readTrace(appRoot, trace.traceId, trace.group);
+  const result: ReviewResult = analyzeTrace(spans);
+  if (!result.ok) {
+    return { status: "error", code: "ERR_TRACE_NOT_FOUND", message: result.error ?? "trace 为空（无 span）" };
+  }
+  // --json 输出 ReviewResult 给大脑（C1-C4 判定输入）；文本模式输出人类可读摘要
+  return { status: "ok", data: json ? result : formatReview(result) };
 }
 
 function formatArray(data: unknown[]): string {

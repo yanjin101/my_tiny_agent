@@ -3,6 +3,8 @@
 // mytiny trace 消费 CLI 入口（纯 JS，供 tsx / node 运行）
 // 用法: mytiny-trace ls [--json]
 //       mytiny-trace show <traceId|前缀> [--json]
+//       mytiny-trace html <traceId|前缀> [--out <path>]
+//       mytiny-trace review <traceId|前缀> [--json]
 //       mytiny-trace help --json
 // =============================================================================
 

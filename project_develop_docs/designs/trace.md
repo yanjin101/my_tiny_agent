@@ -187,7 +187,47 @@ OpenHandsClient 已是全部壳事件的投影出口（`engine.tool_call` / `eng
 | `mypi-trace ls [--json]` | trace 摘要列表（按目录分组：conversations/agent_core/events，2026-08-11） | 人 / Agent |
 | `mypi-trace show <traceId> [--json]` | 文本树 / 嵌套 JSON 树（events/ 文件输出原始事件流视图） | 人 / Agent |
 | `mypi-trace html <traceId>` | 自包含 HTML 文件 | 人 |
+| `mypi-trace review <traceId> [--json]` | 复盘聚合指标 JSON（workflow 迭代闭环证据，2026-08-11 plan 31） | Agent（大脑 C1-C4 判定输入） |
 | `mypi-trace help --json` | 命令清单 + schema | Agent |
+
+## review 复盘聚合（2026-08-11 新增，plan 31）
+
+**定位**：workflow 迭代闭环的"指标证据"——每轮 e2e 完成后，大脑跑 `review <traceId>` 拿聚合指标，做 C1-C4 判定（收益递减/卡点/回归/预算上限），决定是否修订 workflow（design §8.6 策略迭代闭环）。
+
+**聚合函数（对齐原项目 openhand_service/review.ts analyzeTrace，移植适配）**：
+
+```typescript
+// built-in-cli/trace/src/review.ts
+export interface ReviewResult {
+  ok: boolean;
+  error?: string;
+  traceId: string;
+  workflowVersion?: string;        // run 根 span attrs.workflowVersion（复盘按版本聚合）
+  totalMs: number;                 // 根 span 耗时（无根 = 首末 span 时间差）
+  stepCount: number;               // tool span 数
+  avgStepMs: number;               // totalMs / stepCount
+  slowestTools: Array<{ tool: string; count: number; avgMs: number; totalMs: number }>; // top5 平均耗时降序
+  failedTools: Array<{ tool: string; count: number; statuses: string[] }>;              // status=error 聚合
+  perceiveQuality: { perceiveCount: number; avgOcrCount: number; errHitsNonEmptyCount: number };
+  toolCallCounts: Record<string, number>;
+}
+export function analyzeTrace(spans: Span[]): ReviewResult;  // 纯函数，span 数组输入
+```
+
+- **根 span 找法**：`kind === "run"`（plan 30 命名对齐；原 review.ts 按 `subagent`）
+- **感知质量**：`screen_perceive*` 工具 span 的 `ocr_count` / `errHits` attrs（e2e 场景，无则 0）
+- **workflowVersion**：run 根 span `attrs.workflowVersion`（旧 trace 无此字段则 undefined）
+
+**混合驱动边界（2026-08-11 用户拍板）**：
+
+| 环节 | 归属 | 说明 |
+|------|------|------|
+| 指标聚合（analyzeTrace） | 确定性工程 | 纯计算，trivial——只做重要信息指标记录 |
+| C1/C4 预判、跨轮对比 | **不做** | 用户拍板"确定性占比尽可能 trivial 不要复杂化"——不做程序预判 |
+| C1-C4 判定 + 修订方向 | Agent | 根因语义/回归理解/方向选择 = 动态决策 |
+| workflow 修改有理有据 | 软约束 | agent 修改 workflow 前先 review 拿证据；版本块记录附 review 引用 |
+
+**行为规范（软约束，文档级）**：大脑修改 workflow 前必须 `mytiny-trace review <traceId> --json` 拿指标作证据；workflow 版本块（§8.7 闭环记忆）修订时记录"基于哪次 review 证据"——无证据不得修改（有理有据）。
 
 ## 关键设计决策
 

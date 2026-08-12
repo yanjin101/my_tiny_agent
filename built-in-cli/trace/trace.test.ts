@@ -10,6 +10,8 @@
 //   7 showCommand：conversation-*/agent_* 重建 span 树；events/ 输出原始事件流视图（文本 + json）
 //   8 htmlCommand：span 树 trace 生成 HTML；events/ 拒绝（不参与 span 树重建）
 //   9 renderHtml：run 根「小脑」徽标 + round 根「引擎」徽标
+//   10 analyzeTrace / reviewCommand：复盘聚合（纯函数 + 命令路径，plan 31）
+//   11 help --json：命令表契约（含 review）
 // =============================================================================
 
 import { strict as assert } from "node:assert";
@@ -17,8 +19,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { htmlCommand, lsCommand, showCommand } from "./src/index.ts";
+import { htmlCommand, lsCommand, reviewCommand, showCommand } from "./src/index.ts";
 import { renderHtml } from "./src/html.ts";
+import { analyzeTrace, type ReviewResult } from "./src/review.ts";
 import {
   buildTree,
   listTraces,
@@ -28,7 +31,7 @@ import {
   renderTree,
   resolveTrace,
 } from "./src/reader.ts";
-import type { SpanTreeNode, TraceSummary } from "./src/types.ts";
+import type { Span, SpanTreeNode, TraceSummary } from "./src/types.ts";
 
 /** 构造临时 traces 目录（三子目录 + 三类数据文件），返回 appRoot 与清理函数 */
 function setupTraceDir(): { appRoot: string; cleanup: () => void } {
@@ -451,7 +454,141 @@ export async function run() {
     }
   });
 
-  // ---- 10 help --json 契约（CLI Harness 标准，scanner 直接消费）----
+  // ---- 10 analyzeTrace / reviewCommand：复盘聚合（plan 31）----
+  test("analyzeTrace：聚合正确性（run 根 + 工具 span：workflowVersion/totalMs/stepCount/avgStepMs/slowest/failed/perceive/counts）", () => {
+    const spans: Span[] = [
+      { traceId: "conversation-review-1", spanId: "0001", name: "run", kind: "run", startedAt: 0, endedAt: 10000, duration: 10000, status: "ok", attrs: { workflowVersion: "v2", workflowRef: "computer-use-v2" } },
+      { traceId: "conversation-review-1", spanId: "0002", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 100, endedAt: 2100, duration: 2000, status: "ok", attrs: { toolName: "screen_perceive", ocr_count: 5, errHits: [] } },
+      { traceId: "conversation-review-1", spanId: "0003", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 2100, endedAt: 5100, duration: 3000, status: "ok", attrs: { toolName: "Bash" } },
+      { traceId: "conversation-review-1", spanId: "0004", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 5100, endedAt: 6100, duration: 1000, status: "error", attrs: { toolName: "screen_perceive", status: "failed", isError: true } },
+      { traceId: "conversation-review-1", spanId: "0005", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 6100, endedAt: 7100, duration: 1000, status: "ok", attrs: { toolName: "screen_perceive_region", ocr_count: 3, errHits: ["ERR_TRACE_1"] } },
+    ];
+    const r = analyzeTrace(spans);
+    assert.equal(r.ok, true);
+    assert.equal(r.traceId, "conversation-review-1", "traceId 取自 span");
+    assert.equal(r.workflowVersion, "v2", "workflowVersion 取自 run 根 attrs");
+    assert.equal(r.totalMs, 10000, "totalMs = run 根 duration");
+    assert.equal(r.stepCount, 4, "stepCount = tool span 数");
+    assert.equal(r.avgStepMs, 2500, "avgStepMs = totalMs / stepCount");
+    assert.deepEqual(
+      r.slowestTools.map((t) => [t.tool, t.count, t.avgMs, t.totalMs]),
+      [
+        ["Bash", 1, 3000, 3000],
+        ["screen_perceive", 2, 1500, 3000],
+        ["screen_perceive_region", 1, 1000, 1000],
+      ],
+      "slowestTools 按平均耗时降序（top5）",
+    );
+    assert.deepEqual(r.failedTools, [{ tool: "screen_perceive", count: 1, statuses: ["error", "failed"] }], "failedTools：status=error 聚合（顶层 status + attrs.status）");
+    assert.deepEqual(r.perceiveQuality, { perceiveCount: 3, avgOcrCount: 4, errHitsNonEmptyCount: 1 }, "perceiveQuality：(5+3)/2=4 平均 OCR 条目，errHits 非空 1 次");
+    assert.deepEqual(r.toolCallCounts, { screen_perceive: 2, Bash: 1, screen_perceive_region: 1 }, "toolCallCounts 按工具名分组");
+  });
+
+  test("analyzeTrace：无 run 根 → totalMs = 首末 span 时间差；无工具步 → stepCount/avgStepMs = 0；空数组 → ok:false", () => {
+    // round 根（引擎迭代，无 run 根）：totalMs 用首末时间差
+    const spans: Span[] = [
+      { traceId: "agent_eng-1", spanId: "0001", name: "round", kind: "round", startedAt: 100, endedAt: 900, duration: 800, status: "ok", attrs: {} },
+      { traceId: "agent_eng-1", spanId: "0002", parentSpanId: "0001", name: "internal.x", kind: "internal", startedAt: 200, endedAt: 300, duration: 100, status: "ok", attrs: {} },
+    ];
+    const r = analyzeTrace(spans);
+    assert.equal(r.ok, true);
+    assert.equal(r.totalMs, 800, "无 run 根 → 首末 span 时间差（900-100）");
+    assert.equal(r.stepCount, 0, "无 tool span → stepCount 0");
+    assert.equal(r.avgStepMs, 0);
+    assert.equal(r.workflowVersion, undefined, "run 根缺失 → workflowVersion undefined（对象无此键）");
+    assert.deepEqual(r.slowestTools, []);
+    assert.deepEqual(r.failedTools, []);
+    assert.deepEqual(r.perceiveQuality, { perceiveCount: 0, avgOcrCount: 0, errHitsNonEmptyCount: 0 });
+    assert.deepEqual(r.toolCallCounts, {});
+    assert.equal("workflowVersion" in r, false, "workflowVersion 无值时不输出该键（对齐参考实现）");
+
+    const empty = analyzeTrace([]);
+    assert.equal(empty.ok, false, "空数组 → ok:false");
+    assert.ok(empty.error !== undefined, "空数组 → error 描述");
+  });
+
+  test("reviewCommand --json：ReviewResult 字段齐全（含 workflowVersion/perceiveQuality）", () => {
+    const { appRoot, cleanup } = setupTraceDir();
+    try {
+      writeFileSync(
+        join(appRoot, ".mypi", "traces", "conversations", "conversation-review-1.jsonl"),
+        [
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0001", parentSpanId: null, name: "run", kind: "run", startedAt: 0, endedAt: 10000, duration: 10000, status: "ok", attrs: { workflowVersion: "v2", workflowRef: "computer-use-v2" } }),
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0002", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 100, endedAt: 2100, duration: 2000, status: "ok", attrs: { toolName: "screen_perceive", ocr_count: 5, errHits: [] } }),
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0003", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 2100, endedAt: 5100, duration: 3000, status: "ok", attrs: { toolName: "Bash" } }),
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0004", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 5100, endedAt: 6100, duration: 1000, status: "error", attrs: { toolName: "screen_perceive", status: "failed", isError: true } }),
+        ].join("\n"),
+        "utf-8",
+      );
+      const r = reviewCommand(appRoot, ["conversation-review-1", "--json"]);
+      assert.equal(r.status, "ok");
+      if (r.status !== "ok") return;
+      const d = r.data as ReviewResult;
+      assert.equal(d.ok, true);
+      assert.equal(d.traceId, "conversation-review-1");
+      assert.equal(d.workflowVersion, "v2", "run 根 attrs.workflowVersion 进入结果");
+      assert.equal(d.totalMs, 10000);
+      assert.equal(d.stepCount, 3);
+      assert.equal(d.avgStepMs, 10000 / 3);
+      assert.deepEqual(d.slowestTools.map((t) => t.tool), ["Bash", "screen_perceive"], "慢工具按平均耗时降序（Bash 3000 > screen_perceive 1500）");
+      assert.deepEqual(d.failedTools, [{ tool: "screen_perceive", count: 1, statuses: ["error", "failed"] }]);
+      assert.equal(d.perceiveQuality.perceiveCount, 2, "screen_perceive 感知调用 2 次（ok + error 各 1）");
+      assert.equal(d.perceiveQuality.avgOcrCount, 5);
+      assert.equal(d.perceiveQuality.errHitsNonEmptyCount, 0);
+      assert.deepEqual(d.toolCallCounts, { screen_perceive: 2, Bash: 1 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("reviewCommand 文本：可读摘要（trace/步数/耗时/最慢/失败/感知质量）", () => {
+    const { appRoot, cleanup } = setupTraceDir();
+    try {
+      writeFileSync(
+        join(appRoot, ".mypi", "traces", "conversations", "conversation-review-1.jsonl"),
+        [
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0001", parentSpanId: null, name: "run", kind: "run", startedAt: 0, endedAt: 10000, duration: 10000, status: "ok", attrs: { workflowVersion: "v2" } }),
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0002", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 100, endedAt: 3100, duration: 3000, status: "ok", attrs: { toolName: "Bash" } }),
+          JSON.stringify({ traceId: "conversation-review-1", spanId: "0003", parentSpanId: "0001", name: "tool.exec", kind: "tool", startedAt: 3100, endedAt: 4100, duration: 1000, status: "error", attrs: { toolName: "screen_perceive", status: "failed" } }),
+        ].join("\n"),
+        "utf-8",
+      );
+      const r = reviewCommand(appRoot, ["conversation-review-1"]);
+      assert.equal(r.status, "ok");
+      if (r.status !== "ok") return;
+      assert.equal(typeof r.data, "string", "文本模式输出字符串摘要");
+      const text = r.data as string;
+      assert.ok(text.includes("conversation-review-1") && text.includes("workflow v2"), "摘要含 traceId + workflow 版本");
+      assert.ok(text.includes("2 步") && text.includes("10.0s"), "摘要含步数 + 总耗时");
+      assert.ok(text.includes("最慢工具:") && text.includes("Bash"), "摘要含最慢工具");
+      assert.ok(text.includes("失败工具:") && text.includes("1次失败"), "摘要含失败工具");
+      assert.ok(text.includes("感知质量:") && text.includes("1 次感知"), "摘要含感知质量");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("reviewCommand events/ → ERR_TRACE_NOT_FOUND（原始事件不参与 span 树重建）；缺 id / 未找到", () => {
+    const { appRoot, cleanup } = setupTraceDir();
+    try {
+      const events = reviewCommand(appRoot, ["9de97a06"]);
+      assert.equal(events.status, "error");
+      assert.equal((events as { code: string }).code, "ERR_TRACE_NOT_FOUND");
+      assert.ok((events as { message: string }).message.includes("原始事件流"), "message 说明是原始事件流");
+
+      const noId = reviewCommand(appRoot, []);
+      assert.equal(noId.status, "error");
+      assert.equal((noId as { code: string }).code, "ERR_TRACE_MISSING_ID", "缺 traceId → ERR_TRACE_MISSING_ID");
+
+      const notFound = reviewCommand(appRoot, ["nope"]);
+      assert.equal(notFound.status, "error");
+      assert.equal((notFound as { code: string }).code, "ERR_TRACE_NOT_FOUND", "未找到 → ERR_TRACE_NOT_FOUND");
+    } finally {
+      cleanup();
+    }
+  });
+
+  // ---- 11 help --json 契约（CLI Harness 标准，scanner 直接消费）----
   test("helpJson：顶层无 status 包裹 + version/cli/description/base_dir + commands 数组", async () => {
     const { helpJson } = await import("./src/index.ts");
     const r = helpJson();
@@ -463,7 +600,10 @@ export async function run() {
     assert.equal(typeof data.base_dir, "string");
     assert.ok(Array.isArray(data.commands), "commands 数组");
     const names = (data.commands as Array<{ name: string }>).map((c) => c.name);
-    assert.deepEqual(names, ["ls", "show", "html", "help"], "命令表稳定（ls/show/html/help）");
+    assert.deepEqual(names, ["ls", "show", "html", "review", "help"], "命令表稳定（ls/show/html/review/help）");
+    const review = (data.commands as Array<{ name: string; params?: Array<{ name: string; description: string }> }>).find((c) => c.name === "review");
+    assert.ok(review !== undefined, "命令表含 review");
+    assert.deepEqual(review?.params?.map((p) => p.name), ["<traceId>", "--json"], "review 参数说明（traceId + --json）");
   });
 
   // 顺序执行（与 service.test.ts 同法）

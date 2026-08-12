@@ -32,6 +32,8 @@ whenToUse: 用户要求"给个 goal 给服务观察闭环"、跑端到端测试�
 4. e2e_result                        → 转达结论（errHits 确定性验收 + 复盘确认）
 ```
 
+**复盘确认（第 4 步，review 落地后补）**：闭环结束后用 trace 证据复盘——跑 `mytiny-trace review <traceId>` 聚合 e2e 指标（totalMs/avgStepMs/failedTools/perceiveQuality，见 built-in-cli/trace/README.md review 节）→ 判定 workflow 是否优化（C1-C4 策略迭代闭环）→ **优化 workflow 前必须有 review 证据，有理有据**（integration-test-workflow 模板 Step 4.5）。
+
 **执行纪律（违反即失败）**：
 - **给 goal 后不介入执行过程**——不调 cu_*、不改 workflow、不替大脑做决定
 - 大脑停滞/失败由官方 goal 循环 + errHits 判定，你只如实转达观测

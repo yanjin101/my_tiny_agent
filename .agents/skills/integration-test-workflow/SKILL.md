@@ -58,6 +58,14 @@ whenToUse: 开发需要面向测试验证的功能（集成测试/端到端/服�
 - 审计后决定：带闭坑措施重进 workflow，或暂停交用户决策
 - 依据：坑 77 教训（serviceStart powershell 启动反复试错多轮 + 测试污染测试）——熔断强制止损；对齐用户级规则"同一方向最多 2 次尝试"的测试场景硬熔断
 
+### Step 4.5：复盘判定（证据驱动优化——有理有据，用户拍板）
+
+- 测试完成后，**用证据判定是否需要优化测试 workflow**（不是"感觉"）：
+  - 可量化指标：trace 复盘聚合（e2e 场景 = `mytiny-trace review <traceId>` 拿 totalMs/avgStepMs/failedTools/perceiveQuality 等，见 `built-in-cli/trace/README.md` review 节）/ 日志 / 判据统计
+  - 判定内容：跑得怎么样（耗时/失败）→ 是否值得优化 → 往哪个方向（C1 收益递减 / C2 卡点 / C3 回归 / C4 预算上限——策略迭代闭环，designs/trace.md §8.6）
+- **行为规范（软约束）**：优化 workflow 前必须有 review 证据（指标变化对比），无证据不得修改——有理有据
+- 不需要优化 → 直接进 Step 5 回归
+
 ### Step 5：回归
 
 - 全量 `npm run verify`（--strict）不破

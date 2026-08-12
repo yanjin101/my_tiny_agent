@@ -173,9 +173,9 @@ agent_settings.acp_session_mode = "manual"（agent-server 配置——transport-
 - **主 agent 零影响**：主 agent 不经 agent-server，kimi 用户级 config 不动
 
 **落地**：
-1. **session_mode 传参**：brain-link `cu_run`（建小脑会话）+ e2e-mcp `e2e_spawn`（建大脑会话）补传 `sessionMode: "manual"`（transport 已支持；openhands-mcp goal/lifecycle 已有 `--mode` flag 先例）
-2. **acp-hook 注入落地**：agent-server 启动处 exec `acpHookPatchCode()` 生成的 Python monkey-patch（`ACPAgent.request_permission` 门控）——**接线死代码审查确认的孤立底座**（定义完成注入零落地）；注入点 = service-manager 的 agent-server def 包装（wrapper 脚本先 exec patch 再 runpy 起模块）或 `PYTHONSTARTUP`/sitecustomize 注入
-3. **门控规则**：`_LAYOUT_GUARD_PATTERNS` 扩展/替换为「Bash → reject + 白名单 approve」——白名单 = screen_* MCP 工具 + kimi 默认 approve 工具（Read/Grep 等本就不 ask）；`ACP_HOOK_ENABLED` 开关保留
+1. ~~**session_mode 传参**：brain-link `cu_run`（建小脑会话）+ e2e-mcp `e2e_spawn`（建大脑会话）补传 `sessionMode: "manual"`（transport 已支持；openhands-mcp goal/lifecycle 已有 `--mode` flag 先例）~~ **无需改（plan 35 Step 0 实测）**：默认模式 default = manual approvals，Bash 已进入 pending 审批流——acp-hook 注入即可在 pending 时拦截，不依赖补传 sessionMode
+2. **acp-hook 注入落地**：agent-server 启动处 exec `acpHookPatchCode()` 生成的 Python monkey-patch（`ACPAgent.request_permission` 门控）——**接线死代码审查确认的孤立底座**（定义完成注入零落地）；注入点 = service-manager 的 agent-server def 包装（wrapper 脚本先 exec patch 再 runpy 起模块）或 `PYTHONSTARTUP`/sitecustomize 注入。**已实现（plan 35）**：service-manager 选型 = wrapper 方案（`.mypi/service/agent-server-wrapper.py` 预加载 acp_agent → exec patch → `runpy.run_module("openhands.agent_server")`），patch 单一事实源 = `acpHookPatchCode()`（service-manager import src/openhands-client/acp-hook.ts）
+3. **门控规则**：`_LAYOUT_GUARD_PATTERNS` 扩展/替换为「Bash → reject + 白名单 approve」——白名单 = screen_* MCP 工具 + kimi 默认 approve 工具（Read/Grep 等本就不 ask）；`ACP_HOOK_ENABLED` 开关保留。**已实现（plan 35）**：三态决策 `decideAcpHook`——布局保护（reject）→ Bash（reject）→ 白名单（approve）→ 其他（pass）；布局保护 > 白名单（screen_window_move 仍 reject）
 
 **注意（manual 模式副作用）**：manual 下所有非默认工具都 ask——白名单工具（screen_*）也走壳审批（程序化秒批，多一次 ACP 往返，延迟可接受）；kimi 默认 approve 工具（Read/Grep/WebSearch 等）不触发（policy 第 10 条命中）——正常闭环不受影响。
 

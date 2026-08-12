@@ -29,7 +29,7 @@
 - **记忆语义命名（目录即信息的延伸）** — agent/系统的**持久记忆/状态目录**用认知语义命名（`goal_memory`/`archive`/`devlog`），不用泛化"doc"；按域/主体隔离（goal/主 agent/大脑/overseer/**模块**——模块的 `devlog.md` = 模块级过程记忆，见「四种 md 文件的定位」）；有生命周期：创建（空记忆初始化）→ 活跃（闭环读写）→ 封存（提炼分流：高价值 → check/agent.md/SKILL，低价值 → 归档仅追溯）→ 遗忘（做梦机制，未来）。**文档资产（spec/design/plan 契约）不属于记忆体系**，维持各自 check 规范。📖
 - **四种 md 文件的定位（模块自我认知的本体论）** — 模块的四种 md 资产各管一种"主体视角"，不混职责：`README.md` = **外部主体对模块的认知**（暴露面——内部暴露给外部的信息源，如 API/用法；认知面——外部看待内部的信息源，如依赖/架构）；`agent.md` = **内部主体的自我认知**（元认知体系 + 文档作用地图，进模块先读）；`devlog.md` = **内部主体的时间维度记忆**（过程性记忆——这个模块怎么走到现在的：决策记录/坑记录/演进里程碑/未决与 TODO，防重开已否决决策、防重复踩坑；生命周期随模块：创建→活跃→封存，坑记录必须标预防分流去向）；`SKILL`（方法论，可为单文件 `SKILL.md` 或 skills 目录，如 `.agents/skills/`）= **改变外部世界的方法论**（生产实践：怎么做，供执行方加载）。主体视角冲突时（同一内容内外表述不同）按读者拆分，不塞进一份。**来源**：computer-use 模块 2026-08-05 实践（马克思认识论三重实践模型：生产/社会政治/科学实验）——实践出处为旧 mypi 的 `mcp_service/mcp_tools/computer-use/`（参考源 = MYPI_REF），本项目仅继承方法论表述；devlog 为 2026-08-12 补充（过程记忆缺失导致死代码循环，plan 36 后治理）。📖
 - **确定性工程 × Agent 混合驱动** — 系统每个环节二选一且必须明确归属：**不能出错的环节 → 确定性工程**（工程逻辑/代码/规则，必须能指出具体机制——模板/规则匹配/独立模块，可预期可调试可测试）；**动态决策的环节 → Agent**（模糊/上下文相关判断，必须说明为何需要动态决策）。**不允许模糊地带**（不能空说"用确定性方法"或"交给 Agent 智能处理"）。分层而非替代：确定性工程是底座（保下限），Agent 是上层（负责弹性）。本项目落地：确定性信号（content_changed/no_progress/errHits）、工具面白名单、状态机、trace 落盘 + 小脑语义判断、workflow 阶段决策。**来源**：open-code-review 核心设计理念（alibaba/open-code-review README）+ 术语表 `project_develop_docs/specs/project/terminology.md`（"确定性工程/混合驱动"词条）。📖
-- **md 即知识源（子 agent 开发纪律）** — 模块开发默认委托 **new 子 agent**（kimi Agent 工具，zero context——子 agent 看不到主 agent 会话历史），其**领域知识来源 = 模块 `agent.md` + `README.md` + `devlog.md`**（事实契约 + 外部认知 + 过程记忆；任务书只给目标+边界，**不投喂主 agent 的实现认知**——投喂 = fork 效果：知识在主 agent 上下文和子 agent 之间单向流动，从不回流 md，下个 new agent 依旧无知）。**子 agent 产出与现有底座冲突/遗漏（造重复模块/孤立底座）= md 信息不足的直接证据** → 正确动作 = **修 md（知识固化回流）→ 重试子 agent**；主 agent 下场修补仅限决策表例外（深耦合重构，须在 plan 记录理由）。知识纪律由自定义 agent 承载（`.agents/agents/module-dev.md`——kimi 原生 agent 文件，每次委托生效，不依赖主 agent 记得）。**坑**：死代码/重复实现的根源 = 底座未文档化 + 主 agent 投喂掩盖（2026-08-12 死代码审查：approval/guardrail/acp-hook/ToolStateTracker 全套底座实现+测试全绿但零接线，被后续开发遗忘造新）。📖
+- **md 即知识源（子 agent 开发纪律）** — 模块开发默认委托 **new 子 agent**（kimi Agent 工具，zero context——子 agent 看不到主 agent 会话历史），其**领域知识来源 = 模块 `agent.md` + `README.md` + `devlog.md`**（事实契约 + 外部认知 + 过程记忆；任务书只给目标+边界，**不投喂主 agent 的实现认知**——投喂 = fork 效果：知识在主 agent 上下文和子 agent 之间单向流动，从不回流 md，下个 new agent 依旧无知）。**子 agent 产出与现有底座冲突/遗漏（造重复模块/孤立底座）= md 信息不足的直接证据** → 正确动作 = **修 md（知识固化回流）→ 重试子 agent**；主 agent 下场修补仅限决策表例外（深耦合重构，须在 plan 记录理由）。知识纪律由自定义 agent 承载（`.agents/agents/module-dev.md`——kimi 原生 agent 文件，每次委托生效，不依赖主 agent 记得）。**坑**：死代码/重复实现的根源 = 底座未文档化 + 主 agent 投喂掩盖（2026-08-12 死代码审查：approval/guardrail/`acp-hook`（现 approval-gate）/ToolStateTracker 全套底座实现+测试全绿但零接线，被后续开发遗忘造新）。📖
 - **写作话语体系（术语表核心，内嵌高频易错词）** — 与开发者同一套话语体系：**写文档/代码注释用规范用词，不用禁用词**（完整表见 `project_develop_docs/specs/project/terminology.md`，`term-consistency` check 强制）。高频易错核心：
   - 迭代级一轮循环 → `round`（**禁用 `turn`**；存量 `turn_start`/`turn_end` 描述时加注"实指迭代级"）
   - 被管 agent → `小脑`（kimi agent runtime / kimi acp）；壳 → `agent-server`（OpenHands）；大脑 → 主 agent + 用户；`openhands-client` = agent 消费层（**禁用 `managed-agent`/`对接层`/`调度层`**）
@@ -110,6 +110,7 @@
 | `project_develop_docs/specs/project/terminology.md` | **术语表**（受控词表，term-consistency 单一事实源）——写作/审查以规范用词为准，命中禁用词报违规 |
 | `project_develop_docs/specs/project/check.config.json` | **项目规范声明**（check 规则单一事实源：白名单/moduleBoundaries/baseline 等） |
 | `AGENTS.md` | 本文件（项目工作指南 + 结构树） |
+| `.mypi/goal_memory/env.md` | **大脑环境指示**（用户最新指示：三分屏义务 + 环境准备要求——SessionStart hook 每次会话启动重读 → 注入 AGENTS.md「大脑环境指示（hook 维护）」节，plan 35） |
 
 ## 项目结构
 
@@ -126,6 +127,9 @@ my_tiny_agent/
 │   └── skill-solidify/     skill 固化（skill → code）
 ├── .agents/agents/         ← 项目级自定义 agent 文件（kimi 原生发现目录，2026-08-12）
 │   └── module-dev.md       模块开发 agent（md 即知识源：先读模块 agent.md + README，发现底座未文档化 → 报告缺口不造新；承载委托纪律，见 AGENTS.md「md 即知识源」）
+├── .agents/hooks/          ← kimi 原生 hooks（用户级 config.toml 注册，observe-only；workDir 项目检测防污染其他项目）
+│   ├── test-guard/         测试命令管道拦截（PreToolUse：`npm test | tail` 阻断，防实时输出被吞）
+│   └── session-start-env/  环境指示注入（SessionStart：读 `.mypi/goal_memory/env.md` → 幂等更新 AGENTS.md「大脑环境指示（hook 维护）」节——startup/resume 都触发，plan 35 约束 3 三分屏）
 ├── project_develop_docs/   ← 项目文档（从 mypi 迁移 2026-08-08；历史文档路径指向旧实现，标注参考）
 │   ├── README.md            总控入口（子目录职责 + 写入时机）
 │   ├── 复利工程方法论.md   开发哲学
@@ -145,7 +149,7 @@ my_tiny_agent/
 │   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
 │   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
 │   │   └── src/               types / config / runner / checkers / formats
-│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / **e2e-mcp 主 agent 观测工具面 8126（2026-08-12，plan 33——service 托管 + 项目级 .kimi-code/mcp.json 挂载，spec「主 agent 只挂 e2e MCP」落地）** / **brain-link 大脑工具面 8125（2026-08-12，plan 34——约束 1 落地：e2e-mcp env 注入 OH_BRAIN_MCP_CONFIG 大脑挂 brain-link cu_* 工具面 + brain-link env 注入 OH_CEREBELLUM_MCP_CONFIG 小脑挂 screen-tools screen_* 白名单禁 bash）** / agent-server 8000 + **idle-watchdog 空闲回收（2026-08-11，plan 29：轮询 /server_info 超阈值自动回收 agent-server）**；brain-dashboard-server 含 **POST /api/events/{id} 原始事件落盘**（plan 30：观测页转发 agent-server WS 原始事件 → .mypi/traces/events/））
+│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / **e2e-mcp 主 agent 观测工具面 8126（2026-08-12，plan 33——service 托管 + 项目级 .kimi-code/mcp.json 挂载，spec「主 agent 只挂 e2e MCP」落地）** / **brain-link 大脑工具面 8125（2026-08-12，plan 34——约束 1 落地：e2e-mcp env 注入 OH_BRAIN_MCP_CONFIG 大脑挂 brain-link cu_* 工具面 + brain-link env 注入 OH_CEREBELLUM_MCP_CONFIG 小脑挂 screen-tools screen_* 白名单禁 bash）** / agent-server 8000（**approval-gate 门控注入，plan 35——wrapper 先 exec patch（消费层 src/openhands-client/approval-gate.ts 定义）再 runpy 起 openhands.agent_server，Bash reject + 白名单 approve**，APPROVAL_GATE_ENABLED=false 可关）+ **idle-watchdog 空闲回收（2026-08-11，plan 29：轮询 /server_info 超阈值自动回收 agent-server）**；brain-dashboard-server 含 **POST /api/events/{id} 原始事件落盘**（plan 30：观测页转发 agent-server WS 原始事件 → .mypi/traces/events/））
 │   ├── window-facts/       ← Win32 窗口事实源 CLI（ctypes 只读：list/active/self-test，screen 工具服务确定性通道，2026-08-09 移植）
 │   └── trace/              ← trace 消费 CLI（mytiny-trace：ls/show/review/html 回放 .mypi/traces/ span 树——目录分层 conversations/agent_core/events，review 复盘聚合（plan 31），CLI Harness 标准，2026-08-10 移植）
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造；**模块级 md 三件套：`agent.md`（自我认知）+ `README.md`（外部认知）+ `devlog.md`（过程记忆，2026-08-12 起）**）
@@ -159,7 +163,7 @@ my_tiny_agent/
 │   ├── tools/              ToolRegistry + 12 内置工具（state/memory 工具工厂注入句柄）
 │   ├── hooks/              observe-only 事件订阅（仅装配层 import）
 │   ├── memory/             AgentStore（{cwd}/.mypi/agents）+ EngramStore（engram.md）
-│   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport；**brain-dashboard/ 观测页资产（2026-08-11 重定位，service manager 8124 托管**——serve 移除后观测页归本模块））
+│   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport；**brain-dashboard/ 观测页资产（2026-08-11 重定位，service manager 8124 托管**——serve 移除后观测页归本模块）；**approval-gate 门控已接线（2026-08-12，plan 35 约束 3 Bash 门控——service-manager agent-server def 注入，Bash reject + 白名单 approve；曾用名 `acp-hook`）**）
 │   ├── openhands-mcp/      OpenHands 控制面（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植；**service 级 2026-08-10**：--http --port 长驻 HTTP JSON API（POST /api/command，service manager 托管 8130）+ **内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）+ goal_control 工具（主 agent 工具面）= goal 命令封装）
 │   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环；steer 已移入 openhands-mcp 内部托管——2026-08-10 plan 27），不注册——computer-use 未注册拍板，2026-08-09 移植；**e2e-mcp 例外：2026-08-12 plan 33 经项目级 .kimi-code/mcp.json 挂载给主 agent（service 托管 8126，观测工具面）**——cu_*/screen_* 仍不注册；**brain-link 服务托管 8125（2026-08-12 plan 34：约束 1 落地——大脑会话挂 brain-link cu_* 工具面 + 小脑会话挂 screen-tools screen_* 白名单，双会话 MCP 接线闭合）**）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）
@@ -291,3 +295,30 @@ hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
 
 mypi-hooks 是 **observe-only 程序化事件订阅**：内部 hook（含 `handler.mjs`）由宿主 agent 引擎（kimi-code 或 mypi compat 层）订阅 `AgentEvent` 自动执行，AI 不需要手动执行检查。读取本文件时，了解 `.agents/skills/mypi-hooks/` 下各 hook 的声明（`hook.md`）即可；约束 AI 自身行为的规范（推理自检）见 `develop-workflow` skill 的 "AI 输出行为约束" 节。hook 开发规范见 `develop-workflow` skill 的 "Hook 系统规范" 节，系统规格见 `project_develop_docs/specs/modules/hooks.md`（旧 mypi 的代码实现 bridge 作参考源，参考源 = MYPI_REF）。
 
+## 大脑环境指示（hook 维护）
+
+# 大脑环境指示（用户最新指示——SessionStart hook 每次会话启动重读）
+
+> 本文件是用户给大脑的最新指示（用户随时可改）。SessionStart hook 每次会话启动
+> 读取本文件 → 渲染到项目根 AGENTS.md「大脑环境指示（hook 维护）」节 → kimi 检测
+> AGENTS.md 变化自动重载注入 system prompt（startup/resume 都触发）。
+> 注意：节内子标题用 ### 层级（### 不会与节标题 ## 冲突，hook 按 ## 断节）。
+
+### 三分屏义务（必须就位）
+
+三屏可见是用户能看到执行过程的前提（人类观察需要）：
+- 屏 1：kimi 终端（主 agent 用户控制面）
+- 屏 2：brain-dashboard 观测页（:8124）
+- 屏 3：VS Code 操作面（小脑实际操作面——屏 3 不动，防干扰 OCR 感知）
+
+三分屏搭建归大脑 goal 流程：小脑 screen_* 点图标（如左下角 VS Code 图标）启动操作面，
+**无 bash 捷径**（bash 被 agent-server 层物理门控 reject——约束 3 Bash 门控）。
+
+### 环境准备要求
+
+- 大脑闭环第一义务 = 确认 env.md 已注入（system prompt 含「大脑环境指示」节）+ 三分屏就位
+- 主 agent 是观测者，不碰屏幕（观测者纪律）
+
+### 用户优先级占位
+
+- （用户后续指示在此追加——hook 每次会话启动重读，改动即生效）

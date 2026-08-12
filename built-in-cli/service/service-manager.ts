@@ -12,6 +12,11 @@
 //     agent-server（外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，
 //     start 提示不报错）/ idle-watchdog（agent-server 空闲回收，plan 29——随 agent-server
 //     配置附带拉起，无端口无 readyCheck）
+//   - approval-gate 注入（plan 35：约束 3 Bash 门控接线）：agent-server def 构建时同步生成
+//     wrapper + patch 文件（.mypi/service/）——wrapper 先 exec approval-gate patch
+//     （monkey-patch ACPAgent.request_permission 三态门控：布局保护/Bash reject +
+//     白名单 approve）再 runpy 起 openhands.agent_server（等价 `python -m`）；
+//     APPROVAL_GATE_ENABLED=false → 不注入（原样 -m 启动）。
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）。
 //     brain-link 已托管（plan 34，:8125——brain-link.ts 已有 --http --port 入口 + env 读
 //     OH_CEREBELLUM_MCP_CONFIG，本轮接成托管服务，约束 1 落地）
@@ -27,6 +32,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { approvalGatePatchCode } from "../../src/openhands-client/approval-gate.ts";
 import type { CLIHelpResponse, PidFile, ServiceIo, ServiceManagerEnv, ServiceProc } from "./types.ts";
 import { DEFAULT_IDLE_TIMEOUT_SECONDS } from "./idle-watchdog.ts";
 
@@ -47,6 +53,61 @@ export const PORTS = {
   e2eMcp: 8126,
   agentServer: 8000,
 } as const;
+
+// ---- agent-server approval-gate 注入（plan 35：约束 3 Bash 门控接线——agent-server 层）----
+// agent-server 是外部 OpenHands SDK（不搬代码）——approval-gate monkey-patch
+// （src/openhands-client/approval-gate.ts）定义完成但注入零落地（死代码审查确认的孤立底座），
+// 本轮接线：serviceDefs 构建 agent-server def 时同步生成 wrapper + patch 文件
+// （.mypi/service/，不入 git——幂等：内容相同重写无 diff）。wrapper 先 exec patch
+// （monkey-patch ACPAgent.request_permission 三态门控：布局保护/Bash reject +
+// 白名单 approve）再 runpy 起 openhands.agent_server（等价 `python -m openhands.agent_server`，
+// argv 透传）。开关：env APPROVAL_GATE_ENABLED=false → 不注入（原样 -m 启动，壳原生 auto-approve）。
+// 注：built-in-cli 一般保持独立（不 import src/，如 types.ts 的 CLIHelpResponse 本地复制），
+//   此处 import approval-gate 是**有意的例外**——Bash 门控注入是 my_tiny_agent 特有机制
+//   （agent-server 编排器依赖本项目 patch 定义），approval-gate.ts 零业务依赖（纯函数 + 字符串），
+//   无依赖面污染；不复制 patch 模板（单一事实源，防两处漂移）。
+const AGENT_SERVER_WRAPPER_PY = `# agent-server 启动 wrapper（approval-gate 注入——由 my_tiny_agent built-in-cli/service/service-manager.ts 生成）
+# 时序：预加载 openhands.sdk.agent.acp_agent（ACPAgent 类定义）→ exec approval-gate patch
+#   （monkey-patch ACPAgent.request_permission 三态门控：布局保护/Bash reject + 白名单
+#   approve）→ runpy 启动 openhands.agent_server（等价 \`python -m openhands.agent_server\`，
+#   argv 透传）。patch 自身幂等/fail-open——失败记日志不阻断启动（壳原生 auto-approve 兜底）。
+import os
+import runpy
+import sys
+
+# 预加载壳 ACP 处理模块（ACPAgent 类在 patch 执行前已定义——runpy 以 __main__ 重跑
+# agent_server 顶层时该模块已在 sys.modules，不会重复执行）
+try:
+    import openhands.sdk.agent.acp_agent  # noqa: F401
+except Exception as exc:
+    print(f"[approval-gate] 预加载 openhands.sdk.agent.acp_agent 失败（patch 将尝试懒加载）: {exc}", file=sys.stderr)
+
+# exec approval-gate patch（门控规则硬编码在 patch 内，agent-server 进程内裁决）
+_patch_file = os.environ.get("APPROVAL_GATE_PATCH_FILE", "")
+if _patch_file:
+    try:
+        with open(_patch_file, "r", encoding="utf-8") as _f:
+            exec(compile(_f.read(), _patch_file, "exec"))
+    except Exception as exc:
+        print(f"[approval-gate] patch 执行失败（fail-open，壳原生 auto-approve）: {exc}", file=sys.stderr)
+else:
+    print("[approval-gate] APPROVAL_GATE_PATCH_FILE 未设置（fail-open，壳原生 auto-approve）", file=sys.stderr)
+
+# 启动 openhands.agent_server（等价 \`python -m openhands.agent_server\`）
+runpy.run_module("openhands.agent_server", run_name="__main__")
+`;
+
+/** 生成 approval-gate 注入文件（patch + wrapper）——返回路径对；APPROVAL_GATE_ENABLED=false → null（不注入） */
+function buildApprovalGateInjection(projectRoot: string): { wrapperPath: string; patchPath: string } | null {
+  if ((process.env.APPROVAL_GATE_ENABLED ?? "true").trim().toLowerCase() === "false") return null;
+  const dir = join(projectRoot, ".mypi", "service");
+  const wrapperPath = join(dir, "agent-server-wrapper.py");
+  const patchPath = join(dir, "approval-gate.patch.py");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(patchPath, approvalGatePatchCode(), "utf-8");
+  writeFileSync(wrapperPath, AGENT_SERVER_WRAPPER_PY, "utf-8");
+  return { wrapperPath, patchPath };
+}
 
 // ---- 服务定义（单一事实源：端口/命令/参数；io 可注入——readyCheck 的 fetch 用 io.fetch，测试 mock 必需）----
 export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; agentServerCwd?: string }, io: ServiceIo = defaultIo): ServiceProc[] {
@@ -214,11 +275,18 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
   // agent-server：外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）。agentServerPy 未提供时
   // 从 serviceDefs 排除（B1 决策：screen-tools 才是真实消费方，agent-server 缺配置不阻塞 start）。
   if (env.agentServerPy !== undefined && env.agentServerPy.length > 0) {
+    // approval-gate 注入（plan 35：约束 3 Bash 门控接线）：wrapper 先 exec patch 再 runpy 起
+    // openhands.agent_server（等价 `python -m openhands.agent_server`，argv 透传）。
+    // APPROVAL_GATE_ENABLED=false → 不注入（原样 -m 启动，壳原生 auto-approve）。
+    const approvalGate = buildApprovalGateInjection(env.projectRoot);
     defs.push({
       key: "agent-server",
       command: env.agentServerPy,
-      args: ["-m", "openhands.agent_server", "--port", String(PORTS.agentServer)],
+      args: approvalGate
+        ? [approvalGate.wrapperPath, "--port", String(PORTS.agentServer)]
+        : ["-m", "openhands.agent_server", "--port", String(PORTS.agentServer)],
       cwd: env.agentServerCwd,
+      env: approvalGate ? { APPROVAL_GATE_PATCH_FILE: approvalGate.patchPath } : undefined,
       port: PORTS.agentServer,
       readyCheck: async () => {
         try {
@@ -262,7 +330,10 @@ export const defaultIo: ServiceIo = {
 // ---- 孤儿清理（坑 51 兜底）：枚举 commandline 匹配的进程，taskkill /T ----
 // 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
 // http-entry-screen（screen-tools http 常驻）/ openhands-mcp（openhands-mcp 控制面 service）/
-// brain-dashboard-server（观测页静态托管）/ openhands.agent_server（agent-server 模块）/
+// brain-dashboard-server（观测页静态托管）/ openhands.agent_server（agent-server 模块，
+// 未注入 approval-gate 时的 `python -m` 形态）/ agent-server-wrapper（approval-gate 注入后的 wrapper
+// 形态——plan 35：agent-server 以 `python .mypi/service/agent-server-wrapper.py --port 8000`
+// 启动，命令行含 wrapper 路径，原 openhands\.agent_server 指纹不再匹配）/
 // screen-mcp（自研 MCP 引擎）/ idle-watchdog（agent-server 空闲回收 watchdog，plan 29）/
 // e2e-mcp（主 agent 观测工具面，plan 33——新增服务必须同步 ORPHAN_PATTERNS，防占 8126 端口）/
 // brain-link（约束 1 托管，plan 34——大脑驱动小脑工具面，防占 8125 端口）。
@@ -274,7 +345,7 @@ export const defaultIo: ServiceIo = {
 //   防误伤 `rg idle-watchdog` / `git diff idle-watchdog` 等命令行含裸词的无关进程）；
 //   e2e-mcp → e2e-mcp\.ts（同精确化——命令行 `...src/openhands-tools/e2e-mcp.ts --http`，
 //   防误伤 `rg e2e-mcp` / `git diff e2e-mcp` 等含裸词的无关进程）。
-const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "screen-mcp", "idle-watchdog\\.ts", "e2e-mcp\\.ts", "brain-link\\.ts"];
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "agent-server-wrapper\\.py", "screen-mcp", "idle-watchdog\\.ts", "e2e-mcp\\.ts", "brain-link\\.ts"];
 
 export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
   const killed: string[] = [];
@@ -564,7 +635,7 @@ export function buildHelp(baseDir: string): CLIHelpResponse {
   return {
     version: "1.0",
     cli: "service",
-    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + e2e-mcp http 8126 + brain-link http 8125 + agent-server 8000 + idle-watchdog 空闲回收）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
+    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + e2e-mcp http 8126 + brain-link http 8125 + agent-server 8000（approval-gate 门控注入，Bash reject + 白名单 approve） + idle-watchdog 空闲回收）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
     base_dir: baseDir,
     commands: [
       { name: "help", description: "显示命令表（help --json 契约）", params: { type: "object", properties: {}, required: [] } },

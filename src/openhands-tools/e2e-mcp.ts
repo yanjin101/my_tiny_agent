@@ -3,7 +3,9 @@
 // 移植自参考源 openhand_service/tools/e2e-mcp.ts（参考源 = MYPI_REF），适配：
 //   - BRAIN_STATE_DIR / auditsDir 硬编码参考源 mcp_service 布局 → ENV 注入（no-user-path）
 //   - SKILL.md 模板（参考源读 computer-use 模块外部资产）→ **内联泛化模板常量**
-//     （去掉 computer-use 专属机制：三分屏/screen_perceive/观测面板；保留通用闭环协议）
+//     （去掉 computer-use 专属机制：screen_perceive/观测面板；保留通用闭环协议——
+//     plan 35 约束 3 加回「环境准备（三分屏）」段：大脑闭环第一义务 = 确认 env.md
+//     已注入 + 三分屏就位（小脑 screen_* 点图标，无 bash 捷径——Bash 门控））
 //   - 消除模块级 `let brainClient` 反模式（参考源自标"反模式边缘"）→ per-session keyed Map
 // 形态：http 长驻 MCP（:8126，service 管理）——主 agent 只挂本 MCP（约束工具面：
 //   看不到 cu_*/screen_*），e2e 工具内部封装官方 goal 端点（薄封装）+ 壳结论 +
@@ -56,6 +58,9 @@ function createBrainClient(workDir: string): OpenHandsClient {
 // goal 指令模板（内联泛化——参考源读 computer-use SKILL.md 外部资产，本项目无此资产；
 //   保留通用闭环协议骨架：执行→观察→沉淀→迭代，去 computer-use 专属机制：
 //   三分屏观测面/screen_perceive/观测面板/mermaid 报错检测。占位符替换逻辑同参考源）
+// 注意（约束 3，plan 35）：环境准备（三分屏）段在 plan 33 内联泛化时被裁剪，
+//   本轮**加回**——大脑闭环第一义务 = 确认 env.md 已注入 + 三分屏就位
+//   （小脑 screen_* 点图标，无 bash 捷径——bash 被 agent-server 层物理门控）。
 // ---------------------------------------------------------------------------
 const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后台小脑执行 workflow，完成【执行→观察→沉淀→迭代】闭环，直到验收标准达成或确证无法达成。
 
@@ -67,6 +72,15 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
 - 状态位置（**无状态大脑机制**：只读写本 goal 状态，不读全局坑库）：坑记录
   \`goal_memory/<goal 主题>/pitfalls.md\`；复盘审计
   \`goal_memory/audits/postmortem-<YYYY-MM-DD>-<主题>.md\`
+
+【环境准备（第一义务，先于闭环流程）】
+- 确认 env.md 已注入：system prompt 含「大脑环境指示（hook 维护）」节——SessionStart
+  hook 自动（环境文件 .mypi/goal_memory/env.md，每次会话启动重读写入 AGENTS.md）
+- 三分屏就位：屏 1 kimi 终端（主 agent 用户控制面）/ 屏 2 brain-dashboard 观测页
+  （8124）/ 屏 3 VS Code 操作面（小脑实际操作面——屏 3 不动，防干扰 OCR 感知）
+- 三分屏搭建走**小脑 screen_* 点图标**（如左下角 VS Code 图标启动操作面）——
+  **无 bash 捷径**（bash 被 agent-server 层物理门控 reject——约束 3 Bash 门控）
+- 主 agent 是观测者不碰屏幕（观测者纪律）
 
 【闭环流程（必须按序执行）】
 1. start：① **收集任务前置知识**——读任务对象（目标文档结构/章节分布/背景）、领域机制、工具语义全集，建立任务模型（不剧透验收答案）；② 读坑记录/审计（加载大脑外化状态）；③ 读 workflow 版本块（当前 vN + 变更历史）确认跑的是哪版；读验收标准

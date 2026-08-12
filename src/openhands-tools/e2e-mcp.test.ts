@@ -76,6 +76,17 @@ export async function run() {
     assert.ok(mock.lastGoalObjective.includes("闭环流程"), "objective 含闭环协议（内联模板）");
   });
 
+  test("e2e_spawn objective 含「环境准备（三分屏）」段（约束 3：大脑闭环第一义务）", async () => {
+    const mock = makeMockClient();
+    setClientFactory(mock.factory);
+    await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
+    assert.ok(mock.lastGoalObjective.includes("三分屏"), "objective 含三分屏字样（约束 3 模板断言）");
+    assert.ok(mock.lastGoalObjective.includes("环境准备（第一义务"), "objective 含环境准备段（第一义务）");
+    assert.ok(mock.lastGoalObjective.includes("env.md"), "objective 提及 env.md（hook 注入通道）");
+    assert.ok(mock.lastGoalObjective.includes("screen_* 点图标"), "objective 指明小脑 screen_* 点图标（无 bash 捷径）");
+    assert.ok(mock.lastGoalObjective.includes("闭环流程"), "环境准备段不破坏闭环协议（闭环流程字样保留）");
+  });
+
   test("e2e_spawn 默认 workDir = 项目根；显式 workDir 覆盖", async () => {
     const mock = makeMockClient();
     setClientFactory(mock.factory);

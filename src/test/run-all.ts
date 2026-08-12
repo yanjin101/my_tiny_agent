@@ -49,7 +49,7 @@ async function runAll() {
     await runOnly("openhands-client", "../openhands-client/openhands-client.test.ts", "run");
     await runOnly("transport-openhands", "../openhands-client/transport-openhands.test.ts", "run");
     await runOnly("tool-state-tracker", "../openhands-client/tool-state-tracker.test.ts", "run");
-    await runOnly("acp-hook", "../openhands-client/acp-hook.test.ts", "run");
+    await runOnly("approval-gate", "../openhands-client/approval-gate.test.ts", "run");
     await runOnly("trace-recorder", "../openhands-client/trace-recorder.test.ts", "run");
     await runOnly("run-subagent", "../openhands-client/run-subagent.test.ts", "run");
     await runOnly("openhands-mcp", "../openhands-mcp/openhands-mcp.test.ts", "run");
@@ -61,6 +61,7 @@ async function runAll() {
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
+    await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
     // 命中即停（不跑全量段）；未命中 → exitCode 1 + 自然退出（不强制 exit）
@@ -114,8 +115,8 @@ async function runAll() {
   await openhandsTransportTest.run();
   const toolStateTrackerTest = await import("../openhands-client/tool-state-tracker.test.ts");
   await toolStateTrackerTest.run();
-  const acpHookTest = await import("../openhands-client/acp-hook.test.ts");
-  await acpHookTest.run();
+  const approvalGateTest = await import("../openhands-client/approval-gate.test.ts");
+  await approvalGateTest.run();
   const traceRecorderTest = await import("../openhands-client/trace-recorder.test.ts");
   await traceRecorderTest.run();
   const runSubagentTest = await import("../openhands-client/run-subagent.test.ts");
@@ -152,6 +153,10 @@ async function runAll() {
   // screen-tools 消费层测试（08 移植）
   const screenToolsTest = await import("../screen-tools/screen-tools.test.ts");
   await screenToolsTest.run();
+
+  // session-start-env hook 测试（plan 35 约束 3 三分屏环境准备——env.md → AGENTS.md 专属节）
+  const sessionStartEnvTest = await import("../../.agents/hooks/session-start-env/handler.test.ts");
+  await sessionStartEnvTest.run();
 
   // service 进程管理测试（09 移植，built-in-cli/service）
   const serviceTest = await import("../../built-in-cli/service/service.test.ts");

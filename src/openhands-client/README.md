@@ -24,7 +24,7 @@ src/openhands-client/
 ├── events.ts             ← EventBus（engine.* + Signal 双通道，订阅者异常隔离）
 ├── approval.ts           ← ⚠️ 已归档（plan 36）（plan 36 死代码处置：ApprovalPolicy 零生产消费方——代码移 project_develop_docs/archive/2026-08-12-dead-code/，见"guardrail 布局保护审批"节历史结论）
 ├── guardrail.ts          ← ⚠️ 已归档（plan 36）（plan 36 死代码处置：GuardrailAnalyzer 无消费方构造 llm 注入——代码移 archive/2026-08-12-dead-code/，与 approval.ts 同为审批链组件）
-├── acp-hook.ts           ← ⚠️ 未接线（死代码审查：acpHookPatchCode monkey-patch 指令定义完成+测试全绿，**注入零落地**——agent-server 启动处无 exec；约束 3 Bash 门控接线目标）
+├── approval-gate.ts       ← ✅ 已接线（plan 35 约束 3 Bash 门控：approvalGatePatchCode 三态门控 monkey-patch——布局保护/Bash reject + 白名单 approve；service-manager agent-server def 生成 wrapper + patch 注入落地，注入零落地问题已解决）
 ├── shell-guardrail.ts    ← ⚠️ 已归档 2026-08-09（ACP 形态不消费壳确认链，无消费方）——代码移 project_develop_docs/archive/shell-guardrail-2026-08-09/，见"壳侧约束下发"节
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
 ├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
@@ -37,20 +37,20 @@ src/openhands-client/
 
 ## 核心 API
 
-- `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）。**审批现状（审查）**：`ToolStateTrackerOptions.allowPrefixes` 审批入口**无消费方**（ToolStateTracker 未实例化）——当前审批实际走壳 auto-approve + openhands-mcp `confirm` 人工确认命令面；agent-server 层门控（acp-hook 注入）待约束 3 接线
+- `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）。**审批现状（审查）**：`ToolStateTrackerOptions.allowPrefixes` 审批入口**无消费方**（ToolStateTracker 未实例化）——壳侧审批实际走 agent-server approval-gate 门控（**已接线，约束 3/plan 35**：Bash reject + 白名单 approve）+ openhands-mcp `confirm` 人工确认命令面
 - `OpenHandsClient` —— `run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status` + `goalStart/Stop/Resume/list/result` + `escalate/notifyStuck`（消费方判定后驱动状态转换）+ `onEngine/onSignal`
 - `OpenHandsClient.sessionOps` —— 会话直通（`newSession/sendMessage/events/finalResponse/status`，不经状态机、操作任意会话；judge 工具面等消费方业务用，plan 20）
 - `runSubagent(sessionOps, {sessionId?, task, timeoutMs?, cwd?})` —— **通用 subagent 调用骨架**（plan 22 subagent-bridge）：无 sessionId → newSession（spawn）/ 有 → 复用（resume）→ sendMessage 注入任务书 → 轮询 status 到 finished（有界超时；终态非 finished 提前抛 `ERR_SUBAGENT_BRIDGE_SESSION_ERROR`；白名单内探测 finalResponse 非空且 ≠ prevOutput 即视为完成——🟡-2 防陈旧：复用路径 sendMessage 前记录 prevOutput，探测相等继续轮询，宁等不返回上次结论）→ finalResponse 读输出 → `{output, sessionId}`。**判定语义（verdict/提醒）留在各消费方**——judge 命令 = 验证配置（**验证裁决**：错误映射回 ERR_JUDGE_*）；serve steer 监督端点 = 监督配置（**监督纠偏**——plan 25 从 judge 命名解耦：judge = 验证裁决 / steer = 监督纠偏，runSubagent 骨架通用，两角色共用）。错误码 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT——TRANSPORT 为轮询中途 status()/finalResponse() 传输错误统一归类，2026-08-10 对抗式审查 💭-9 处置）
 - `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— ⚠️ 未接线（审查：实现+测试完整，**无生产实例化**——消费方判定层（no_progress→STUCK / escalate / 审批）待接线；goal 监督原语候选）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
 - `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— ⚠️ 已归档（plan 36）（guardrail LLM 布局保护审批器，plan 36 死代码处置——代码移 archive/2026-08-12-dead-code/，见下节历史结论）
-- `guardrailDecision` / `acpHookPatchCode` / `LAYOUT_GUARD_PATTERNS` —— ACP 审批 hook（壳 request_permission 注入 guardrail 判定，见"acp-hook"节）
+- `guardrailDecision` / `decideApprovalGate` / `approvalGatePatchCode` / `LAYOUT_GUARD_PATTERNS` / `BASH_TOOL_NAMES` / `APPROVAL_GATE_ALLOW_PREFIXES` —— 壳侧审批门控（openhands-client 审批决策：替换壳 request_permission 回调注入三态门控判定，见"approval-gate"节）
 - `configureShellGuardrail` / `buildShellGuardrailConfig` —— ⚠️ 已归档 2026-08-09（代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`，见"壳侧约束下发"节——仅文档结论保留）
 - `ITransport` —— 可插拔后端（InMemory 骨架 / OpenHandsTransport 真实壳，App 级复用）
 
 ## guardrail 布局保护审批（self-discipline）
 
-> **⚠️ 已归档（plan 36）（plan 36 死代码处置）**：本节描述的机制（guardrail LLM 审大脑动作 + escalate 审批）设计完整但**从未接入任何执行链**——无消费方构造 `GuardrailAnalyzer`/`llm` 注入，零生产消费方。代码（`guardrail.ts` + `approval.ts` + 对应测试）已移 `project_develop_docs/archive/2026-08-12-dead-code/`。本节约为**设计结论**保留作参考（接线目标若未来落地 = acp-hook 注入（agent-server 层 request_permission 决策）或 ToolStateTracker 接线，需从 archive 取回代码）。当前壳实际 auto-approve 全放行。
+> **⚠️ 已归档（plan 36）（plan 36 死代码处置）**：本节描述的机制（guardrail LLM 审大脑动作 + escalate 审批）设计完整但**从未接入任何执行链**——无消费方构造 `GuardrailAnalyzer`/`llm` 注入，零生产消费方。代码（`guardrail.ts` + `approval.ts` + 对应测试）已移 `project_develop_docs/archive/2026-08-12-dead-code/`。本节约为**设计结论**保留作参考（接线目标若未来落地 = approval-gate 注入（agent-server 层 request_permission 决策）或 ToolStateTracker 接线，需从 archive 取回代码）。当前壳审批 = **agent-server 注入 approval-gate 三态门控**（约束 3/plan 35 已接线：布局保护/Bash reject + 白名单 approve——布局保护命中即拒绝，非 LLM 审但保留布局保护语义；壳原生 auto-approve 仅存在于 `APPROVAL_GATE_ENABLED=false` 时）。
 
 **定位**：端到端 goal 闭环中，大脑（执行者）调用 screen 窗口工具可能破坏主 agent 摆好的三分屏布局。约束目标 = "self-discipline"——**guardrail LLM（独立裁判，非主 agent、非 actor 自评）**审大脑每个动作（含动作历史窗口上下文），越界动作 escalate 审批、正常动作 LOW 放行，主 agent 只观测（e2e-supervision 纪律）。移植自参考源 `ToolShieldLLMSecurityAnalyzer` 模式（参考源 = MYPI_REF）。
 
@@ -80,9 +80,9 @@ const decision = await policy.decide("screen_window_move", {
 
 详细设计：spec `project_develop_docs/specs/modules/self-discipline.md` / design `project_develop_docs/designs/self-discipline.md` / plan `project_develop_docs/plans/11-self-discipline.md`
 
-## acp-hook（ACP 审批 hook——壳 request_permission 注入 guardrail 判定）
+## approval-gate（壳侧审批门控——openhands-client 审批决策，替换壳 request_permission 回调）
 
-**定位**：约束大脑（kimi ACP 子进程）的 built-in 工具（bash/read）。shell-guardrail（已归档）对 ACP 形态零效果（built-in 在子进程内执行，壳确认链拦不住）——正确的 hook 注入点 = **壳 `ACPAgent.request_permission` 回调（acp_agent.py:1410，决策端，当前 auto-approve）**。本模块把它替换为 guardrail 判定：**布局保护命中 → reject；正常 → 调原方法放行**。hook 语义 = **每次工具执行前程序化判定**（确定性规则，非主 agent/LLM 自觉，参考源 = MYPI_REF）。
+**定位**：约束大脑/小脑（kimi ACP 子进程）的 built-in 工具（bash/read）。shell-guardrail（已归档）对 ACP 形态零效果（built-in 在子进程内执行，壳确认链拦不住）——正确的门控注入点 = **壳 `_OpenHandsACPBridge.request_permission` 回调（acp_agent.py:1410，决策端，当前 auto-approve；ACP client SDK `acp/client/router.py` 把 `session/request_permission` 消息自动路由到该方法）**。本模块定义三态门控判定（plan 35 约束 3 Bash 门控）：**布局保护命中 → reject；Bash 工具 → reject（物理禁脚本捷径）；白名单（screen_* MCP 工具等）→ approve 秒批；其他 → 调原方法放行**。门控语义 = **每次工具执行前程序化判定**（确定性规则，非主 agent/LLM 自觉，参考源 = MYPI_REF）。
 
 **ACP 消息流（实现原理——门控裁决在 agent-server 进程内，不经 ACP 传递规则）**：
 
@@ -90,37 +90,44 @@ const decision = await policy.decide("screen_window_move", {
 被管会话（kimi acp 子进程）                  agent-server 进程（壳）
   ① 想调 Bash → 内部权限门（manual → FallbackAsk）判定需审批
   ② 发 request_permission ──ACP 消息（stdio JSON-RPC）──▶ ③ ACP client 收到
-                                                         ④ 调 ACPAgent.request_permission()
-                                                            ▲ 被 acp-hook monkey-patch 替换
+                                                         ④ 调 _OpenHandsACPBridge.request_permission()
+                                                            ▲ 被 approval-gate monkey-patch 替换
                                                             └─ 进程内直接裁决（正则匹配 tool_call）：
                                                                Bash → DeniedOutcome(cancelled) 拒绝
-                                                               白名单 → 调原方法放行
+                                                               白名单（screen_*）→ SelectedOutcome(selected) 秒批
+                                                               其他 → 调原方法放行
   ⑥ 收到拒绝，Bash 不执行 ◀──ACP 响应──────────────────── ⑤ 返回裁决结果
 ```
 
 **三层拆解（关键）**：
 - **触发上报 = ACP**：kimi 权限门判定需审批 → 经 ACP 协议发 `request_permission` 消息给 agent-server（这是审批协议的天然通道，kimi 的工具上报必须走）
-- **门控裁决 = agent-server 进程内（不经过 ACP）**：`ACPAgent.request_permission` 回调被 acp-hook **运行时替换**（monkey-patch），进程内直接正则裁决——门控规则硬编码在注入的 patch 代码里，**不经协议传递、无第三个服务参与**
-- **结果回传 = ACP**：裁决结果（`DeniedOutcome(cancelled)` / 放行）作为 ACP 响应传回 kimi → kimi 执行/不执行
+- **门控裁决 = agent-server 进程内（不经过 ACP）**：`_OpenHandsACPBridge.request_permission` 回调被 approval-gate **运行时替换**（monkey-patch），进程内直接裁决——门控规则硬编码在注入的 patch 代码里，**不经协议传递、无第三个服务参与**
+- **结果回传 = ACP**：裁决结果（`DeniedOutcome(cancelled)` / `SelectedOutcome(selected)` / 放行）作为 ACP 响应传回 kimi → kimi 执行/不执行
 
-**结论**：门控对 kimi 是**透明的、不可绕过的**（kimi 只发请求收响应，不知道门控规则存在）；门控逻辑 100% 在 agent-server 进程内（acp-hook patch 的回调），ACP 仅承担"触发上报 + 结果回传"。
+**结论**：门控对 kimi 是**透明的、不可绕过的**（kimi 只发请求收响应，不知道门控规则存在）；门控逻辑 100% 在 agent-server 进程内（approval-gate patch 的回调），ACP 仅承担"触发上报 + 结果回传"。
 
 **机制**：
 - `guardrailDecision(toolCall, layoutPatterns?)` —— 纯函数：tool 名 + args 拼接后逐一匹配布局保护正则，命中返回 `${desc}（${id}）`（reject 理由），未命中返回 `null`（放行）；正则编译失败跳过（不抛）；大小写敏感（对齐归档——`SetWindowPos`/`MoveWindow` 是精确 API 名）
+- `decideApprovalGate(toolCall, opts?)` —— **三态门控决策（plan 35 核心）**：判定顺序 = 布局保护（reject）→ Bash 工具名（reject）→ 白名单前缀（approve）→ 其他（pass）；tool 名大小写不敏感；**布局保护 > 白名单**（screen_window_move 虽属 screen_* 仍被布局保护 reject——三分屏是主 agent 摆好的，不许动）
 - `LAYOUT_GUARD_PATTERNS` —— 布局保护模式 4 条（复用归档 shell-guardrail：`screen_window_move` / `screen_layout_windows` / `SetWindowPos|MoveWindow` / `brain-dashboard`）
-- `acpHookPatchCode(opts?)` —— **monkey-patch 指令字符串**（Python 代码，纯定义不注入运行时）：`exec` 该字符串 → 替换 `ACPAgent.request_permission`（签名 `self/options/session_id/tool_call/**kwargs` 对齐壳）；命中 → 返回 `RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))`（**ACP 协议 outcome ∈ {selected, cancelled}，无 rejected**——09 审查 🔴-1；从 acp.schema 导入，壳类型导入失败 → dict 兜底）；否则 `await _orig(...)`。**可开关**：env `ACP_HOOK_ENABLED`（默认 true；false = 恢复壳原生 auto-approve）。**幂等**（`_acp_hook_patched` 标记防重复叠加）；patch/判定失败记日志不阻断（hook bug 不误伤正常工具）
+- `BASH_TOOL_NAMES` —— Bash 工具名（默认 `["bash"]`，门控目标）；`APPROVAL_GATE_ALLOW_PREFIXES` —— 白名单前缀（默认 `["screen_"]`，小脑正常屏幕操作秒批）
+- `approvalGatePatchCode(opts?)` —— **monkey-patch 指令字符串**（Python 代码，纯定义不注入运行时）：`exec` 该字符串 → 替换 `_OpenHandsACPBridge.request_permission`（签名 `self/options/session_id/tool_call/**kwargs` 对齐壳）；三态裁决：命中 reject → `RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))`，白名单 approve → `SelectedOutcome(outcome="selected")`（**ACP 协议 outcome ∈ {selected, cancelled}，无 rejected**——09 审查 🔴-1；从 acp.schema 导入，壳类型导入失败 → dict 兜底）；否则 `await _orig(...)`。**可开关**：env `APPROVAL_GATE_ENABLED`（默认 true；false = 恢复壳原生 auto-approve）。**幂等**（`_approval_gate_patched` 标记防重复叠加）；patch/判定失败记日志不阻断（门控 bug 不误伤正常工具）
 
-**patch 注入说明**（后续端到端步骤，本模块不注入）：agent-server 启动处（`__main__.py` 或 api.py create_app 前）`exec(acpHookPatchCode())` 或写入文件后 import。不改 openhands-sdk 源码（monkey-patch 运行时覆盖）。
+**注入落地（plan 35 约束 3 已接线）**：service-manager 的 agent-server def 构建时同步生成 wrapper + patch 文件（`.mypi/service/agent-server-wrapper.py` + `approval-gate.patch.py`）——wrapper 先预加载 `openhands.sdk.agent.acp_agent`（ACPAgent 类定义）→ `exec` patch（三态门控立即生效）→ `runpy.run_module("openhands.agent_server", run_name="__main__")` 启动（等价 `python -m openhands.agent_server`，argv 透传）。`APPROVAL_GATE_ENABLED=false` → 不注入（原样 `-m` 启动）。不改 openhands-sdk 源码（monkey-patch 运行时覆盖）。
 
 ```typescript
-import { guardrailDecision, acpHookPatchCode } from "./acp-hook.ts";
+import { decideApprovalGate, approvalGatePatchCode } from "./approval-gate.ts";
 
-guardrailDecision({ tool: "screen_window_move" });
-// → "移动窗口（布局破坏）（layout-move）"（命中 → reject）
-guardrailDecision({ tool: "bash", args: "echo hello" });
-// → null（正常 → 放行）
+decideApprovalGate({ tool: "screen_window_move" });
+// → { action: "reject", reason: "移动窗口（布局破坏）（layout-move）" }（布局保护 > 白名单）
+decideApprovalGate({ tool: "bash", args: "echo hello" });
+// → { action: "reject", reason: "…（bash-gate）" }（Bash 门控——物理禁脚本捷径）
+decideApprovalGate({ tool: "screen_perceive", args: "target=screen" });
+// → { action: "approve" }（白名单秒批）
+decideApprovalGate({ tool: "read", args: "src/index.ts" });
+// → { action: "pass" }（kimi 默认 approve 工具，本就不 ask）
 
-acpHookPatchCode(); // Python monkey-patch 代码字符串（给 agent-server 启动注入）
+approvalGatePatchCode(); // Python monkey-patch 代码字符串（service-manager agent-server def 注入落地）
 ```
 
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）

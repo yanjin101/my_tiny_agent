@@ -337,13 +337,52 @@ export async function run() {
       assert.equal(agent?.command, "python");
       assert.equal(agent?.cwd, tmp);
       assert.equal(agent?.port, 8000);
-      assert.deepEqual(agent?.args, ["-m", "openhands.agent_server", "--port", "8000"]);
+      // approval-gate 注入（plan 35：约束 3 Bash 门控接线——wrapper 先 exec patch 再 runpy 起模块）
+      const wrapperPath = join(tmp, ".mypi", "service", "agent-server-wrapper.py");
+      const patchPath = join(tmp, ".mypi", "service", "approval-gate.patch.py");
+      assert.ok(agent?.args[0]?.includes("agent-server-wrapper.py"), `wrapper 启动（实测 ${agent?.args[0]}）`);
+      assert.deepEqual(agent?.args.slice(1), ["--port", "8000"], "透传 --port 8000（等价原 -m 启动）");
+      assert.equal(agent?.env?.APPROVAL_GATE_PATCH_FILE, patchPath, "env 指向 patch 文件（wrapper 读它 exec）");
+      // 生成文件（.mypi/service/，不入 git——幂等重写）
+      assert.ok(existsSync(wrapperPath), "wrapper 文件生成（agent-server-wrapper.py）");
+      assert.ok(existsSync(patchPath), "patch 文件生成（approval-gate.patch.py）");
+      const wrapper = readFileSync(wrapperPath, "utf-8");
+      assert.ok(wrapper.includes("runpy.run_module(\"openhands.agent_server\", run_name=\"__main__\")"), "wrapper 用 runpy 启动 openhands.agent_server（等价 python -m）");
+      assert.ok(wrapper.includes("exec(compile(_f.read(), _patch_file, \"exec\"))"), "wrapper exec patch");
+      assert.ok(wrapper.includes("APPROVAL_GATE_PATCH_FILE"), "wrapper 读 env patch 路径");
+      const patch = readFileSync(patchPath, "utf-8");
+      assert.ok(patch.includes("bash-gate"), "patch 含 Bash 门控规则（约束 3）");
+      assert.ok(patch.includes('"screen_"'), "patch 含白名单前缀");
+      assert.ok(patch.includes("SelectedOutcome(outcome=\"selected\")"), "patch 含 approve 响应");
+      // 门控规则 = 单一事实源（approvalGatePatchCode 生成，非 service 内嵌复制）
+      assert.ok(patch.includes("由 my_tiny_agent src/openhands-client/approval-gate.ts 生成"), "patch 来自 approval-gate.ts（单一事实源）");
       // pit 78 预防：agent-server 配置 → openhands-mcp 注入 OPENHANDS_BASE_URL（连真实壳，防 InMemory 假会话）
       assert.equal(
         defs2.find((d) => d.key === "openhands-mcp")?.env?.OPENHANDS_BASE_URL,
         "http://127.0.0.1:8000",
         "agent-server 配置 → OPENHANDS_BASE_URL 注入真实壳",
       );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("serviceDefs：APPROVAL_GATE_ENABLED=false → agent-server 不注入（原样 python -m openhands.agent_server）", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const prev = process.env.APPROVAL_GATE_ENABLED;
+      process.env.APPROVAL_GATE_ENABLED = "false";
+      try {
+        const defs = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
+        const agent = defs.find((d) => d.key === "agent-server");
+        assert.deepEqual(agent?.args, ["-m", "openhands.agent_server", "--port", "8000"], "不注入 → 原样 -m 启动（壳原生 auto-approve）");
+        assert.equal(agent?.env?.APPROVAL_GATE_PATCH_FILE, undefined, "无 patch env");
+        assert.ok(!existsSync(join(tmp, ".mypi", "service", "agent-server-wrapper.py")), "不生成 wrapper 文件");
+        assert.ok(!existsSync(join(tmp, ".mypi", "service", "approval-gate.patch.py")), "不生成 patch 文件");
+      } finally {
+        if (prev === undefined) delete process.env.APPROVAL_GATE_ENABLED;
+        else process.env.APPROVAL_GATE_ENABLED = prev;
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

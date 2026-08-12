@@ -3,7 +3,7 @@
 > 创建日期: 2026-08-09 19:40
 > 场景: 用户拍板"开始做acp适配的hook"（2026-08-09）——约束 kimi ACP 会话 built-in 工具。机制确认：kimi 权限门 manual → fallback-ask → ACP request_permission → 壳回调（决策端，auto-approve）。hook = monkey-patch 壳回调为 guardrail 判定（布局保护命中 → reject）。
 > 状态：已完成（2026-08-09 实施 + 对抗式审查 agent-37/38 处置（2🔴+3🟡+8🟡，含 shell-guardrail 归档）；审查报告落盘 audits/2026-08-09-acp-hook-review.md）
-> 关联 spec: `project_develop_docs/specs/modules/acp-hook.md`
+> 关联 spec: `project_develop_docs/specs/modules/approval-gate.md`（模块 2026-08-12 由 acp-hook 改名 approval-gate）
 > 关联 design: `project_develop_docs/designs/acp-hook.md`
 > Blocked by: 12-shell-self-discipline（已完成）——其调研结论（ACP 形态不消费壳确认链 → hook 走壳回调）+ 布局保护模式复用自其归档；研究报告 2026-08-09-1923-kimi-permission-modes（已完成，补充背景）
 

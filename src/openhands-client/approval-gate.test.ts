@@ -1,18 +1,25 @@
 // =============================================================================
-// 测试：acp-hook（ACP 审批 hook——壳 request_permission 注入 guardrail 判定）
+// 测试：approval-gate（壳侧审批门控——_OpenHandsACPBridge.request_permission 注入门控判定）
 // 覆盖（plan 验收标准）：
 //   1 guardrailDecision 纯函数：布局模式命中（screen_window_move / SetWindowPos
 //     / 观测面板 → reject 理由含 desc+id）/ 正常工具（bash echo/read → null 放行）
 //     / 边界（正则编译失败跳过、大小写敏感决策、args 缺省、自定义模式注入）
-//   2 acpHookPatchCode：monkey-patch 关键段（ACPAgent/request_permission/reject
-//     逻辑/ACP_HOOK_ENABLED 开关）/ 幂等标记 / enabled=false no-op / 自定义模式
+//   2 approvalGatePatchCode：monkey-patch 关键段（ACPAgent/request_permission/reject
+//     逻辑/APPROVAL_GATE_ENABLED 开关）/ 幂等标记 / enabled=false no-op / 自定义模式
 //     / 生成代码无盘符硬编码
 // 测试格式：{name, fn} 数组 + 末尾 for await 串行（本项目模式，参考 ocr.test.ts）
 // =============================================================================
 
 import { strict as assert } from "node:assert";
 
-import { LAYOUT_GUARD_PATTERNS, acpHookPatchCode, guardrailDecision } from "./acp-hook.ts";
+import {
+  APPROVAL_GATE_ALLOW_PREFIXES,
+  BASH_TOOL_NAMES,
+  LAYOUT_GUARD_PATTERNS,
+  approvalGatePatchCode,
+  decideApprovalGate,
+  guardrailDecision,
+} from "./approval-gate.ts";
 
 export async function run() {
   let passed = 0;
@@ -113,23 +120,104 @@ export async function run() {
     assert.equal(guardrailDecision({ tool: "bash", args: "echo ok" }, custom), null);
   });
 
-  // ---- acpHookPatchCode：monkey-patch 关键段 ----
-  test("acpHookPatchCode：包含 monkey-patch 关键段（ACPAgent/request_permission/reject/开关）", () => {
-    const code = acpHookPatchCode();
-    assert.ok(code.includes("ACPAgent"), "含 ACPAgent");
+  // ---- decideApprovalGate（约束 3 Bash 门控三态：布局 reject / Bash reject / 白名单 approve / 其他 pass）----
+  test("decideApprovalGate：Bash → reject（bash-gate，物理禁脚本捷径）", () => {
+    const d = decideApprovalGate({ tool: "bash", args: "echo hello" });
+    assert.equal(d.action, "reject");
+    if (d.action === "reject") assert.ok(d.reason.includes("bash-gate"), `理由含门控标识（${d.reason}）`);
+  });
+
+  test("decideApprovalGate：Bash 大小写不敏感（tool 名归一防御）", () => {
+    assert.equal(decideApprovalGate({ tool: "Bash" }).action, "reject");
+    assert.equal(decideApprovalGate({ tool: "BASH" }).action, "reject");
+  });
+
+  test("decideApprovalGate：bash 无 args（纯工具名）→ 仍 reject", () => {
+    assert.equal(decideApprovalGate({ tool: "bash" }).action, "reject");
+  });
+
+  test("decideApprovalGate：白名单 screen_* → approve（程序化秒批）", () => {
+    assert.equal(decideApprovalGate({ tool: "screen_perceive", args: "target=screen" }).action, "approve");
+    assert.equal(decideApprovalGate({ tool: "screen_click", args: "x=10 y=20" }).action, "approve");
+    assert.equal(decideApprovalGate({ tool: "screen_type" }).action, "approve");
+  });
+
+  test("decideApprovalGate：布局保护 > 白名单——screen_window_move 虽属 screen_* 仍 reject", () => {
+    const d = decideApprovalGate({ tool: "screen_window_move", args: "window_id=3" });
+    assert.equal(d.action, "reject");
+    if (d.action === "reject") assert.equal(d.reason, "移动窗口（布局破坏）（layout-move）");
+  });
+
+  test("decideApprovalGate：bash 参数含布局 API → 布局保护优先（layout-win32 而非 bash-gate）", () => {
+    const d = decideApprovalGate({ tool: "bash", args: 'powershell -Command "SetWindowPos(hwnd,0,0)"' });
+    assert.equal(d.action, "reject");
+    if (d.action === "reject") assert.equal(d.reason, "窗口移动 API（布局破坏）（layout-win32）");
+  });
+
+  test("decideApprovalGate：kimi 默认 approve 工具（read/grep/web_search）→ pass（本就不 ask，调原方法）", () => {
+    assert.equal(decideApprovalGate({ tool: "read", args: "src/index.ts" }).action, "pass");
+    assert.equal(decideApprovalGate({ tool: "grep", args: "foo" }).action, "pass");
+    assert.equal(decideApprovalGate({ tool: "web_search" }).action, "pass");
+  });
+
+  test("decideApprovalGate：自定义 bashToolNames / allowPrefixes / layoutPatterns 注入", () => {
+    // 自定义 Bash 工具名（含命名空间形态 bash:bash）
+    assert.equal(decideApprovalGate({ tool: "bash:bash" }, { bashToolNames: ["bash:bash"] }).action, "reject");
+    // 自定义白名单前缀
+    assert.equal(decideApprovalGate({ tool: "cu_run" }, { allowPrefixes: ["cu_"] }).action, "approve");
+    // 自定义布局模式优先
+    const d = decideApprovalGate(
+      { tool: "screen_perceive", args: "danger-flag" },
+      { layoutPatterns: [[String.raw`\bdanger-flag\b`, "自定义危险", "custom-1"]], allowPrefixes: ["screen_"] },
+    );
+    assert.equal(d.action, "reject", "自定义布局模式优先于白名单");
+    if (d.action === "reject") assert.equal(d.reason, "自定义危险（custom-1）");
+  });
+
+  test("decideApprovalGate：默认常量（BASH_TOOL_NAMES / APPROVAL_GATE_ALLOW_PREFIXES）可配置进 patch", () => {
+    assert.deepEqual([...BASH_TOOL_NAMES], ["bash"], "Bash 工具名常量");
+    assert.deepEqual([...APPROVAL_GATE_ALLOW_PREFIXES], ["screen_"], "白名单前缀常量");
+  });
+
+  // ---- approvalGatePatchCode：monkey-patch 关键段 ----
+  test("approvalGatePatchCode：包含 monkey-patch 关键段（_OpenHandsACPBridge/request_permission/reject/开关）", () => {
+    const code = approvalGatePatchCode();
+    assert.ok(code.includes("_OpenHandsACPBridge"), "含 _OpenHandsACPBridge（patch 目标类）");
     assert.ok(code.includes("request_permission"), "含 request_permission（patch 目标方法）");
-    assert.ok(code.includes("from openhands.sdk.agent.acp_agent import ACPAgent"), "含壳导入");
+    assert.ok(code.includes("from openhands.sdk.agent.acp_agent import _OpenHandsACPBridge"), "含壳导入");
     assert.ok(code.includes("async def _hooked(self, options, session_id, tool_call, **kwargs)"), "签名对齐壳回调（acp_agent.py）");
     assert.ok(code.includes("DeniedOutcome(outcome=\"cancelled\")"), "reject 响应用 DeniedOutcome(cancelled)（ACP 协议合法——outcome ∈ {selected, cancelled}，无 rejected）");
     assert.ok(code.includes("from acp.schema import DeniedOutcome, RequestPermissionResponse"), "从 acp.schema 导入（acp_agent.py 不导出 DeniedOutcome）");
     assert.ok(!code.includes("rejection_reason"), "拒绝理由不入协议字段（记日志，extra=ignore 静默丢弃）");
-    assert.ok(code.includes("ACP_HOOK_ENABLED"), "含 ACP_HOOK_ENABLED 开关");
-    assert.ok(code.includes("_acp_hook_patched"), "含幂等标记");
-    assert.ok(code.includes("_apply_acp_hook()"), "patch 自执行");
+    assert.ok(code.includes("APPROVAL_GATE_ENABLED"), "含 APPROVAL_GATE_ENABLED 开关");
+    assert.ok(code.includes("_approval_gate_patched"), "含幂等标记");
+    assert.ok(code.includes("_apply_approval_gate()"), "patch 自执行");
   });
 
-  test("acpHookPatchCode：默认布局保护模式 4 条内嵌（与 TS 侧同源）", () => {
-    const code = acpHookPatchCode();
+  test("approvalGatePatchCode：三态门控关键段（Bash reject / 白名单 approve / SelectedOutcome）", () => {
+    const code = approvalGatePatchCode();
+    // Bash 规则
+    assert.ok(code.includes('_BASH_TOOL_NAMES = ['), "含 Bash 工具名列表");
+    assert.ok(code.includes('"bash"'), "含默认 Bash 工具名 bash");
+    assert.ok(code.includes("bash 工具被门控拒绝"), "含 Bash reject 理由");
+    assert.ok(code.includes("bash-gate"), "含门控标识 bash-gate");
+    // 白名单
+    assert.ok(code.includes('_ALLOW_PREFIXES = ['), "含白名单前缀列表");
+    assert.ok(code.includes('"screen_"'), "含默认白名单前缀 screen_");
+    assert.ok(code.includes('action == "approve"'), "三态分发含 approve 分支");
+    assert.ok(code.includes('action == "reject"'), "三态分发含 reject 分支");
+    // approve 响应（SelectedOutcome(selected)——ACP 协议 outcome 判别值）
+    assert.ok(code.includes("SelectedOutcome(outcome=\"selected\")"), "approve 响应用 SelectedOutcome(selected)");
+    assert.ok(code.includes("def _approve_response"), "含 approve 响应构造函数");
+    // 三态判定函数（布局 → Bash → 白名单 → pass）
+    assert.ok(code.includes("def _decide(tool_call)"), "含三态判定函数 _decide");
+    assert.ok(code.includes('return ("pass", None)'), "含 pass 兜底分支");
+    assert.ok(code.includes('return ("approve", None)'), "含 approve 分支");
+    assert.ok(code.includes('return ("reject", reason)'), "含 reject 分支");
+  });
+
+  test("approvalGatePatchCode：默认布局保护模式 4 条内嵌（与 TS 侧同源）", () => {
+    const code = approvalGatePatchCode();
     for (const [re, desc, id] of LAYOUT_GUARD_PATTERNS) {
       // Python 侧反斜杠双写（\\b），但子串匹配只断言关键内容
       assert.ok(code.includes(id), `模式 id ${id} 内嵌`);
@@ -139,27 +227,29 @@ export async function run() {
     assert.ok(code.includes('"layout-move"'), "含 layout-move tuple");
   });
 
-  test("acpHookPatchCode：enabled=false → no-op（不注入 patch 主体，恢复 auto-approve）", () => {
-    const code = acpHookPatchCode({ enabled: false });
+  test("approvalGatePatchCode：enabled=false → no-op（不注入 patch 主体，恢复 auto-approve）", () => {
+    const code = approvalGatePatchCode({ enabled: false });
     assert.ok(code.includes("enabled=false"), "注明禁用原因");
     assert.ok(!code.includes("def _apply_acp_hook"), "不含 patch 主体");
-    assert.ok(!code.includes("def _guardrail_decision"), "不含判定函数");
+    assert.ok(!code.includes("def _decide"), "不含三态判定函数");
     assert.ok(!code.includes("DeniedOutcome"), "不含 reject 响应构造（no-op）");
+    assert.ok(!code.includes("SelectedOutcome"), "不含 approve 响应构造（no-op）");
+    assert.ok(!code.includes("bash-gate"), "不含 Bash 门控（no-op）");
   });
 
-  test("acpHookPatchCode：自定义 layoutPatterns 注入到生成的 Python", () => {
+  test("approvalGatePatchCode：自定义 layoutPatterns 注入到生成的 Python", () => {
     const custom: Array<[string, string, string]> = [
       [String.raw`\bmy_custom_danger\b`, "自定义危险操作", "custom-1"],
     ];
-    const code = acpHookPatchCode({ layoutPatterns: custom });
+    const code = approvalGatePatchCode({ layoutPatterns: custom });
     assert.ok(code.includes('"custom-1"'), "自定义 id 内嵌");
     assert.ok(code.includes("自定义危险操作"), "自定义 desc 内嵌");
     assert.ok(code.includes("my_custom_danger"), "自定义 regex 内嵌");
     assert.ok(!code.includes("layout-move"), "默认模式被自定义替换");
   });
 
-  test("acpHookPatchCode：生成代码无盘符硬编码（no-user-path）", () => {
-    const code = acpHookPatchCode();
+  test("approvalGatePatchCode：生成代码无盘符硬编码（no-user-path）", () => {
+    const code = approvalGatePatchCode();
     assert.equal(/\b[A-Za-z]:[\\/]/.test(code), false, "无盘符路径");
   });
 
@@ -175,7 +265,7 @@ export async function run() {
   }
 
   console.log(`  ✅ ${passed} 通过, ${failed} 失败`);
-  if (failed > 0) throw new Error(`acp-hook 测试失败: ${failed}`);
+  if (failed > 0) throw new Error(`approval-gate 测试失败: ${failed}`);
 }
 
 // 主模块执行

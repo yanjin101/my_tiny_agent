@@ -68,12 +68,12 @@
 
 | 项 | 落地内容 | 状态 |
 |----|---------|------|
-| **Bash 门控（session_mode）** | 大脑/小脑会话 `acp_session_mode = "manual"`（brain-link cu_run + e2e_spawn 补传——transport-openhands.ts:103 已支持 sessionMode；manual 兜底 FallbackAsk → 非默认工具发 request_permission） | 待实施（plan 35） |
-| **Bash 门控（壳回调）** | acp-hook 注入落地（agent-server 启动 wrapper exec monkey-patch `ACPAgent.request_permission`）——门控规则：Bash → reject（DeniedOutcome）；白名单（screen_* MCP 工具等）→ approve（程序化秒批）。**接线死代码审查确认的孤立底座**（acpHookPatchCode 定义完成注入零落地） | 待实施（plan 35） |
-| 环境文件 | 新增 `.mypi/goal_memory/env.md`（用户最新指示模板——三分屏义务 + 环境准备要求 + 用户优先级占位；用户随时改，每次大脑启动 hook 重读） | 待实施（plan 35） |
-| SessionStart hook 脚本 | 新增 `.agents/hooks/session-start-env/handler.mjs`：workDir 项目检测（env.md 存在）→ 读 env.md → 渲染 AGENTS.md 专属节「大脑环境指示（hook 维护）」→ 幂等更新项目根 AGENTS.md（内容相同跳过写入，防 git 工作区脏） | 待实施（plan 35） |
-| hook 注册 | 用户级 `~/.kimi-code/config.toml` 加 `[[hooks]] event="SessionStart"`（kimi acp 只加载用户级 config——源码取证；脚本 workDir 项目检测防污染其他项目） | 待实施（plan 35） |
-| 大脑闭环指令 | `e2e-mcp.ts` GOAL_INSTRUCTION_TEMPLATE 加回「环境准备（三分屏）」段（大脑闭环第一义务：确认 env.md 已注入 + 三分屏就位——**小脑 screen_* 点图标启动操作面**（无 bash 捷径），主 agent 不碰屏幕坑 34） | 待实施（plan 35） |
+| **Bash 门控（session_mode）** | 大脑/小脑会话 `acp_session_mode = "manual"`（brain-link cu_run + e2e_spawn 补传——transport-openhands.ts:103 已支持 sessionMode；manual 兜底 FallbackAsk → 非默认工具发 request_permission） | 已完成（plan 35 Step 0 实测：**默认 default 即 manual approvals，无需补传**——Bash 已进入 pending 审批流，acp-hook 注入即可拦截） |
+| **Bash 门控（壳回调）** | acp-hook 注入落地（agent-server 启动 wrapper exec monkey-patch `ACPAgent.request_permission`）——门控规则：Bash → reject（DeniedOutcome）；白名单（screen_* MCP 工具等）→ approve（程序化秒批）。**接线死代码审查确认的孤立底座**（acpHookPatchCode 定义完成注入零落地） | 已完成（plan 35：service-manager agent-server def 生成 wrapper + patch 注入；三态门控——布局保护/Bash reject + 白名单 approve；ACP_HOOK_ENABLED=false 可关） |
+| 环境文件 | 新增 `.mypi/goal_memory/env.md`（用户最新指示模板——三分屏义务 + 环境准备要求 + 用户优先级占位；用户随时改，每次大脑启动 hook 重读） | 已完成（plan 35） |
+| SessionStart hook 脚本 | 新增 `.agents/hooks/session-start-env/handler.mjs`：workDir 项目检测（env.md 存在）→ 读 env.md → 渲染 AGENTS.md 专属节「大脑环境指示（hook 维护）」→ 幂等更新项目根 AGENTS.md（内容相同跳过写入，防 git 工作区脏） | 已完成（plan 35） |
+| hook 注册 | 用户级 `~/.kimi-code/config.toml` 加 `[[hooks]] event="SessionStart"`（kimi acp 只加载用户级 config——源码取证；脚本 workDir 项目检测防污染其他项目） | 已完成（plan 35） |
+| 大脑闭环指令 | `e2e-mcp.ts` GOAL_INSTRUCTION_TEMPLATE 加回「环境准备（三分屏）」段（大脑闭环第一义务：确认 env.md 已注入 + 三分屏就位——**小脑 screen_* 点图标启动操作面**（无 bash 捷径），主 agent 不碰屏幕坑 34） | 已完成（plan 35） |
 
 > **三分屏定义（2026-08-08 用户定）**：屏 1 kimi 终端（主 agent 用户控制面）/ 屏 2 brain-dashboard 观测页（8124）/ 屏 3 VS Code 操作面（小脑实际操作，屏 3 不动防干扰 OCR）——三屏可见是用户能看到执行过程的前提（人类观察需要）；三分屏搭建归大脑 goal 流程（**小脑 screen_* 执行——点左下角 VS Code 图标等用户路径**，Bash 门控从物理上杜绝脚本捷径），主 agent 保持观测者不碰屏幕。
 

@@ -25,7 +25,7 @@
 | PhaseGuard/FactLog/StateStore/EventBus/state-machine | ✅ 已接线（commands.ts 内部构造，随 OpenHandsClient 消费） |
 | trace-recorder | ✅ 已接线（goal-session → traces → judge 证据源） |
 | approval.ts / guardrail.ts | ⚠️ 已归档（plan 36 死代码处置——零生产消费方，guardrail LLM 无注入；代码移 `project_develop_docs/archive/2026-08-12-dead-code/`，复用从 archive 取回） |
-| acp-hook.ts（acpHookPatchCode） | ⚠️ 未接线（注入零落地；约束 3 Bash 门控接线目标） |
+| approval-gate.ts（approvalGatePatchCode） | ✅ 已接线（plan 35 约束 3 Bash 门控——service-manager agent-server def 生成 wrapper + patch 注入，Bash reject + 白名单 approve；APPROVAL_GATE_ENABLED=false 可关；曾用名 acp-hook，2026-08-12 改名） |
 | tool-state-tracker.ts | ⚠️ 未接线（无实例化；goal 监督候选） |
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）

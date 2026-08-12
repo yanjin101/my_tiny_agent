@@ -23,6 +23,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 | `SHELL_API_BASE` | 壳 REST 地址——brain-dashboard 薄转发（`/api/sessions`）+ idle-watchdog 轮询（`/server_info`） | `http://127.0.0.1:8000` |
 | `SERVICE_IDLE_TIMEOUT_SECONDS` | agent-server 空闲回收阈值（秒，plan 29：watchdog 轮询 `/server_info` 的 idle_time 超阈值 → taskkill agent-server + 移除 pid 文件条目，下次 start 增量补拉） | `600`（10min，用户拍板） |
 | `IDLE_WATCHDOG_INTERVAL_MS` | idle-watchdog 轮询间隔（毫秒，`/server_info` 轮询频率；测试注入小值用） | `30000` |
+| `APPROVAL_GATE_ENABLED` | agent-server approval-gate 门控注入开关（plan 35 约束 3：`false` = 不注入，原样 `python -m openhands.agent_server` 启动（壳原生 auto-approve）；`true`/未设 = wrapper 注入三态门控——Bash reject + 白名单 approve） | `true` |
 
 ## 输出（JSON）
 
@@ -42,7 +43,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 | brain-dashboard | node + tsx 跑 `built-in-cli/service/brain-dashboard-server.ts` | 8124 | GET `/brain-dashboard.html` → 200 |
 | e2e-mcp | node + tsx 跑 `src/openhands-tools/e2e-mcp.ts --http`（plan 33：主 agent 观测工具面，env 注入 `OH_BASE_URL` 连壳 + `OH_PROJECT_ROOT` 工作目录 + `OH_BRAIN_MCP_CONFIG`（plan 34 补：e2e_spawn 建大脑会话挂 brain-link cu_* 工具面）） | 8126 | POST `/mcp` ping → 200 |
 | brain-link | node + tsx 跑 `src/openhands-tools/brain-link.ts --http`（plan 34：大脑 cu_* 工具面服务，env 注入 `OH_BASE_URL` 连壳 + `OH_PROJECT_ROOT` + `OH_CEREBELLUM_MCP_CONFIG` 指向 screen-tools——cu_run 建小脑会话挂 screen_* 白名单禁 bash） | 8125 | POST `/mcp` ping → 200 |
-| agent-server | `SERVICE_AGENT_SERVER_PY` + `python -m openhands.agent_server` | 8000 | GET `/api/conversations/search?limit=1` → ok |
+| agent-server | `SERVICE_AGENT_SERVER_PY` + **approval-gate 门控注入**（plan 35 约束 3 Bash 门控：wrapper `.mypi/service/agent-server-wrapper.py` 先 exec patch（monkey-patch `_OpenHandsACPBridge.request_permission` 三态门控（消费层 src/openhands-client/approval-gate.ts 定义）——布局保护/Bash reject + 白名单 approve）再 runpy 起 `openhands.agent_server`，等价 `python -m`；`APPROVAL_GATE_ENABLED=false` 关注入恢复原样 `python -m openhands.agent_server`） | 8000 | GET `/api/conversations/search?limit=1` → ok |
 | idle-watchdog | node + tsx 跑 `built-in-cli/service/idle-watchdog.ts`（agent-server 配置时附带拉起） | —（无端口） | —（进程存活即可） |
 
 > idle-watchdog（plan 29，2026-08-11）：agent-server 空闲回收编排器——每 30s 轮询 `/server_info` 的 `idle_time`（空闲秒数，轮询自身不刷新空闲钟），超 `SERVICE_IDLE_TIMEOUT_SECONDS`（默认 600）→ taskkill agent-server（按 pid 文件 PID）+ 移除 pid 文件条目（下次 start 重拉）→ 自身退出。仅回收 agent-server（screen-tools/openhands-mcp/brain-dashboard 常驻，复用价值 40 倍差）。
@@ -52,7 +53,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 ### ORPHAN_PATTERNS（孤儿兜底指纹，新增服务必做）
 
 - **含义**：孤儿进程识别指纹——`service stop` 按 pid 文件 taskkill /T 杀正常服务后，再枚举**命令行匹配**的残留进程 taskkill /T 兜底（坑 51：TaskStop/异常退出只杀顶层 → 孤儿；pid 文件缺失/进程脱离管理时靠指纹兜底，防残留占端口）。
-- **匹配机制**：PowerShell `Get-CimInstance Win32_Process` 枚举 + `-cmatch`（大小写敏感）匹配 `CommandLine`；每个 pattern 是命令行子串，**精确化防误伤**——如 `openhands\.agent_server`（匹配 `python -m openhands.agent_server`，防 env 变量名 `AGENT_SERVER` 误伤自身进程）、`idle-watchdog\.ts` / `e2e-mcp\.ts`（匹配实际命令行含 `.ts` 后缀，防 `rg e2e-mcp` / `git diff idle-watchdog` 等含裸词的无关进程）。
+- **匹配机制**：PowerShell `Get-CimInstance Win32_Process` 枚举 + `-cmatch`（大小写敏感）匹配 `CommandLine`；每个 pattern 是命令行子串，**精确化防误伤**——如 `openhands\.agent_server`（匹配 `python -m openhands.agent_server`，防 env 变量名 `AGENT_SERVER` 误伤自身进程）、`agent-server-wrapper\.py`（**plan 35 新增**——approval-gate 注入后 agent-server 以 `python .mypi/service/agent-server-wrapper.py --port 8000` 启动，命令行含 wrapper 路径，原 `openhands\.agent_server` 指纹不再匹配）、`idle-watchdog\.ts` / `e2e-mcp\.ts`（匹配实际命令行含 `.ts` 后缀，防 `rg e2e-mcp` / `git diff idle-watchdog` 等含裸词的无关进程）。
 - **新增服务必做**：服务注册表新增服务必须同步 ORPHAN_PATTERNS（service-manager.ts 注释 + 数组两处）——如 e2e-mcp（plan 33）、brain-link（plan 34），漏加则 `service stop` 不杀该服务残留，残留占端口导致下次 start 报 `ERR_SERVICE_PORT_BUSY`（坑 15/57 同源）。
 
 ## 为什么（技术根因）

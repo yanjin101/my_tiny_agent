@@ -140,7 +140,8 @@
         "MYPI_REF",
         "MYPI_CONFIG",
         "OH_BRAIN_MCP_CONFIG",
-        "OH_CEREBELLUM_MCP_CONFIG"
+        "OH_CEREBELLUM_MCP_CONFIG",
+        "APPROVAL_GATE_ENABLED"
       ],
       "severity": "error",
       "codeRefs": {

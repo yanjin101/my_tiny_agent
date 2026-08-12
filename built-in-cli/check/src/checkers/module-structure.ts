@@ -65,7 +65,7 @@ export const moduleStructureChecker: Checker = {
         });
       }
 
-      // agent.md = 模块 AI 开发指南（进模块先读；三种 md 本体论落地——拍板程序化）
+      // agent.md = 模块 AI 开发指南（进模块先读；四种 md 本体论落地——拍板程序化）
       if (cfg.requireAgentMd && !existsSync(join(moduleDir, "agent.md"))) {
         diagnostics.push({
           code: "MODULE_AGENT_MD_MISSING",
@@ -73,6 +73,18 @@ export const moduleStructureChecker: Checker = {
           message: `${config.dirs.source}/${entry.name}/ 缺少 agent.md（模块 AI 开发指南——进模块先读；模板见 project_develop_docs/specs/modules/agent-md.md）`,
           sourcePath: moduleDir,
           docRef: "project_develop_docs/specs/modules/agent-md.md",
+        });
+      }
+
+      // devlog.md = 模块过程记忆（四种 md 定位：内部主体时间维度记忆——决策/坑/演进/未决，
+      // 防重开已否决决策、防重复踩坑；必要约束）
+      if (cfg.requireDevlog && !existsSync(join(moduleDir, "devlog.md"))) {
+        diagnostics.push({
+          code: "MODULE_DEVLOG_MISSING",
+          severity: "error",
+          message: `${config.dirs.source}/${entry.name}/ 缺少 devlog.md（模块过程记忆——决策/坑/演进/未决四节；模板见 AGENTS.md「四种 md 文件的定位」）`,
+          sourcePath: moduleDir,
+          docRef: "AGENTS.md（四种 md 文件的定位）",
         });
       }
 

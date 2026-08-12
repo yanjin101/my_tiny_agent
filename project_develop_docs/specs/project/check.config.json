@@ -39,6 +39,7 @@
         "test"
       ],
       "requireAgentMd": true,
+ "requireDevlog": true,
       "requireSpec": true,
       "specDir": "project_develop_docs/specs/modules",
       "requireUserDecision": true

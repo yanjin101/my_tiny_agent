@@ -30,6 +30,8 @@ export interface CheckConfig {
       requireReadme: boolean;
       /** 每个 src/ 模块必须有 agent.md（模块 AI 开发指南，进模块先读） */
       requireAgentMd: boolean;
+      /** 每个 src/ 模块必须有 devlog.md（模块过程记忆——决策/坑/演进/未决，四种 md 定位） */
+      requireDevlog: boolean;
       skipModules: string[];
       /** 模块名必须在 spec 有用户讨论的定义（用户拍板）：src/{module}/ 必须对应 {specDir}/{module}.md */
       requireSpec: boolean;

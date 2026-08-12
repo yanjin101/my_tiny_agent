@@ -14,7 +14,7 @@
 //     配置附带拉起，无端口无 readyCheck）
 //   - approval-gate 注入（plan 35：约束 3 Bash 门控接线）：agent-server def 构建时同步生成
 //     wrapper + patch 文件（.mypi/service/）——wrapper 先 exec approval-gate patch
-//     （monkey-patch ACPAgent.request_permission 三态门控：布局保护/Bash reject +
+//     （monkey-patch _OpenHandsACPBridge.request_permission 三态门控：布局保护/Bash reject +
 //     白名单 approve）再 runpy 起 openhands.agent_server（等价 `python -m`）；
 //     APPROVAL_GATE_ENABLED=false → 不注入（原样 -m 启动）。
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）。
@@ -59,7 +59,7 @@ export const PORTS = {
 // （src/openhands-client/approval-gate.ts）定义完成但注入零落地（死代码审查确认的孤立底座），
 // 本轮接线：serviceDefs 构建 agent-server def 时同步生成 wrapper + patch 文件
 // （.mypi/service/，不入 git——幂等：内容相同重写无 diff）。wrapper 先 exec patch
-// （monkey-patch ACPAgent.request_permission 三态门控：布局保护/Bash reject +
+// （monkey-patch _OpenHandsACPBridge.request_permission 三态门控：布局保护/Bash reject +
 // 白名单 approve）再 runpy 起 openhands.agent_server（等价 `python -m openhands.agent_server`，
 // argv 透传）。开关：env APPROVAL_GATE_ENABLED=false → 不注入（原样 -m 启动，壳原生 auto-approve）。
 // 注：built-in-cli 一般保持独立（不 import src/，如 types.ts 的 CLIHelpResponse 本地复制），
@@ -68,7 +68,7 @@ export const PORTS = {
 //   无依赖面污染；不复制 patch 模板（单一事实源，防两处漂移）。
 const AGENT_SERVER_WRAPPER_PY = `# agent-server 启动 wrapper（approval-gate 注入——由 my_tiny_agent built-in-cli/service/service-manager.ts 生成）
 # 时序：预加载 openhands.sdk.agent.acp_agent（ACPAgent 类定义）→ exec approval-gate patch
-#   （monkey-patch ACPAgent.request_permission 三态门控：布局保护/Bash reject + 白名单
+#   （monkey-patch _OpenHandsACPBridge.request_permission 三态门控：布局保护/Bash reject + 白名单
 #   approve）→ runpy 启动 openhands.agent_server（等价 \`python -m openhands.agent_server\`，
 #   argv 透传）。patch 自身幂等/fail-open——失败记日志不阻断启动（壳原生 auto-approve 兜底）。
 import os

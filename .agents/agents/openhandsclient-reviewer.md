@@ -49,6 +49,7 @@ tools:
 - **ACP request_permission 响应协议格式（approval-gate，曾用名 13-acp-hook 🔴-1）**：outcome 是 DiscriminatedUnion，判别值 ∈ {selected, cancelled}——**没有 "rejected"**，无 RejectedOutcome 类；拒绝用 `RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))`（嵌套，从 acp.schema 导入——acp_agent.py 不导出）；拒绝理由无法入协议字段（extra=ignore 静默丢弃），记日志
 - **monkey-patch 幂等 + fail-open（approval-gate）**：patch `_OpenHandsACPBridge.request_permission`（acp_agent.py:1410，**不在 `ACPAgent`（:1500）**——2026-08-12 打错类实证）需幂等标记（`_approval_gate_patched` 防重复叠加）；patch 失败记日志不阻断启动；判定异常 fail-open 放行（门控 bug 不误伤正常工具）——审查时勿把"patch 代码存在"当"约束生效"（需 e2e 验证注入）
 - **门控注入点 = 壳 request_permission 回调（approval-gate）**：kimi 权限门 ask → ACP request_permission（ACP client SDK `acp/client/router.py` 自动路由）→ 壳 `_OpenHandsACPBridge.request_permission` 回调（决策端）——约束 ACP built-in 的唯一门控点；shell-guardrail 的 confirmation_policy 是壳原生 agent 的审批（对 ACP 无效）
+- **⚠️ manual 模式前提（2026-08-12 集成验证实证）**：kimi 的 mode 决定审批流——**manual 产 ask（壳回调被调，approval-gate 可拦截）/ yolo/auto 直接 approve（回调零调用）**。改 approval-gate 前查 `~/.kimi-code/config.toml` `default_permission_mode`；**yolo 模式实验 ≠ manual 结果**（教训：曾 6 方向曲解源码）。**ACP ToolCallUpdate 无 name/tool 字段**（用 title/raw_input 提取——`_tool_name`/`_layout_reject` 已修复，勿回退 name/tool 提取）；端到端验证加 CALLED 日志区分"回调被调但放行" vs "从未被调"（机制详见 README「ACP 工具门控机制」节）
 
 ## 输出
 

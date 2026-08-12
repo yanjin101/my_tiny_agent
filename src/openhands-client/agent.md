@@ -25,7 +25,7 @@
 | PhaseGuard/FactLog/StateStore/EventBus/state-machine | ✅ 已接线（commands.ts 内部构造，随 OpenHandsClient 消费） |
 | trace-recorder | ✅ 已接线（goal-session → traces → judge 证据源） |
 | approval.ts / guardrail.ts | ⚠️ 已归档（plan 36 死代码处置——零生产消费方，guardrail LLM 无注入；代码移 `project_develop_docs/archive/2026-08-12-dead-code/`，复用从 archive 取回） |
-| approval-gate.ts（approvalGatePatchCode） | ✅ 已接线（plan 35 约束 3 Bash 门控——service-manager agent-server def 生成 wrapper + patch 注入，Bash reject + 白名单 approve；APPROVAL_GATE_ENABLED=false 可关；曾用名 acp-hook，2026-08-12 改名） |
+| approval-gate.ts（approvalGatePatchCode） | ✅ 已接线（plan 35 约束 3 Bash 门控——wrapper + patch 注入；**manual config 下 kimi 产 ask → 壳回调被调 → approval-gate reject Bash**，集成验证铁证 `Tool "Bash" was not run because the approval request was cancelled.`；`_tool_name`/`_layout_reject` 支持 ACP ToolCallUpdate title/raw_input 提取——2026-08-12 修复；APPROVAL_GATE_ENABLED=false 可关；曾用名 acp-hook，2026-08-12 改名） |
 | tool-state-tracker.ts | ⚠️ 未接线（无实例化；goal 监督候选） |
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）
@@ -50,8 +50,8 @@
 7. 不写用户主目录/盘符硬编码（no-user-path）；路径 env 注入 + 平台回退
 8. 错误码 `ERR_OPENHANDS_CLIENT_*` 前缀（COMMAND/TRANSPORT/...）
 9. 新增持久化字段 → 双轨写（engine.state 快照 + facts.jsonl 续接），恢复读快照不重放
-10. 新增事件类型必须追完整消费链：types.ts 联合（TransportEvent **和** EngineEvent）→ parseWsEvent 投影 → commands.ts handleTransportEvent 透传 emit → 测试（缺任一环 = 半截透传，坑 68-2）
-11. 壳/跨项目事件事实（事件名/字段/wire 序列化）先源码取证（event_service.py/acp_agent.py/sockets.py），不凭直觉写注释/测试——wire 形态 = `kind` 字段 + exclude_none（空字段缺席，无 type），新增事件测试贴近该形态（坑 68-1/68-3）
+10. 新增事件类型必须追完整消费链（types.ts 联合 → parseWsEvent 投影 → handleTransportEvent 透传 → 测试）；壳/跨项目事件事实先源码取证（event_service/acp_agent/sockets.py），不凭直觉（坑 68）
+11. **ACP 门控测试必须 manual 模式**（kimi mode 决定审批流：manual 产 ask 壳回调被调 / yolo/auto 直接 approve 回调零调用——yolo 实验 ≠ manual，2026-08-12 教训）；壳回调收到 ACP `ToolCallUpdate`（title/raw_input，无 name/tool），patch 提取勿用 name/tool（详见 README「ACP 工具门控机制」）
 
 ## 文档地图
 

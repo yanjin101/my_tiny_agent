@@ -104,7 +104,29 @@ const decision = await policy.decide("screen_window_move", {
 - **门控裁决 = agent-server 进程内（不经过 ACP）**：`_OpenHandsACPBridge.request_permission` 回调被 approval-gate **运行时替换**（monkey-patch），进程内直接裁决——门控规则硬编码在注入的 patch 代码里，**不经协议传递、无第三个服务参与**
 - **结果回传 = ACP**：裁决结果（`DeniedOutcome(cancelled)` / `SelectedOutcome(selected)` / 放行）作为 ACP 响应传回 kimi → kimi 执行/不执行
 
-**结论**：门控对 kimi 是**透明的、不可绕过的**（kimi 只发请求收响应，不知道门控规则存在）；门控逻辑 100% 在 agent-server 进程内（approval-gate patch 的回调），ACP 仅承担"触发上报 + 结果回传"。
+**结论**：manual 模式下门控对 kimi 是**透明的、不可绕过的**（kimi 只发请求收响应，不知道门控规则存在）；门控逻辑 100% 在 agent-server 进程内（approval-gate patch 的回调），ACP 仅承担"触发上报 + 结果回传"。（**yolo/auto 模式不产 ask，门控不参与**——见下方「取证结论」）
+
+> **✅ 取证结论（2026-08-12 集成验证 + 源码取证终局）：Bash 门控可行——manual 模式 kimi 发 request_permission，approval-gate 壳回调可拦截**
+>
+> **关键前提：kimi 会话必须 manual 模式**（`~/.kimi-code/config.toml` `default_permission_mode = "manual"`）——yolo 模式 `yolo-mode-approve` policy 直接 approve，kimi 不发 request_permission（wire 铁证：yolo 会话 Bash 直接执行）。**manual 模式**下 kimi 产 ask（wire `interaction.request approval`）→ 发 `session/request_permission` → 壳 `_OpenHandsACPBridge.request_permission` 被调（CALLED 日志实证）→ approval-gate 判定。
+>
+> **集成验证铁证**（manual + 修复 patch）：Bash 事件链 `pending → failed`，`raw_output: "Tool "Bash" was not run because the approval request was cancelled."`——**Bash 被 reject，未执行**。壳日志：`approval_gate reject: bash 工具被门控拒绝（…bash-gate）`，`auto-approving` 计数 0（原方法未放行）。
+>
+> **根因（源码取证）**：初版 patch 的 `_tool_name`/`_layout_reject` 只提取 `name`/`tool` 字段——但壳回调收到的是 **ACP SDK `ToolCallUpdate` 对象**（字段 `title`/`raw_input`/`tool_call_id`，**无 name/tool**），提取到空 → 判定 pass → 调原方法 auto-approve 放行。**修复**：`_tool_name` 支持 `title`（"Running: bash -c ..." 前缀——真实 Bash 调用首词 bash）+ `raw_input`（command）提取，`_layout_reject` 组合 `title+name+raw` 判定（2026-08-12）。
+>
+> **路径验证表**（终局）：
+> | 路径 | 结果 | 实证 |
+> |------|------|------|
+> | **config manual + 壳 approval-gate** | ✅ **可行** | manual 会话 CALLED 实证 + Bash reject（failed cancelled） |
+> | config yolo + 壳 approval-gate | ❌ | yolo `yolo-mode-approve` 直接 approve，kimi 不发 request_permission |
+> | session/new 注入 disabledTools | ❌ | `NewSessionRequest` 只处理 cwd/additionalDirs/mcpServers，`_meta` 被忽略（server.ts:228） |
+> | 壳侧拦截工具事件 | ❌ | Bash 在 kimi 进程内执行（openhands 壳 `create_terminal` NotImplementedError） |
+> | workspace agent 文件（disallowedTools） | ❌ | 发现但不激活（ACP 会话无 profileName 选择，`--agent` 被忽略） |
+> | engine `disabledTools`（driveTurn 注入） | ❌ 不可行 | kimi.exe 打包二进制无注入点；ACP `PromptRequest` 无该字段 |
+>
+> **官方文档佐证**（[kimi acp 参考](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)）：`session/request_permission` 标"是"（工具审批通道）；`session/set_mode` 标"是"；终端 reverse-RPC 标"否"（shell 本地执行）。
+>
+> **终局方案**：**config `default_permission_mode = "manual"`（全局）+ approval-gate 壳回调拦截 Bash**（Bash reject / 白名单 screen_* approve / 其他放行）。**代价**：kimi 全局 manual 会影响主 agent 日常会话（工具调用产 ask）——主 agent 会话可用 `/yolo` 或会话级 mode 覆盖，但 ACP 大脑/小脑会话继承 manual（走审批流，approval-gate 程序化裁决不卡自治）。
 
 **机制**：
 - `guardrailDecision(toolCall, layoutPatterns?)` —— 纯函数：tool 名 + args 拼接后逐一匹配布局保护正则，命中返回 `${desc}（${id}）`（reject 理由），未命中返回 `null`（放行）；正则编译失败跳过（不抛）；大小写敏感（对齐归档——`SetWindowPos`/`MoveWindow` 是精确 API 名）
@@ -129,6 +151,62 @@ decideApprovalGate({ tool: "read", args: "src/index.ts" });
 
 approvalGatePatchCode(); // Python monkey-patch 代码字符串（service-manager agent-server def 注入落地）
 ```
+
+## ACP 工具门控机制（完整适配说明——2026-08-12 集成验证沉淀，防再次曲解）
+
+> **写作动机（2026-08-12 用户批评）**：深入 kimi 源码 6 个方向仍曲解机制——根因 = 测试方法错误（yolo 模式实验误判"kimi 不产 ask"）+ 探针不触发工具调用 + patch 字段提取 bug 掩盖真相。**本节是"从根本理解"的完整机制**，先读再改，勿重蹈。
+
+### 1. ACP 审批链路（谁产 ask，谁裁决）
+
+```
+kimi acp-server（ACP server / agent 角色）              openhands agent-server（ACP client / 壳）
+┌─────────────────────────────────────┐               ┌──────────────────────────────┐
+│ agent-core-v2 引擎（klient facade）  │               │ ACP client SDK                │
+│  ├ permissionGate（Agent scope）     │               │  └ router.py 自动路由          │
+│  │  └ policy 链（mode 决定）         │               │     session/request_permission │
+│  │    manual → fallback-ask → ask   │               │      → _OpenHandsACPBridge.    │
+│  │    yolo   → yolo-mode-approve    │               │        request_permission()    │
+│  │    auto   → auto-mode-approve    │               │        （approval-gate patch 点）│
+│  └ AcpInteractionBridge             │               └──────────────┬───────────────┘
+│     （interaction.request approval）│ ──session/request_permission──▶ ① 壳回调被调
+│      ↓ wire 记录 approved           │ ◀──RequestPermissionResponse── ② 裁决返回
+└─────────────────────────────────────┘               （DeniedOutcome(cancelled) = reject）
+```
+
+**关键（从根本理解）**：
+- **mode 决定 kimi 是否产 ask**：`manual` → policy 链 `fallback-ask` 产 ask → 发 request_permission；`yolo` → `yolo-mode-approve` **直接 approve 不发**；`auto` → 同。**yolo 模式下壳回调永远不被调**——测试必须用 manual 模式！
+- **kimi 的 mode 来源**：`~/.kimi-code/config.toml` `default_permission_mode`（**agent-core-v2 `agentLifecycleService.bindBootstrap` 读取应用**，`permissionModeOps` wire 模型初始 manual，`set_mode` 后置 configured 标记）。**不是** openhands 的 `acp_session_mode`（对 kimi unknown provider 无效）。
+- **壳回调被调时**：`_OpenHandsACPBridge.request_permission(options, session_id, tool_call)` 收到 **ACP SDK `ToolCallUpdate` 对象**——字段 `title`（"Running: bash -c ..."）/`raw_input`（command）/`tool_call_id`/`status`，**无 `name`/`tool` 字段**！
+- **approval-gate patch 的 `_tool_name`/`_layout_reject` 必须支持 title/raw_input 提取**（2026-08-12 修复）——否则提取空 → 判定 pass → 调原方法 auto-approve 放行（**初版 bug，集成验证才暴露**）。
+
+### 2. 工具执行侧（Bash 在哪跑）
+
+- **Bash 在 kimi 进程内执行**：openhands 壳 `create_terminal`/`terminal_output` 等 **`raise NotImplementedError("ACP server handles terminal operations")`**——壳未声明 terminal 能力，kimi 的 acpTerminalRunner 本地 spawn 执行。
+- 壳**只能事后收事件**（`ToolCallStart/Progress` 转 `ACPToolCallEvent`）——**无法在执行前拦截工具本身**，唯一拦截点 = `request_permission` 回调（审批链）。
+
+### 3. 注入路径验证表（终局，每项实证）
+
+| 路径 | 结果 | 说明 |
+|------|------|------|
+| **config manual + 壳 approval-gate** | ✅ **可行** | manual 产 ask → 壳回调被调 → approval-gate reject Bash（铁证：`Tool "Bash" was not run because the approval request was cancelled.`） |
+| config yolo + 壳 approval-gate | ❌ | yolo-mode-approve 直接 approve，kimi 不发 request_permission |
+| session/new 注入 disabledTools | ❌ | `NewSessionRequest` 只处理 cwd/additionalDirs/mcpServers（server.ts:228） |
+| 壳侧拦截工具事件 | ❌ | Bash 在 kimi 进程内执行，壳收事件是事后 |
+| workspace agent 文件（disallowedTools） | ❌ | 发现但 ACP 会话不激活（无 profileName 选择，`--agent` 被忽略） |
+| engine `disabledTools`（driveTurn 注入） | ❌ 不可行 | kimi.exe 打包二进制无注入点；ACP `PromptRequest` 无该字段 |
+
+### 4. 验证方法论（防再次曲解源码）
+
+- **先确认 mode**：任何审批实验前查 `~/.kimi-code/config.toml` 的 `default_permission_mode`——yolo 模式结果 ≠ manual 模式。
+- **探针限制**：独立 spawn `kimi acp` 的探针 prompt 常 `end_turn` 不触发工具循环（缺 openhands 的 run 语义）——**真实链路用 openhands 壳建会话**。
+- **patch 验证加 CALLED 日志**：`_hooked` 开头无条件记录调用——区分"回调被调但放行" vs "从未被调"（本次靠它定位）。
+- **官方文档佐证**：[kimi acp 参考](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)——`session/request_permission` 标"是"（工具审批通道）；`session/set_mode` 标"是"；终端 reverse-RPC 标"否"（shell 本地执行）。
+- **wire.jsonl 取证**：`~/.kimi-code/sessions/{wd}/.../agents/main/wire.jsonl`——`interaction.request`（产 ask）/`permission.record_approval_result`（裁决结果）/`permission.set_mode`（mode）是审批链铁证。
+
+### 5. 部署注意（manual config 落地代价）
+
+- `default_permission_mode = "manual"` 是**全局**——主 agent 日常会话也变 manual（工具产 ask）。主 agent 可用 `/yolo` 或会话级 mode 覆盖；大脑/小脑 ACP 会话继承 manual（approval-gate 程序化裁决不卡自治）。
+- config 变更需**重启 kimi 进程**生效（acp-server 启动时读 config）。
 
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）
 

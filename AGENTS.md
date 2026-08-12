@@ -163,7 +163,7 @@ my_tiny_agent/
 │   ├── tools/              ToolRegistry + 12 内置工具（state/memory 工具工厂注入句柄）
 │   ├── hooks/              observe-only 事件订阅（仅装配层 import）
 │   ├── memory/             AgentStore（{cwd}/.mypi/agents）+ EngramStore（engram.md）
-│   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport；**brain-dashboard/ 观测页资产（2026-08-11 重定位，service manager 8124 托管**——serve 移除后观测页归本模块）；**approval-gate 门控已接线（2026-08-12，plan 35 约束 3 Bash 门控——service-manager agent-server def 注入，Bash reject + 白名单 approve；曾用名 `acp-hook`）**）
+│   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport；**brain-dashboard/ 观测页资产（2026-08-11 重定位，service manager 8124 托管**——serve 移除后观测页归本模块）；**approval-gate 门控已接线（2026-08-12，plan 35 约束 3 Bash 门控——service-manager agent-server def 注入，Bash reject + 白名单 approve；前提 kimi config default_permission_mode=manual 产 ask（yolo 直接 approve 无效）；曾用名 `acp-hook`）**）
 │   ├── openhands-mcp/      OpenHands 控制面（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植；**service 级 2026-08-10**：--http --port 长驻 HTTP JSON API（POST /api/command，service manager 托管 8130）+ **内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）+ goal_control 工具（主 agent 工具面）= goal 命令封装）
 │   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环；steer 已移入 openhands-mcp 内部托管——2026-08-10 plan 27），不注册——computer-use 未注册拍板，2026-08-09 移植；**e2e-mcp 例外：2026-08-12 plan 33 经项目级 .kimi-code/mcp.json 挂载给主 agent（service 托管 8126，观测工具面）**——cu_*/screen_* 仍不注册；**brain-link 服务托管 8125（2026-08-12 plan 34：约束 1 落地——大脑会话挂 brain-link cu_* 工具面 + 小脑会话挂 screen-tools screen_* 白名单，双会话 MCP 接线闭合）**）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）

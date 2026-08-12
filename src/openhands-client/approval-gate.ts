@@ -181,25 +181,63 @@ _PATCH_MARKER = "_approval_gate_patched"
 
 
 def _tool_name(tool_call):
-    """提取 tool 名（dict / 对象双形态；小写归一）。"""
+    """提取 tool 名（dict / 对象双形态；小写归一）。
+    ACP ToolCallUpdate 无 name/tool 字段——工具名在 title（如 "Running: bash -c ..." 前缀——真实 Bash 调用 title 首词是 bash，勿用 "Running: echo ..." 示例误导）
+    或 raw_input（command）；壳回调收到的是 ACP SDK ToolCallUpdate 对象。"""
     if tool_call is None:
         return ""
     if isinstance(tool_call, dict):
-        return str(tool_call.get("name") or tool_call.get("tool") or "").lower()
-    return str(getattr(tool_call, "name", None) or getattr(tool_call, "tool", None) or "").lower()
+        name = str(tool_call.get("name") or tool_call.get("tool") or "").lower()
+        if name:
+            return name
+        title = str(tool_call.get("title") or "").lower()
+        if title:
+            return _tool_name_from_title(title)
+        raw = str(tool_call.get("raw_input") or tool_call.get("rawInput") or "").lower()
+        if raw:
+            return _tool_name_from_command(raw)
+        return ""
+    name = str(getattr(tool_call, "name", None) or getattr(tool_call, "tool", None) or "").lower()
+    if name:
+        return name
+    title = str(getattr(tool_call, "title", None) or "").lower()
+    if title:
+        return _tool_name_from_title(title)
+    raw = str(getattr(tool_call, "raw_input", None) or getattr(tool_call, "rawInput", None) or "").lower()
+    if raw:
+        return _tool_name_from_command(raw)
+    return ""
+
+
+def _tool_name_from_title(title):
+    """title 形态 "Running: bash -c ..." ——取前缀后首词（真实 Bash 调用 title 首词 = bash）。"""
+    for prefix in ("running:", "bash:", "tool:"):
+        if title.startswith(prefix):
+            rest = title[len(prefix):].strip()
+            return rest.split()[0] if rest else ""
+    # 无前缀：整个 title 首词
+    return title.split()[0] if title else ""
+
+
+def _tool_name_from_command(command):
+    """raw_input 形态 "echo foo" / "bash -c ..." ——命令首词。"""
+    return command.strip().split()[0] if command.strip() else ""
 
 
 def _layout_reject(tool_call):
-    """布局保护命中 → reject 理由；否则 None（镜像 TS guardrailDecision）。"""
+    """布局保护命中 → reject 理由；否则 None（镜像 TS guardrailDecision）。
+    组合判定文本 = tool 名（title 提取）+ 原始输入（raw_input/arguments/args）——ACP
+    ToolCallUpdate 用 title/raw_input，dict 形态兼容 name/arguments。"""
     if tool_call is None:
         return None
+    name = _tool_name(tool_call)
     if isinstance(tool_call, dict):
-        name = tool_call.get("name") or tool_call.get("tool") or ""
-        raw = tool_call.get("arguments") or tool_call.get("args") or ""
+        raw = str(tool_call.get("raw_input") or tool_call.get("rawInput") or tool_call.get("arguments") or tool_call.get("args") or "")
+        title = str(tool_call.get("title") or "")
     else:
-        name = getattr(tool_call, "name", None) or getattr(tool_call, "tool", None) or ""
-        raw = getattr(tool_call, "arguments", None) or getattr(tool_call, "args", None) or ""
-    text = f"{name} {raw}" if raw else f"{name}"
+        raw = str(getattr(tool_call, "raw_input", None) or getattr(tool_call, "rawInput", None) or getattr(tool_call, "arguments", None) or getattr(tool_call, "args", None) or "")
+        title = str(getattr(tool_call, "title", None) or "")
+    text = f"{title} {name} {raw}" if (title or raw) else f"{name}"
     for pattern, desc, pid in _LAYOUT_GUARD_PATTERNS:
         try:
             if _re.search(pattern, text):

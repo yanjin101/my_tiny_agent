@@ -29,7 +29,7 @@ export async function run() {
     tests.push({ name, fn });
   };
 
-  console.log("\n📦 acp-hook（ACP 审批 hook——guardrail 判定 + monkey-patch 指令）");
+  console.log("\n📦 approval-gate（壳侧审批门控——guardrail 判定 + monkey-patch 指令）");
 
   // ---- guardrailDecision：布局保护命中 → reject 理由（desc + id）----
   test("guardrailDecision：screen_window_move 命中 → 移动窗口（布局破坏）（layout-move）", () => {
@@ -230,7 +230,7 @@ export async function run() {
   test("approvalGatePatchCode：enabled=false → no-op（不注入 patch 主体，恢复 auto-approve）", () => {
     const code = approvalGatePatchCode({ enabled: false });
     assert.ok(code.includes("enabled=false"), "注明禁用原因");
-    assert.ok(!code.includes("def _apply_acp_hook"), "不含 patch 主体");
+    assert.ok(!code.includes("def _apply_approval_gate"), "不含 patch 主体（no-op 不注入）");
     assert.ok(!code.includes("def _decide"), "不含三态判定函数");
     assert.ok(!code.includes("DeniedOutcome"), "不含 reject 响应构造（no-op）");
     assert.ok(!code.includes("SelectedOutcome"), "不含 approve 响应构造（no-op）");
@@ -246,6 +246,23 @@ export async function run() {
     assert.ok(code.includes("自定义危险操作"), "自定义 desc 内嵌");
     assert.ok(code.includes("my_custom_danger"), "自定义 regex 内嵌");
     assert.ok(!code.includes("layout-move"), "默认模式被自定义替换");
+  });
+
+  test("approvalGatePatchCode：ACP ToolCallUpdate 字段提取（title/raw_input——2026-08-12 集成验证修复）", () => {
+    const code = approvalGatePatchCode();
+    // _tool_name 支持 ACP ToolCallUpdate 的 title/raw_input（壳回调收到的是 ACP SDK 对象，无 name/tool 字段）
+    assert.ok(code.includes("def _tool_name_from_title"), "含 title 提取辅助函数");
+    assert.ok(code.includes("def _tool_name_from_command"), "含 raw_input 提取辅助函数");
+    assert.ok(code.includes('getattr(tool_call, "title", None)'), "含 title 属性提取");
+    assert.ok(code.includes('getattr(tool_call, "raw_input", None)'), "含 raw_input 属性提取");
+    assert.ok(code.includes('"raw_input"'), "含 raw_input dict 提取");
+    // _layout_reject 组合 title+name+raw 判定
+    assert.ok(code.includes('f"{title} {name} {raw}"'), "布局保护组合判定文本（title+name+raw）");
+    // 行为断言：title 前缀提取（防提取逻辑错误——2026-08-12 修复的那类 bug）
+    assert.ok(code.includes('for prefix in ("running:", "bash:", "tool:")'), "title 前缀元组（running/bash/tool）");
+    assert.ok(code.includes("title.startswith(prefix)"), "title 前缀匹配逻辑");
+    assert.ok(code.includes("rest.split()[0]"), "title 前缀后首词提取");
+    assert.ok(code.includes("command.strip().split()[0]"), "raw_input 命令首词提取");
   });
 
   test("approvalGatePatchCode：生成代码无盘符硬编码（no-user-path）", () => {

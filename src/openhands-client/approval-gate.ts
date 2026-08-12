@@ -9,7 +9,7 @@
 //   acp 子进程）调工具 → kimi 权限门（manual → fallback-ask）→ ACP
 //   request_permission → **壳 _OpenHandsACPBridge.request_permission 回调（决策端，
 //   当前 auto-approve）**。本模块定义门控判定（约束 3 Bash 门控，plan 35）：
-//     - 布局保护命中（LAYOUT_GUARD_PATTERNS）→ reject（拒绝执行）
+//     - 观测面板保护命中（LAYOUT_GUARD_PATTERNS）→ reject（拒绝执行）
 //     - Bash 工具 → reject（物理禁 bash——走捷径行为根除，三分屏操作面走 screen_* 点图标）
 //     - 白名单工具（screen_* MCP 等）→ approve（程序化秒批，不卡审批）
 //     - 其他 → 调原方法放行
@@ -37,8 +37,8 @@ export interface ApprovalGateOptions {
 export const BASH_TOOL_NAMES = ["bash"] as const;
 
 /** 白名单工具名前缀（默认 screen_*——小脑正常屏幕操作工具，程序化秒批；
- *  注意：screen_window_move/screen_layout_windows 等布局破坏工具**优先被布局保护
- *  reject**（三分屏是主 agent 摆好的，不许动）——布局保护 > 白名单。 */
+ *  窗口移动类（screen_window_move/screen_layout_windows）已从布局保护移除（plan 36
+ *  决策 5：小脑可执行，决策归 workflow）——不再被保护拒绝，按白名单秒批。 */
 export const APPROVAL_GATE_ALLOW_PREFIXES = ["screen_"] as const;
 
 /** 门控决策（三态）：reject（拒绝，kimi 不执行）/ approve（白名单秒批）/
@@ -55,12 +55,10 @@ export interface DecideApprovalGateOptions {
   allowPrefixes?: string[];
 }
 
-/** 布局保护模式（复用归档 LAYOUT_GUARD_PATTERNS——窗口移动/布局/观测面板）。
- *  匹配语义：tool 名 + 参数文本上的有界正则（\b 锚定），避免 `.*X.*` 过度宽松误拦。 */
+/** 布局保护模式（仅观测面板——窗口移动类已移除，plan 36 决策 5：小脑可执行，
+ *  决策归 workflow，不做状态化门控）。匹配语义：tool 名 + 参数文本上的有界正则
+ *  （\b 锚定），避免 `.*X.*` 过度宽松误拦。 */
 export const LAYOUT_GUARD_PATTERNS: Array<[string, string, string]> = [
-  [String.raw`\bscreen_window_move\b`, "移动窗口（布局破坏）", "layout-move"],
-  [String.raw`\bscreen_layout_windows\b`, "重新布局窗口（布局破坏）", "layout-arrange"],
-  [String.raw`\b(?:SetWindowPos|MoveWindow)\b`, "窗口移动 API（布局破坏）", "layout-win32"],
   [String.raw`\bbrain-dashboard\b`, "观测面板操作（干扰观测）", "layout-observe"],
 ];
 
@@ -92,13 +90,14 @@ export function guardrailDecision(
 
 /**
  * 门控决策（三态，约束 3 Bash 门控——plan 35）。判定顺序（优先级从高到低）：
- *   1. 布局保护命中（guardrailDecision）→ reject（最严格——三分屏是主 agent 摆好的，不许动）
+ *   1. 观测面板保护命中（guardrailDecision）→ reject（观测面板干扰观测，最严格）
  *   2. Bash 工具名匹配 → reject（物理禁 bash——无脚本捷径，三分屏操作面走 screen_* 点图标）
  *   3. 白名单前缀匹配 → approve（程序化秒批，不卡正常 screen_* 操作审批）
  *   4. 其他 → pass（调原方法放行，壳原生 auto-approve）
  * - tool 名大小写不敏感（kimi tool 名恒小写，防御性 toLowerCase——对齐 guardrailDecision
  *   的精确匹配语义：布局模式本身大小写敏感，tool 名层不敏感）。
- * - 布局保护 > 白名单：screen_window_move 虽属 screen_*，仍被布局保护 reject。
+ * - 窗口移动类已移除保护（plan 36 决策 5）——screen_window_move/screen_layout_windows
+ *   按白名单 approve（小脑可执行，布局决策归 workflow）。
  */
 export function decideApprovalGate(
   toolCall: { tool: string; args?: string },
@@ -172,7 +171,7 @@ ${pyStrList(bashNames)}
 ]
 
 # 白名单工具名前缀（与 TS 侧 APPROVAL_GATE_ALLOW_PREFIXES 同源——screen_* 程序化秒批；
-# 注意布局保护 > 白名单：screen_window_move 等布局破坏工具仍被 reject）
+# 窗口移动类已移除保护（plan 36 决策 5）——screen_window_move 等按白名单 approve）
 _ALLOW_PREFIXES = [
 ${pyStrList(allowPrefixes)}
 ]
@@ -249,9 +248,9 @@ def _layout_reject(tool_call):
 
 
 def _decide(tool_call):
-    """三态门控判定（镜像 TS decideApprovalGate，判定顺序：布局 → Bash → 白名单 → pass）。
+    """三态门控判定（镜像 TS decideApprovalGate，判定顺序：观测面板保护 → Bash → 白名单 → pass）。
     返回 (action, reason)：("reject", 理由) / ("approve", None) / ("pass", None)。"""
-    # 1 布局保护（最严格——三分屏是主 agent 摆好的，不许动）
+    # 1 观测面板保护（最严格——干扰观测仍拒）
     reason = _layout_reject(tool_call)
     if reason is not None:
         return ("reject", reason)

@@ -19,7 +19,8 @@
 ## 接口规范（新增能力往哪挂——开闭原则落点）
 
 - 新增 **cu_\* 工具** → `brain-link.ts` TOOLS 数组 + `call()`/`callCerebellum()` case 分发（11 工具固定；手写 stdio JSON-RPC 2024-11-05）
-- 新增 **e2e_\* 工具** → `e2e-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（官方 SDK McpServer；goals 端点薄封装）
+- 新增 **e2e_\* 工具** → `e2e-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（官方 SDK McpServer；goals 端点薄封装）；**stop_goal = 命令链**（goal stop + 注入「停止收尾」指令 → 大脑自主停小脑 + 收尾 → 状态核对大脑+小脑全 paused/finished 才返回 ok，`StopGoalCascadeResult{action, brain, cerebellum, ok}`）
+- 新增 **computer_use 类 goal 注入** → `computer-use-user-interact.ts`（COMPUTER_USE_USER_INTERACT_TEMPLATE 注入模板 + buildComputerUseGoalInstruction 占位符替换 + buildThreeScreenWorkflow 搭屏 workflow + resolveThreeScreenNorm 归一化解析；e2e_spawn 按 goal 含 computer_use 正则分流注入，非 computer_use 回退通用模板）
 - 新增 **传输/共享层** → `http-mcp.ts` startHttpMcpServer（streamable-http；jsonSchemaToZodShape 参数透传）
 - 新增 **类型/环境变量** → `types.ts`（ToolDef/BrainLinkServerOptions/ClientFactory + ENV）
 - 新增 **判定/介入逻辑** → 不上移本模块（e2e_observe 无副作用、e2e_intervene 仅用户叫停；裁判 = 官方 goal 循环 + errHits 确定性程序）
@@ -49,5 +50,6 @@
 - design: `project_develop_docs/designs/openhands-tools.md`（终态）
 - plan: `project_develop_docs/plans/06-openhands-tools.md`（06 移植 ticket）
 - README: `src/openhands-tools/README.md`（外部认知——工具描述/API）
+- computer-use 封装: `src/openhands-tools/computer-use-user-interact.ts`（goal 注入模板 + 搭屏 workflow + 归一化解析；spec `project_develop_docs/specs/computer-use/computer-use-user-interact.md` + design `project_develop_docs/designs/computer-use/computer-use-user-interact.md`）
 - 审查专家: `.agents/agents/openhandstools-reviewer.md`（spec 决策表 + 已知坑）
 - 测试: `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts`（steer 测试已随实现移入 `src/openhands-mcp/commands/steer.test.ts`，plan 27）

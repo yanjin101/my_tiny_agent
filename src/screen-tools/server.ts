@@ -2,7 +2,7 @@
 // src/screen-tools/server.ts — screen 工具服务 MCP stdio server
 // 移植自参考源 openhand_service/tools/server.ts（参考源 = MYPI_REF），保留逻辑：
 //   形态：小脑唯一 MCP 面——经壳 session/new 的 mcpServers 转发，kimi（小脑）连
-//   本 server，只见 11 个 screen_* 工具（= check-workflow 白名单，废弃的
+//   本 server，只见 13 个 screen_* 工具（= check-workflow 白名单，废弃的
 //   screen_scroll 不暴露，见 types.ts 注）。screen-mcp 细节在 ScreenMcpBridge
 //   （tools/screen-bridge.ts），本文件只做协议分发。
 // 协议（对齐 engine MCP server 模式，冻结参考）：stdio JSON-RPC 2.0，每行一个

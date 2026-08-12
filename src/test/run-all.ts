@@ -61,6 +61,7 @@ async function runAll() {
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
+    await runOnly("layout-norm", "../screen-mcp/src/layout-norm.test.ts", "run");
     await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
@@ -153,6 +154,10 @@ async function runAll() {
   // screen-tools 消费层测试（08 移植）
   const screenToolsTest = await import("../screen-tools/screen-tools.test.ts");
   await screenToolsTest.run();
+
+  // screen-mcp 三列布局归一化测试（plan 36——纯函数，零 Win32 依赖）
+  const layoutNormTest = await import("../screen-mcp/src/layout-norm.test.ts");
+  await layoutNormTest.run();
 
   // session-start-env hook 测试（plan 35 约束 3 三分屏环境准备——env.md → AGENTS.md 专属节）
   const sessionStartEnvTest = await import("../../.agents/hooks/session-start-env/handler.test.ts");

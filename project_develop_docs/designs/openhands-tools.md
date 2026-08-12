@@ -6,7 +6,7 @@
 
 ## 目标终态
 
-`src/openhands-tools/` 是一个自包含的 MCP 工具面模块：`brain-link`（手写 stdio MCP，cu_* 11 工具控制小脑）+ `e2e-mcp`（官方 SDK MCP，e2e_* 4 工具观测大脑闭环）+ `http-mcp`（共享 streamable-http 传输层）+ `timeout`（超时包装）。全部消费 openhands-client 门面（App 级无状态句柄，per-session keyed），**不注册到工具面**（computer-use 未注册拍板），硬编码路径全 env 注入，测试零外部依赖可跑。
+`src/openhands-tools/` 是一个自包含的 MCP 工具面模块：`brain-link`（手写 stdio MCP，cu_* 11 工具控制小脑）+ `e2e-mcp`（官方 SDK MCP，e2e_* 5 工具观测大脑闭环）+ `http-mcp`（共享 streamable-http 传输层）+ `timeout`（超时包装）。全部消费 openhands-client 门面（App 级无状态句柄，per-session keyed），**不注册到工具面**（computer-use 未注册拍板），硬编码路径全 env 注入，测试零外部依赖可跑。
 
 ## 架构
 
@@ -20,7 +20,7 @@
 ┌──────────────────────────┐  ┌──────────────────────────┐
 │ brain-link.ts         │  │ e2e-mcp.ts               │
 │ 手写 stdio JSON-RPC      │  │ McpServer + SDK transport│
-│ cu_* 11 工具（cerebellum+ │  │ e2e_* 4 工具             │
+│ cu_* 11 工具（cerebellum+ │  │ e2e_* 5 工具             │
 │   review 分区）           │  │   goal 循环 + errHits 验收│
 └──────────────┬───────────┘  └─────────────┬────────────┘
                │                            │
@@ -42,7 +42,7 @@
 ```mermaid
 graph TD
     A[agent 大脑/主 agent] -->|MCP stdio| B[brain-link: cu_* 11 工具]
-    A -->|MCP SDK| C[e2e-mcp: e2e_* 4 工具]
+    A -->|MCP SDK| C[e2e-mcp: e2e_* 5 工具]
     B --> H[http-mcp: streamable-http 共享传输]
     C --> H
     B -->|createOpenHandsClient| F[openhands-client 门面]
@@ -87,7 +87,7 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): 
 | 模块职责 | 不属于本模块的 |
 |---------|---------------|
 | cu_* 11 工具（cerebellum 控制 + review 复盘） | screen 工具服务（dispatch/digest/layout，computer-use 链路裁剪） |
-| e2e_* 4 工具（goal 循环 + errHits 验收 + 复盘确认） | 自动审批（ToolStateTracker，判定权在消费方） |
+| e2e_* 5 工具（goal 循环 + errHits 验收 + 复盘确认 + e2e_events 事件流审计 pit82） | 自动审批（ToolStateTracker，判定权在消费方） |
 | MCP server 形态（stdio 手写 / SDK / http 传输） | 工具注册接入（computer-use 未注册，后续按需） |
 | 硬编码路径 env 注入（OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR） | goal_memory 目录结构约定（本项目后续定） |
 | per-session keyed client 管理 | 模块级隐式持有（参考源 `let brainClient` 反模式，消除） |

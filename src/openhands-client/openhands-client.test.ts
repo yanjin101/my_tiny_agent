@@ -377,6 +377,17 @@ export async function run() {
     assert.ok(t.calls.some((c) => c.startsWith("sessionCancel:")), "abort 走 sessionCancel");
   });
 
+  test("命令流：abort RUNNING → PAUSED（interrupt 语义——大脑能停 running 小脑，plan 36 决策 6）", async () => {
+    const t = makeTransport();
+    const { client } = makeClient(t);
+    await client.run();
+    assert.equal(client.status().execution_status, Status.RUNNING);
+    const aborted = await client.abort();
+    assert.equal(aborted.execution_status, Status.PAUSED, "RUNNING abort → PAUSED（会话保留可 resume）");
+    assert.ok(aborted.session_id !== null, "PAUSED 保留会话（resume 续跑）");
+    assert.ok(t.calls.some((c) => c.startsWith("sessionCancel:")), "abort RUNNING 走 sessionCancel 打断");
+  });
+
   test("命令流：WAITING → finish（自研决策边，卡点 2.2 拍板）", async () => {
     const t = makeTransport();
     const { client, dir: cdir } = makeClient(t);

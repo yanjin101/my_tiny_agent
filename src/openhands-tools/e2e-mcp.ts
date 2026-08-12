@@ -4,8 +4,10 @@
 //   - BRAIN_STATE_DIR / auditsDir 硬编码参考源 mcp_service 布局 → ENV 注入（no-user-path）
 //   - SKILL.md 模板（参考源读 computer-use 模块外部资产）→ **内联泛化模板常量**
 //     （去掉 computer-use 专属机制：screen_perceive/观测面板；保留通用闭环协议——
-//     plan 35 约束 3 加回「环境准备（三分屏）」段：大脑闭环第一义务 = 确认 env.md
-//     已注入 + 三分屏就位（小脑 screen_* 点图标，无 bash 捷径——Bash 门控））
+//     plan 35 约束 3 加回「环境准备（三分屏）」段；plan 36 改可执行语义：搭屏 =
+//     cu_run 小脑执行搭屏 workflow（归一化坐标）+ 收尾协议停止分支；computer_use 类
+//     goal 注入 computer_use_user_interact 封装层，GOAL_INSTRUCTION_TEMPLATE 保留
+//     作非 computer_use 场景回退）
 //   - 消除模块级 `let brainClient` 反模式（参考源自标"反模式边缘"）→ per-session keyed Map
 // 形态：http 长驻 MCP（:8126，service 管理）——主 agent 只挂本 MCP（约束工具面：
 //   看不到 cu_*/screen_*），e2e 工具内部封装官方 goal 端点（薄封装）+ 壳结论 +
@@ -16,9 +18,10 @@
 
 import { join } from "node:path";
 
+import { buildComputerUseGoalInstruction } from "./computer-use-user-interact.ts";
 import { createOpenHandsClient } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
-import type { OpenHandsClient } from "../openhands-client/index.ts";
+import type { ConversationSummary, OpenHandsClient } from "../openhands-client/index.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { jsonSchemaToZodShape } from "./http-mcp.ts";
@@ -58,9 +61,10 @@ function createBrainClient(workDir: string): OpenHandsClient {
 // goal 指令模板（内联泛化——参考源读 computer-use SKILL.md 外部资产，本项目无此资产；
 //   保留通用闭环协议骨架：执行→观察→沉淀→迭代，去 computer-use 专属机制：
 //   三分屏观测面/screen_perceive/观测面板/mermaid 报错检测。占位符替换逻辑同参考源）
-// 注意（约束 3，plan 35）：环境准备（三分屏）段在 plan 33 内联泛化时被裁剪，
-//   本轮**加回**——大脑闭环第一义务 = 确认 env.md 已注入 + 三分屏就位
-//   （小脑 screen_* 点图标，无 bash 捷径——bash 被 agent-server 层物理门控）。
+// 注意（约束 3，plan 35 + 36）：环境准备（三分屏）段——大脑闭环第一义务 = 确认 env.md
+//   已注入 + 三分屏就位；plan 36 改可执行语义：搭屏 = cu_run 小脑执行搭屏 workflow
+//   （归一化坐标），确认就位后进入任务闭环（无 bash 捷径——Bash 门控）；收尾协议加
+//   停止分支（被叫停：先停小脑 → 复盘 → finish）。
 // ---------------------------------------------------------------------------
 const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后台小脑执行 workflow，完成【执行→观察→沉淀→迭代】闭环，直到验收标准达成或确证无法达成。
 
@@ -78,7 +82,9 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
   hook 自动（环境文件 .mypi/goal_memory/env.md，每次会话启动重读写入 AGENTS.md）
 - 三分屏就位：屏 1 kimi 终端（主 agent 用户控制面）/ 屏 2 brain-dashboard 观测页
   （8124）/ 屏 3 VS Code 操作面（小脑实际操作面——屏 3 不动，防干扰 OCR 感知）
-- 三分屏搭建走**小脑 screen_* 点图标**（如左下角 VS Code 图标启动操作面）——
+- 三分屏搭建 = **cu_run 小脑执行「搭屏 workflow」**（归一化坐标：screen_windows_list
+  枚举 → 按标题匹配 hwnd → screen_layout_windows 三列平铺 → screen_perceive 确认；
+  绝对像素 = 归一化 × screen_screen_size，工具计算）——**确认三分屏就位后才进入任务闭环**；
   **无 bash 捷径**（bash 被 agent-server 层物理门控 reject——约束 3 Bash 门控）
 - 主 agent 是观测者不碰屏幕（观测者纪律）
 
@@ -96,6 +102,11 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
 - 介入用 cu_abort + cu_run（带修订指令），不用 interrupt+resume
 - 判状态以壳为准（状态端点），不自行假设
 - 防假阴性靠感知质量（小脑侧），大脑基于信息决策、不独立再查
+
+【收尾协议（被叫停时）】
+- 收到「停止收尾指令」（主 agent e2e_intervene stop_goal 注入）→ 立即进入收尾，不再继续任务闭环：
+  **先停小脑**（cu_abort/cu_cleanup 停小脑——running 可中断，确认小脑 paused）
+  → cu_review 复盘沉淀（坑记录 + 复盘审计）→ finish 收尾
 `;
 
 /** goal 指令模板（内联常量——单一事实源在模块内，测试可断言"闭环流程"字样） */
@@ -106,6 +117,41 @@ function loadGoalInstruction(goal: string, acceptance: string): string {
     .replace(/<goal 主题>/g, "e2e-" + Date.now().toString(36))
     .replace(/<验收标准>/g, acceptance)
     .replace(/当前 vN/, "当前 v0");
+}
+
+// ---------------------------------------------------------------------------
+// stop_goal 命令链（大脑+小脑一体停止——主 agent 一次 stop = 执行单元整体停，程序保障）
+// 时序：官方 goal stop + 注入停止收尾指令 → 大脑自主停小脑（cu_abort/cu_cleanup）
+//   → 自收尾（复盘 + finish）→ e2e-mcp 核对壳状态（大脑 + 小脑）——
+//   命令链自上而下，e2e-mcp 只注入指令 + 核对状态，不越级 interrupt 小脑
+// ---------------------------------------------------------------------------
+
+/** 停止态判定（goal stop 后 PAUSED；收尾完成后 FINISHED——两者都算停） */
+const isStopped = (s: string | null | undefined): boolean => s === "paused" || s === "finished";
+
+/** stop_goal 级联状态核对判定（纯函数——大脑 stopped 且 壳中无残留非大脑会话；测试直接断言） */
+export function computeStopCascadeOk(
+  brainStatus: string | undefined,
+  others: Array<{ sessionId: string; executionStatus: string }>,
+): boolean {
+  return isStopped(brainStatus) && others.every((s) => isStopped(s.executionStatus));
+}
+
+/** 状态核对轮询参数（小脑收尾 = 大脑自主执行需等待；工具调用 30s 超时前返回，超时如实报 ok=false） */
+const STOP_CASCADE_POLL_MS = 500;
+const STOP_CASCADE_TIMEOUT_MS = 20_000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** stop_goal 注入大脑的「停止收尾」指令（命令链第 2 环——大脑收到后先停小脑 → 复盘 → finish） */
+const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 先停小脑（cu_abort/cu_cleanup 停小脑，running 可中断，确认小脑 paused）；② cu_review 复盘沉淀（坑记录 + 复盘审计）；③ finish 收尾。不再继续任务闭环。`;
+
+/** stop_goal 级联结果：大脑 + 小脑全部 paused/finished 才返回 ok（状态核对，不代执行） */
+export interface StopGoalCascadeResult {
+  action: "stop_goal";
+  brain: { session_id: string; execution_status: string };
+  cerebellum: { session_id: string | null; execution_status: string | null };
+  ok: boolean; // 全部 paused/finished
 }
 
 // ---------------------------------------------------------------------------
@@ -134,9 +180,18 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { goalId: { type: "string" } } },
   },
   {
+    name: "e2e_events",
+    description:
+      "大脑闭环事件流（观测，无副作用）：消费壳事件 API（/api/conversations/{id}/events/search——与前端观测页 brain-dashboard 同源），返回大脑/小脑最近事件（工具调用/阶段汇报/回复文本），决策过程审计用。参数：goalId（可选，默认最近大脑会话）、after（游标，可选增量）、limit（默认 50）。cron 轮询观察主通道（pit82：定时机制 + 工具面消费，不原生读文件/curl）。",
+    inputSchema: {
+      type: "object",
+      properties: { goalId: { type: "string" }, after: { type: "number" }, limit: { type: "number" } },
+    },
+  },
+  {
     name: "e2e_intervene",
     description:
-      "仅用户叫停时终止大脑闭环（v2：无主 agent 自主介入语义）：stop_goal（官方 goal 循环停止，会话保留，可 resume）/ abort（弃会话）/ finish（收尾）。参数：action + reason（可选）。",
+      "仅用户叫停时终止大脑闭环（v2：无主 agent 自主介入语义）：stop_goal（命令链——官方 goal stop + 注入「停止收尾」指令 → 大脑自主停小脑 + 收尾 → 状态核对大脑+小脑全 paused/finished 才返回 ok，StopGoalCascadeResult；会话保留可 resume）/ abort（弃会话）/ finish（收尾）。参数：action + reason（可选）。",
     inputSchema: {
       type: "object",
       properties: {
@@ -195,7 +250,12 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
         throw new Error("e2e_spawn: goal 与 acceptance 必填");
       }
       const client = clientFactory(workDir);
-      const instruction = loadGoalInstruction(goal, acceptance);
+      // computer_use 类 goal → computer_use_user_interact 封装层（搭屏前置 + 执行纪律 +
+      // 闭环协议引用，不内联通用闭环协议）；非 computer_use → 通用 GOAL_INSTRUCTION_TEMPLATE
+      // （保留作回退，原行为不变）
+      const instruction = /computer_use/i.test(goal)
+        ? buildComputerUseGoalInstruction(goal, acceptance)
+        : loadGoalInstruction(goal, acceptance);
       // 官方 goal 循环（objective = 完整闭环指令；后台自治 loop）。
       // sessionMode="default"（plan 35 终局：per-run 会话级注入——大脑会话走审批流，
       // approval-gate 壳回调门控 Bash；主 agent 独立会话不传保持 yolo，无需改全局 config）
@@ -213,12 +273,54 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
       const status = await c.status();
       return { status };
     }
+    case "e2e_events": {
+      // 事件流观测（pit82 工具面消费）：壳事件 API（与前端观测页同源），决策过程审计
+      const c = resolveBrainClient(goalId, workDir);
+      // session_id：goalId 提供即用它；否则 brainClients Map 最近 key（Map key = session_id）
+      const sessionId = goalId ?? [...brainClients.keys()].at(-1) ?? "";
+      if (sessionId.length === 0) throw new Error("e2e_events: 无可用会话（先 e2e_spawn 建大脑）");
+      const limit = typeof args.limit === "number" ? args.limit : 50;
+      const events = await c.sessionOps.events(sessionId, limit);
+      return { session_id: sessionId, events, count: Array.isArray(events) ? events.length : 0 };
+    }
     case "e2e_intervene": {
       const action = String(args.action ?? "");
       const c = resolveBrainClient(goalId, workDir);
       switch (action) {
         // v2：仅用户叫停时终止——工具面语义即约束（无 resume/自主介入动作）
-        case "stop_goal": return { action, result: await c.goalStop() };
+        case "stop_goal": {
+          // 命令链（自上而下，e2e-mcp 不越级 interrupt 小脑——主 agent 只管大脑，大脑管小脑）：
+          // ① 官方 goal stop（停大脑 goal 循环，会话保留可 resume）
+          // ② 注入「停止收尾」指令（大脑收到 → 先停小脑 → 复盘 → finish）
+          // ③ 状态核对：大脑 + 小脑全部 paused/finished 才返回 ok（壳状态，轮询不等残留）
+          await c.goalStop();
+          const brainId = (await c.status()).session_id;
+          if (brainId === null) throw new Error("e2e_intervene stop_goal: 无大脑会话（goal 未启动）");
+          await c.sessionOps.sendMessage(brainId, STOP_WRAPUP_INSTRUCTION);
+          const deadline = Date.now() + STOP_CASCADE_TIMEOUT_MS;
+          let brainShell: ConversationSummary | undefined;
+          let others: ConversationSummary[] = [];
+          for (;;) {
+            brainShell = await c.sessionOps.status(brainId);
+            const all = await c.list();
+            // 小脑 = 壳会话列表中非大脑会话（单执行单元语义：一个大脑 + 至多一个小脑；
+            //   全部非大脑会话都停 = 无残留）
+            others = all.filter((s) => s.sessionId !== brainId);
+            if (computeStopCascadeOk(brainShell?.executionStatus, others)) break;
+            if (Date.now() >= deadline) break;
+            await sleep(STOP_CASCADE_POLL_MS);
+          }
+          const brainStatus = brainShell?.executionStatus ?? "unknown";
+          const cerebellum = others[0];
+          return {
+            action,
+            brain: { session_id: brainId, execution_status: brainStatus },
+            cerebellum: cerebellum === undefined
+              ? { session_id: null, execution_status: null }
+              : { session_id: cerebellum.sessionId, execution_status: cerebellum.executionStatus },
+            ok: computeStopCascadeOk(brainStatus, others),
+          } satisfies StopGoalCascadeResult;
+        }
         case "abort":
         case "finish": {
           const result = action === "abort"

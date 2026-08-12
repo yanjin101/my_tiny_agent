@@ -61,7 +61,7 @@ graph TD
 
 | 角色 | 工具面 | 职责 | 不做什么 |
 |------|--------|------|---------|
-| 主 agent（观测者） | e2e MCP 4 工具 | 建大脑给 goal、和用户一起看进度、用户叫停时终止、转达结论 | 不裁判、不判停滞、不自主介入 |
+| 主 agent（观测者） | e2e MCP 5 工具 | 建大脑给 goal、e2e_observe/e2e_events 看进度（事件流审计 pit82）、用户叫停时终止、转达结论 | 不裁判、不判停滞、不自主介入 |
 | 大脑（闭环执行者） | brain-control cu_* | 写 workflow → 驱动小脑 → 观察 → 复盘 → 迭代 | 不变 |
 | 小脑（执行者） | screen-tools screen_* | 感知/操作 | 不变 |
 | 裁判（程序化） | 官方 goal 循环 + errHits | judge_goal 审结果 + errHits 确定性验收 | 抽离出主 agent |

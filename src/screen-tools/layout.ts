@@ -111,6 +111,10 @@ export async function cmdLayoutWindows(
   rightHwnd: number,
   options: PyEnvOptions = {},
 ): Promise<CmdResult> {
+  // ⚠️ 双实现差异（plan 37，agent.md 纪律 10）：本 Python 路径仅二列 + 硬编码 1280×1400（2560 屏宽假设），
+  //   未同步引擎 FFI 路径（mcp-server.ts layoutWindows）的三列归一化（norm_left/norm_mid，plan 36）。
+  //   当前无活跃使用者（tool-service 已删，http 生产路径走 bridge.call 直通引擎 FFI 归一化生效）；
+  //   stdio 遗留路径（entry.ts → dispatch）复用前需同步三列+归一化。schema 承诺 mid_hwnd/norm_*，本路径静默丢弃——勿按 schema 传参。
   const projectRoot = options.projectRoot ?? resolveProjectRoot();
   const py = options.venvPy ?? resolveVenvPy(projectRoot);
   const placeScript = win32PlaceScript(projectRoot);

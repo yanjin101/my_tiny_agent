@@ -6,7 +6,7 @@ cu_*/e2e_* 工具面（MCP server 形态）——大脑经 cu_* 控制小脑（b
 
 openhands-client 的**消费方形态**（与 CLI 命令面互补）：**MCP 工具面**，agent 会话内直接调用。两个工具面：
 - **brain-link**（cu_* 11 工具，手写 stdio MCP，零 SDK 依赖）：cerebellum 分区 10 个（cu_run 控制小脑 run / cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events 长轮询）+ review 分区 1 个（cu_review 写 goal_memory 复盘，resolve 白名单防 `../` 逃逸）
-- **e2e-mcp**（e2e_* 4 工具，官方 SDK MCP）：e2e_spawn（官方 goal 循环启动）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
+- **e2e-mcp**（e2e_* 5 工具，官方 SDK MCP）：e2e_spawn（官方 goal 循环启动——computer_use 类 goal 走 computer-use-user-interact 封装层注入）/ e2e_observe（进度快照，无副作用）/ **e2e_events（事件流观测——消费壳事件 API `/api/conversations/{id}/events/search`（与前端观测页 brain-dashboard 同源），决策过程审计，cron 轮询观察主通道，pit82）** / e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 
 **定位（2026-08-09 spec 拍板）**：
 - **不注册到工具面**（computer-use 未注册拍板延续）——骨架 + 测试可跑，接入按需
@@ -23,7 +23,8 @@ src/openhands-tools/
 ├── timeout.ts            ← withTimeout 超时包装（零依赖）
 ├── http-mcp.ts           ← MCP streamable-http 传输层（brain-link/e2e-mcp 共享；日志目录 env 注入）
 ├── brain-link.ts      ← cu_* 11 工具（手写 stdio JSON-RPC 2024-11-05；--http --port 8125 入口）
-├── e2e-mcp.ts            ← e2e_* 4 工具（官方 SDK；per-session keyed client；--http --port 8126 入口）
+├── e2e-mcp.ts            ← e2e_* 5 工具（官方 SDK；per-session keyed client；--http --port 8126 入口；e2e_events 事件流观测——壳事件 API 与前端同源，pit82）
+├── computer-use-user-interact.ts ← computer_use 类 goal 用户交互封装层（goal 注入模板 + 搭屏 workflow + 归一化解析，plan 37；e2e_spawn 注入分流引用）
 ├── brain-link.test.ts ← 虚拟 stdio PairIO 测试（工具面/白名单/越界，6 用例）
 └── e2e-mcp.test.ts       ← mock client 注入测试（goalStart/errHits 三分支，12 用例）
 ```
@@ -61,9 +62,10 @@ src/openhands-tools/
 
 | 工具 | 用途 | 关键参数 |
 |------|------|---------|
-| `e2e_spawn` | 建大脑会话给 goal（官方 goal 循环启动，注入完整闭环指令） | `goal` / `acceptance`（验收标准，如"errHits 非空"）/ `workDir?` |
+| `e2e_spawn` | 建大脑会话给 goal（官方 goal 循环启动，注入完整闭环指令——**computer_use 类 goal 走 computer-use-user-interact 封装层注入**：搭屏前置 + computer_use 执行纪律 + 闭环协议引用；非 computer_use 回退通用模板） | `goal` / `acceptance`（验收标准，如"errHits 非空"）/ `workDir?` |
 | `e2e_observe` | 大脑闭环进度快照（只观测，无副作用——不判停滞不介入） | `goalId?`（默认最近大脑会话） |
-| `e2e_intervene` | 仅用户叫停时终止大脑闭环 | `action`（stop_goal/abort/finish）/ `reason?` |
+| `e2e_events` | 大脑闭环事件流（决策过程审计——消费壳事件 API `/api/conversations/{id}/events/search`，与前端观测页同源；cron 轮询观察主通道 pit82，不原生读文件/curl） | `goalId?` / `after?` / `limit?`（默认 50） |
+| `e2e_intervene` | 仅用户叫停时终止大脑闭环；**stop_goal = 命令链**（① 官方 goal stop → ② 注入「停止收尾」指令（大脑先停小脑 cu_abort/cu_cleanup → 复盘 → finish）→ ③ 状态核对大脑+小脑全 paused/finished 才返回 ok）——返回 `StopGoalCascadeResult{action, brain, cerebellum, ok}`（不再 `{action, result}`）；abort = 弃会话 / finish = 收尾 | `action`（stop_goal/abort/finish）/ `reason?` |
 | `e2e_result` | 收结论（官方 final_response + errHits 确定性验收 + 复盘确认） | `goalId?` |
 
 ## 核心 API
@@ -72,7 +74,7 @@ src/openhands-tools/
 - `setClientFactory(factory)` + `handleCall(name, args)` —— e2e-mcp 工具分发（factory 注入测试 mock；注入时清 per-session Map）
 - `startHttpMcpServer({port, name, tools, callTool})` —— streamable-http 长驻 server（每请求新建 McpServer，防连接复用）
 - `withTimeout(p, ms, label)` —— 超时包装（TimeoutError）
-- 环境变量：`OH_BASE_URL` / `OH_PROJECT_ROOT` / `OH_WORKDIR`（brain-link 工作目录，默认项目根）/ `OH_STATE_DIR`（默认 `{root}/.mypi/openhands`）/ `GOAL_MEMORY_ROOT`（默认 `{root}/.mypi/goal_memory`）/ `AUDITS_DIR` / `OH_CEREBELLUM_MCP_CONFIG`（service 托管注入 plan 34：小脑会话挂 screen-tools screen_* 白名单禁 bash）/ `OH_BRAIN_MCP_CONFIG`（service 托管注入 plan 34：大脑会话挂 brain-link cu_* 工具面）/ `OPENHANDS_TOOLS_LOG_DIR`
+- 环境变量：`OH_BASE_URL` / `OH_PROJECT_ROOT` / `OH_WORKDIR`（brain-link 工作目录，默认项目根）/ `OH_STATE_DIR`（默认 `{root}/.mypi/openhands`）/ `GOAL_MEMORY_ROOT`（默认 `{root}/.mypi/goal_memory`）/ `AUDITS_DIR` / `OH_CEREBELLUM_MCP_CONFIG`（service 托管注入 plan 34：小脑会话挂 screen-tools screen_* 白名单禁 bash）/ `OH_BRAIN_MCP_CONFIG`（service 托管注入 plan 34：大脑会话挂 brain-link cu_* 工具面）/ `OH_THREE_SCREEN_NORM`（三分屏归一化坐标覆盖，格式 "0.25,0.25,0.5"——0-1 归一化宽度占比，搭屏 workflow 用，plan 37）/ `OPENHANDS_TOOLS_LOG_DIR`
 
 ## Scope 归属（06 移植）
 

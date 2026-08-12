@@ -5,7 +5,7 @@
 
 ## 业务场景
 
-agent 需要操作电脑屏幕（感知 + 输入）：screen 工具服务 = **消费层（MCP 面）+ 自研引擎（screen-mcp）** 两层。消费层暴露 11 个 screen_* 工具（MCP stdio/http server），经 ScreenMcpBridge spawn 引擎并映射 desktop_*→screen_* 调用；引擎做截图（koffi GDI）、感知（Paddle + win OCR 双通道，复用 src/ocr/）、输入（鼠标/键盘/窗口）。**computer-use 未注册拍板延续**——服务独立存在，供子 agent 经 MCP 连接"粗糙使用"（用户拍板 2026-08-09）。
+agent 需要操作电脑屏幕（感知 + 输入）：screen 工具服务 = **消费层（MCP 面）+ 自研引擎（screen-mcp）** 两层。消费层暴露 13 个 screen_* 工具（MCP stdio/http server），经 ScreenMcpBridge spawn 引擎并映射 desktop_*→screen_* 调用；引擎做截图（koffi GDI）、感知（Paddle + win OCR 双通道，复用 src/ocr/）、输入（鼠标/键盘/窗口）。**computer-use 未注册拍板延续**——服务独立存在，供子 agent 经 MCP 连接"粗糙使用"（用户拍板 2026-08-09）。
 
 ## 功能范围
 
@@ -80,7 +80,7 @@ agent 需要操作电脑屏幕（感知 + 输入）：screen 工具服务 = **�
 
 - **主接缝 1** = `src/screen-tools/screen-tools.test.ts`（全 mock）：dispatch/server 层 mock call + mock exec（window-facts/win32-place 假 JSON）+ Readable/Writable 虚拟流；ScreenMcpBridge 层 clientFactory 注入 fake client 验映射；指纹/节流/超时纯逻辑
 - **主接缝 2** = 引擎 `self-test`（`node src/screen-mcp/bin/screen-mcp.js self-test`）：模型就绪/引擎加载/批量推理/性能 ≤1s/确定性原语/工具面 14/win-ocr 可用——真实引擎冒烟
-- **主接缝 3** = `smoke:screen-tools`（移植 `tests/smoke-screen-tools.mts`）：真实 spawn entry.ts → McpClient initialize → tools/list 断言 11 个 screen_* → 真实 window_title 调用——全链路
+- **主接缝 3** = `smoke:screen-tools`（移植 `tests/smoke-screen-tools.mts`）：真实 spawn entry.ts → McpClient initialize → tools/list 断言 13 个 screen_* → 真实 window_title 调用——全链路
 - 全量验收 = `npm run verify`
 
 ## 决策过程（wayfinder 内化）
@@ -99,7 +99,7 @@ agent 需要操作电脑屏幕（感知 + 输入）：screen 工具服务 = **�
 
 ```typescript
 // src/screen-tools/types.ts（消费层 types 单一事实源）
-export const EXPOSED_TOOL_NAMES: string[];  // 11 个 screen_* 白名单（小脑可见面）
+export const EXPOSED_TOOL_NAMES: string[];  // 13 个 screen_* 白名单（小脑可见面）
 export interface PerceiveResult {
   ok: boolean;
   window_focus: string;              // "fullscreen" / "window:<hwnd>" / "region:x,y,WxH"

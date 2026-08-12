@@ -130,8 +130,8 @@ const decision = await policy.decide("screen_window_move", {
 
 **机制**：
 - `guardrailDecision(toolCall, layoutPatterns?)` —— 纯函数：tool 名 + args 拼接后逐一匹配布局保护正则，命中返回 `${desc}（${id}）`（reject 理由），未命中返回 `null`（放行）；正则编译失败跳过（不抛）；大小写敏感（对齐归档——`SetWindowPos`/`MoveWindow` 是精确 API 名）
-- `decideApprovalGate(toolCall, opts?)` —— **三态门控决策（plan 35 核心）**：判定顺序 = 布局保护（reject）→ Bash 工具名（reject）→ 白名单前缀（approve）→ 其他（pass）；tool 名大小写不敏感；**布局保护 > 白名单**（screen_window_move 虽属 screen_* 仍被布局保护 reject——三分屏是主 agent 摆好的，不许动）
-- `LAYOUT_GUARD_PATTERNS` —— 布局保护模式 4 条（复用归档 shell-guardrail：`screen_window_move` / `screen_layout_windows` / `SetWindowPos|MoveWindow` / `brain-dashboard`）
+- `decideApprovalGate(toolCall, opts?)` —— **三态门控决策（plan 35 核心）**：判定顺序 = 布局保护（reject）→ Bash 工具名（reject）→ 白名单前缀（approve）→ 其他（pass）；tool 名大小写不敏感；**窗口移动类已从布局保护移除（plan 37 spec 决策 5：小脑可执行 screen_layout_windows/screen_window_move，布局决策归大脑 workflow 注入）**——不再被保护拒绝，按白名单秒批
+- `LAYOUT_GUARD_PATTERNS` —— 布局保护模式 1 条（仅观测面板保护：`brain-dashboard`；窗口移动类已移出——plan 37 spec 决策 5）
 - `BASH_TOOL_NAMES` —— Bash 工具名（默认 `["bash"]`，门控目标）；`APPROVAL_GATE_ALLOW_PREFIXES` —— 白名单前缀（默认 `["screen_"]`，小脑正常屏幕操作秒批）
 - `approvalGatePatchCode(opts?)` —— **monkey-patch 指令字符串**（Python 代码，纯定义不注入运行时）：`exec` 该字符串 → 替换 `_OpenHandsACPBridge.request_permission`（签名 `self/options/session_id/tool_call/**kwargs` 对齐壳）；三态裁决：命中 reject → `RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))`，白名单 approve → `SelectedOutcome(outcome="selected")`（**ACP 协议 outcome ∈ {selected, cancelled}，无 rejected**——09 审查 🔴-1；从 acp.schema 导入，壳类型导入失败 → dict 兜底）；否则 `await _orig(...)`。**可开关**：env `APPROVAL_GATE_ENABLED`（默认 true；false = 恢复壳原生 auto-approve）。**幂等**（`_approval_gate_patched` 标记防重复叠加）；patch/判定失败记日志不阻断（门控 bug 不误伤正常工具）
 
@@ -141,7 +141,7 @@ const decision = await policy.decide("screen_window_move", {
 import { decideApprovalGate, approvalGatePatchCode } from "./approval-gate.ts";
 
 decideApprovalGate({ tool: "screen_window_move" });
-// → { action: "reject", reason: "移动窗口（布局破坏）（layout-move）" }（布局保护 > 白名单）
+// → { action: "approve" }（窗口移动类已移出布局保护（plan 37 spec 决策 5），按白名单秒批）
 decideApprovalGate({ tool: "bash", args: "echo hello" });
 // → { action: "reject", reason: "…（bash-gate）" }（Bash 门控——物理禁脚本捷径）
 decideApprovalGate({ tool: "screen_perceive", args: "target=screen" });
@@ -267,17 +267,17 @@ openhands（本项目）                          kimi acp-server（被管 agent
 
 **壳侧格式（取证 openhands-sdk，不 fork SDK）**：
 - `POST /api/conversations/{id}/confirmation_policy`，body `{ policy: { kind: "ConfirmRisky", threshold, confirm_unknown } }`——kind = DiscriminatedUnion 判别字段（壳已加载类名 `ConfirmRisky`）；threshold 为 SecurityRisk 枚举值 LOW/MEDIUM/HIGH（壳 validator 拒绝 UNKNOWN）
-- `POST /api/conversations/{id}/security_analyzer`，body `{ security_analyzer: { kind: "PatternSecurityAnalyzer", high_patterns } }`——**壳已注册 PatternSecurityAnalyzer**（defense_in_depth/pattern.py，确定性签名扫描，无需 LLM 凭据，实测下发成功）；`high_patterns` 为 `[regex, description, detector_id]` tuple 数组，**替换语义**——必须含壳默认 10 条高危模式（rm -rf/sudo rm/mkfs 等）+ 布局保护 4 条（SHELL_DEFAULT_HIGH_PATTERNS + LAYOUT_GUARD_PATTERNS，共 14 条）
+- `POST /api/conversations/{id}/security_analyzer`，body `{ security_analyzer: { kind: "PatternSecurityAnalyzer", high_patterns } }`——**壳已注册 PatternSecurityAnalyzer**（defense_in_depth/pattern.py，确定性签名扫描，无需 LLM 凭据，实测下发成功）；`high_patterns` 为 `[regex, description, detector_id]` tuple 数组，**替换语义**——必须含壳默认 10 条高危模式（rm -rf/sudo rm/mkfs 等）+ 布局保护 1 条（SHELL_DEFAULT_HIGH_PATTERNS + LAYOUT_GUARD_PATTERNS，共 11 条）
 
 **机制**：
-- `buildShellGuardrailConfig(opts)` —— 纯函数组装壳侧配置：默认 threshold `HIGH` + confirm_unknown `true`（保守）；high_patterns = 壳默认 10 + 布局 4（`DEFAULT_LAYOUT_GUARD_PATTERNS`）
+- `buildShellGuardrailConfig(opts)` —— 纯函数组装壳侧配置：默认 threshold `HIGH` + confirm_unknown `true`（保守）；high_patterns = 壳默认 10 + 布局 1（`DEFAULT_LAYOUT_GUARD_PATTERNS`）
 - `configureShellGuardrail(client, conversationId, opts)` —— POST 两个端点；`client.post` 由消费方注入（mock 可测；真实 = `OpenHandsClient.post` 透传 `OpenHandsTransport.request`）；enabled 开关 env `SHELL_GUARDRAIL_ENABLED`（默认 true，`"false"` 跳过返回 `configured:false`）；**配置失败抛 `ERR_SHELL_GUARDRAIL_CONFIG`（不静默）**
 - ~~集成（e2e-mcp 的 e2e_spawn）~~ **已移除（2026-08-09 归档）**——ACP 形态不消费壳确认链，下发无意义；原语义为"建大脑会话成功后自动下发；**失败记日志不阻断 spawn**（大脑会话已建，约束尽力而为——避免配置失败导致整个闭环起不来）"
 
 ```typescript
 const res = await configureShellGuardrail(client, sessionId);
 // res = { configured: true, policy: "ConfirmRisky:HIGH" }
-// 下发 security_analyzer: { kind: "PatternSecurityAnalyzer", high_patterns: DEFAULT_LAYOUT_GUARD_PATTERNS }（14 条）
+// 下发 security_analyzer: { kind: "PatternSecurityAnalyzer", high_patterns: DEFAULT_LAYOUT_GUARD_PATTERNS }（11 条）
 ```
 
 ## Scope 归属（2026-08-08 定位修正）

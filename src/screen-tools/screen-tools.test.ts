@@ -5,11 +5,11 @@
 //   - 测试执行改串行（{name, fn} 注册 + 末尾逐测试 await——本项目模式，参考 src/ocr/ocr.test.ts）
 //   - mock 数据去盘符（proj → /mock/proj 等，no-user-path 硬规则）
 // 覆盖（plan 闭环验证目标）：
-//   1 唯一 MCP 面：server 只暴露 11 个 screen_*（tools/list 断言）——无 desktop_* 外露
+//   1 唯一 MCP 面：server 只暴露 13 个 screen_*（tools/list 断言）——无 desktop_* 外露
 //   2 screen-mcp 内部封装：dispatch 只经 ctx.call 调 desktop_*（screen-bridge.ts 是唯一依赖点）
 //   3 确定性信号：指纹（content_changed/no_progress/region 归一化/Map 上限）+ 节流 + 超时
 //   4 消化摘要：digestPerceive 窗口/区域/全屏三模式
-//   5 dispatch 映射：11 工具 → 参数转换（mock call + mock Python exec）
+//   5 dispatch 映射：13 工具 → 参数转换（mock call + mock Python exec）
 //   6 server 协议：initialize / tools/list / tools/call（成功 + 错误）
 // 不依赖真实引擎/屏幕/Python（mock call/exec 注入；桥接层 mock）。
 // =============================================================================
@@ -39,7 +39,7 @@ export async function run() {
   console.log("\n📦 screen-tools（screen 工具服务）");
 
   // ---------------------------------------------------------------------------
-  // 1. 工具定义（11 个 screen_*，无 desktop_* 外露）
+  // 1. 工具定义（13 个 screen_*，无 desktop_* 外露）
   //    （工具面唯一事实源 = screen-mcp 引擎，消费层不再维护副本——工具面验证归引擎 self-test）
   // ---------------------------------------------------------------------------
 
@@ -275,6 +275,28 @@ export async function run() {
     assert.equal(r.obstacles_found, 1);
   });
 
+  test("dispatch：screen_windows_list → desktop_windows_list 透传（plan 36 hwnd 事实源）", async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      calls.push([tool, args]);
+      return { windows: [{ hwnd: 42, title: "a", x: 0, y: 0, width: 800, height: 600, visible: true }] };
+    };
+    const r = (await dispatchScreenTool({ call }, "screen_windows_list", {})) as { windows: Array<Record<string, unknown>> };
+    assert.deepEqual(calls, [["desktop_windows_list", {}]], "映射 desktop_windows_list");
+    assert.equal(r.windows.length, 1, "窗口列表透传");
+  });
+
+  test("dispatch：screen_screen_size → desktop_screen_size 透传（plan 36 归一化基准）", async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      calls.push([tool, args]);
+      return { width: 2560, height: 1440 };
+    };
+    const r = (await dispatchScreenTool({ call }, "screen_screen_size", {})) as { width: number; height: number };
+    assert.deepEqual(calls, [["desktop_screen_size", {}]], "映射 desktop_screen_size");
+    assert.deepEqual(r, { width: 2560, height: 1440 }, "屏幕尺寸透传");
+  });
+
   test("dispatch：未知工具抛 ERR_SCREEN_TOOL_UNKNOWN", async () => {
     const { ctx } = makeCtx([]);
     await assert.rejects(
@@ -477,12 +499,10 @@ export async function run() {
   // 顺序执行（真正串行——沿用本项目测试模式，不 Promise.all 立即入队）
   // ---------------------------------------------------------------------------
 
-  test("startScreenToolService：白名单过滤（mock 引擎 14 工具 → 暴露 11 个 screen_*）", async () => {
-    // 构造引擎视角 14 工具（11 暴露 + 3 内部原语）
+  test("startScreenToolService：白名单过滤（mock 引擎 14 工具 → 暴露 13 个 screen_*）", async () => {
+    // 构造引擎视角 14 工具（13 暴露 + 1 内部原语 screen_window_move）
     const engineTools = [
       ...EXPOSED_TOOL_NAMES.map((n) => ({ name: n, description: `mock ${n}`, inputSchema: { type: "object", properties: {} } })),
-      { name: "screen_windows_list", description: "内部原语", inputSchema: { type: "object", properties: {} } },
-      { name: "screen_screen_size", description: "内部原语", inputSchema: { type: "object", properties: {} } },
       { name: "screen_window_move", description: "内部原语", inputSchema: { type: "object", properties: {} } },
     ];
     const fakeClient = {
@@ -498,8 +518,10 @@ export async function run() {
       assert.equal(tools.length, EXPOSED_TOOL_NAMES.length, `暴露面恰为白名单 ${EXPOSED_TOOL_NAMES.length} 个（实际 ${tools.length}）`);
       for (const t of tools) {
         assert.ok(EXPOSED_TOOL_NAMES.includes(t.name), `工具 ${t.name} 在白名单内`);
-        assert.ok(!t.name.startsWith("screen_windows_list") && !t.name.startsWith("screen_screen_size") && !t.name.startsWith("screen_window_move"), `内部原语 ${t.name} 不外露`);
+        assert.ok(t.name !== "screen_window_move", `内部原语 ${t.name} 不外露`);
       }
+      assert.ok(tools.some((t) => t.name === "screen_windows_list"), "白名单含 screen_windows_list（hwnd 事实源——plan 36）");
+      assert.ok(tools.some((t) => t.name === "screen_screen_size"), "白名单含 screen_screen_size（归一化基准——plan 36）");
     } finally {
       bridge.close();
     }

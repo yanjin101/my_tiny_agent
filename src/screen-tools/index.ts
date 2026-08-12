@@ -46,7 +46,7 @@ export async function startScreenToolService(options: {
   server?: Omit<ScreenToolServerOptions, "call" | "tools">;
 }): Promise<{ server: ScreenToolServer; bridge: ScreenMcpBridge; tools: MCPToolInfo[] }> {
   const bridge = new ScreenMcpBridge(options.bridge);
-  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 11 个）
+  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 13 个）
   const tools = (await bridge.listTools()).filter((t) => EXPOSED_TOOL_NAMES.includes(t.name));
   const server = startScreenToolServer({
     ...options.server,
@@ -63,7 +63,7 @@ export async function startScreenToolServiceHttp(options: {
 }): Promise<{ server: import("./http-mcp.ts").HttpMcpServer; bridge: ScreenMcpBridge }> {
   const { startHttpMcpServer } = await import("./http-mcp.ts");
   const bridge = new ScreenMcpBridge(options.bridge);
-  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 11 个）
+  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 13 个）
   const tools = (await bridge.listTools()).filter((t) => EXPOSED_TOOL_NAMES.includes(t.name));
   const server = await startHttpMcpServer({
     port: options.port,

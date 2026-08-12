@@ -10,7 +10,7 @@ screen-mcp = 大脑控制小脑（kimi）操作屏幕的引擎本体，被消费
 - **确定性原语**（`screen_act` / `screen_layout_windows` / `screen_windows_list` / `screen_window_move` 等）：Win32 FFI 直调 user32/gdi32（`win32/ffi.ts`），零 OCR
 - **截图缓存**（`cache.ts`）：整图指纹 + 行级 diff（只 OCR 变化行）+ contentRect 记忆
 
-**与消费层的边界**：引擎不注册（computer-use 未注册拍板延续），唯一入口 = `bin/screen-mcp.js`（`SCREEN_MCP_BIN` env 探测，见 screen-tools/screen-bridge.ts）。工具面 schema 唯一事实源在引擎（MCP tools/list 运行时拉），消费层只按白名单暴露 11 个。
+**与消费层的边界**：引擎不注册（computer-use 未注册拍板延续），唯一入口 = `bin/screen-mcp.js`（`SCREEN_MCP_BIN` env 探测，见 screen-tools/screen-bridge.ts）。工具面 schema 唯一事实源在引擎（MCP tools/list 运行时拉），消费层只按白名单暴露 13 个。
 
 ## 模块结构
 

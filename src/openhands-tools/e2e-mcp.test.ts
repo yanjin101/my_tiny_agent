@@ -11,21 +11,38 @@
 
 import { strict as assert } from "node:assert";
 
-import { handleCall, setClientFactory, TOOLS } from "./e2e-mcp.ts";
+import {
+  buildComputerUseGoalInstruction,
+  buildThreeScreenWorkflow,
+  COMPUTER_USE_USER_INTERACT_TEMPLATE,
+  resolveThreeScreenNorm,
+  THREE_SCREEN_NORM_DEFAULT,
+} from "./computer-use-user-interact.ts";
+import { computeStopCascadeOk, handleCall, setClientFactory, TOOLS } from "./e2e-mcp.ts";
 import type { OpenHandsClient } from "../openhands-client/index.ts";
 
-/** mock OpenHandsClient（记录调用）；factory 捕获 workDir（clientFactory(workDir) 注入） */
+/** mock OpenHandsClient（记录调用）；factory 捕获 workDir（clientFactory(workDir) 注入）。
+ *  壳状态默认：大脑 + 小脑都 paused（stop_goal 命令链第一轮核对即达成，无轮询等待）；
+ *  残留场景测试覆写 list 返回 running 会话 + computeStopCascadeOk 纯函数断言。 */
 function makeMockClient(): {
   client: OpenHandsClient;
   calls: string[];
   lastGoalObjective: string;
   lastGoalSessionMode: string;
+  lastSentSessionId: string;
+  lastSentMessage: string;
+  lastEventsSessionId: string;
+  lastEventsLimit: number;
   lastWorkDir: string;
   factory: (workDir: string) => OpenHandsClient;
 } {
   const calls: string[] = [];
   let lastGoalObjective = "";
   let lastGoalSessionMode = "";
+  let lastSentSessionId = "";
+  let lastSentMessage = "";
+  let lastEventsSessionId = "";
+  let lastEventsLimit = 0;
   let lastWorkDir = "";
   const client = {
     goalStart: async (opts: { objective: string; sessionMode?: string }) => {
@@ -33,20 +50,43 @@ function makeMockClient(): {
       lastGoalObjective = opts.objective;
       lastGoalSessionMode = opts.sessionMode ?? "";
       return { session_id: "mock-brain-1" };
-    },
-    goalStop: async () => { calls.push("goalStop"); return { status: "ok" }; },
+    },    goalStop: async () => { calls.push("goalStop"); return { execution_status: "paused", session_id: "mock-brain-1" }; },
     goalResume: async () => { calls.push("goalResume"); return { status: "ok" }; },
-    status: async () => ({ execution_status: "RUNNING", stage: "observe" }),
+    status: async () => ({ execution_status: "RUNNING", stage: "observe", session_id: "mock-brain-1" }),
     abort: async () => ({ status: "ok" }),
     resume: async () => ({ status: "ok" }),
     finish: async () => ({ status: "ok" }),
     result: async () => ({ response: '{"errHits":[]}' }),
+    // 壳会话列表（stop_goal 命令链第 3 环状态核对——大脑 + 小脑默认全 paused）
+    list: async () => [
+      { sessionId: "mock-brain-1", executionStatus: "paused", title: null },
+      { sessionId: "mock-cerebellum-1", executionStatus: "paused", title: null },
+    ],
+    sessionOps: {
+      sendMessage: async (sessionId: string, content: string) => {
+        calls.push("sendMessage");
+        lastSentSessionId = sessionId;
+        lastSentMessage = content;
+        return { ok: true };
+      },
+      status: async (sessionId: string) => ({ sessionId, executionStatus: "paused", title: null }),
+      events: async (sessionId: string, limit?: number) => {
+        calls.push("events");
+        lastEventsSessionId = sessionId;
+        lastEventsLimit = limit ?? 0;
+        return [{ type: "agent_message_chunk", text: "阶段汇报" }];
+      },
+    },
   } as unknown as OpenHandsClient;
   return {
     client,
     calls,
     get lastGoalObjective() { return lastGoalObjective; },
     get lastGoalSessionMode() { return lastGoalSessionMode; },
+    get lastSentSessionId() { return lastSentSessionId; },
+    get lastSentMessage() { return lastSentMessage; },
+    get lastEventsSessionId() { return lastEventsSessionId; },
+    get lastEventsLimit() { return lastEventsLimit; },
     factory: (workDir: string) => { lastWorkDir = workDir; return client; },
     get lastWorkDir() { return lastWorkDir; },
   };
@@ -64,8 +104,21 @@ export async function run() {
 
   test("工具面只含 e2e_*（无 cu_*/screen_*——约束工具面）", () => {
     const names = TOOLS.map((t) => t.name);
-    assert.deepEqual(names.sort(), ["e2e_intervene", "e2e_observe", "e2e_result", "e2e_spawn"].sort());
+    assert.deepEqual(names.sort(), ["e2e_events", "e2e_intervene", "e2e_observe", "e2e_result", "e2e_spawn"].sort());
     assert.ok(!names.some((n) => n.startsWith("cu_") || n.startsWith("screen_")), "无业务工具外露");
+  });
+
+  test("e2e_events → 消费壳事件 API（sessionOps.events，与前端观测页同源）+ goalId/limit 透传", async () => {
+    const mock = makeMockClient();
+    setClientFactory(mock.factory);
+    await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
+    const data = await handleCall("e2e_events", { goalId: "mock-brain-1", limit: 30 }) as Record<string, unknown>;
+    assert.ok(mock.calls.includes("events"), "sessionOps.events 被调（壳事件 API 消费）");
+    assert.equal(mock.lastEventsSessionId, "mock-brain-1", "goalId 透传 session_id");
+    assert.equal(mock.lastEventsLimit, 30, "limit 透传");
+    assert.equal(data.session_id, "mock-brain-1");
+    assert.equal(data.count, 1);
+    assert.ok(Array.isArray(data.events) && data.events.length === 1, "返回事件数组");
   });
 
   test("e2e_spawn → client.goalStart 官方 goal 启动（objective 含 goal + 验收 + 闭环协议）", async () => {
@@ -81,14 +134,18 @@ export async function run() {
     assert.equal(mock.lastGoalSessionMode, "default", "大脑会话传 sessionMode=default（plan 35 per-run 注入——Bash 门控）");
   });
 
-  test("e2e_spawn objective 含「环境准备（三分屏）」段（约束 3：大脑闭环第一义务）", async () => {
+  test("e2e_spawn objective 含「环境准备（三分屏）」段（约束 3：大脑闭环第一义务——可执行语义）", async () => {
     const mock = makeMockClient();
     setClientFactory(mock.factory);
     await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
     assert.ok(mock.lastGoalObjective.includes("三分屏"), "objective 含三分屏字样（约束 3 模板断言）");
     assert.ok(mock.lastGoalObjective.includes("环境准备（第一义务"), "objective 含环境准备段（第一义务）");
     assert.ok(mock.lastGoalObjective.includes("env.md"), "objective 提及 env.md（hook 注入通道）");
-    assert.ok(mock.lastGoalObjective.includes("screen_* 点图标"), "objective 指明小脑 screen_* 点图标（无 bash 捷径）");
+    assert.ok(mock.lastGoalObjective.includes("搭屏 workflow"), "objective 指明搭屏 = cu_run 小脑执行搭屏 workflow（可执行语义）");
+    assert.ok(mock.lastGoalObjective.includes("cu_run"), "objective 指明搭屏走 cu_run（小脑执行，非大脑自行）");
+    assert.ok(mock.lastGoalObjective.includes("归一化坐标"), "objective 含归一化坐标（搭屏坐标机制）");
+    assert.ok(mock.lastGoalObjective.includes("停止收尾指令"), "objective 收尾协议含停止分支（被叫停：先停小脑）");
+    assert.ok(mock.lastGoalObjective.includes("先停小脑"), "objective 停止分支指明先停小脑（命令链自下而上对齐）");
     assert.ok(mock.lastGoalObjective.includes("闭环流程"), "环境准备段不破坏闭环协议（闭环流程字样保留）");
   });
 
@@ -128,13 +185,50 @@ export async function run() {
     assert.equal((data.result as { status: string }).status, "ok");
   });
 
-  test("e2e_intervene stop_goal（v2 仅用户叫停终止）→ client.goalStop", async () => {
+  test("e2e_intervene stop_goal（命令链）→ goalStop + 注入停止收尾指令 + 状态核对 ok", async () => {
     const mock = makeMockClient();
     setClientFactory(mock.factory);
     const data = await handleCall("e2e_intervene", { action: "stop_goal" }) as Record<string, unknown>;
     assert.equal(data.action, "stop_goal");
-    assert.equal((data.result as { status: string }).status, "ok");
-    assert.ok(mock.calls.includes("goalStop"), "client.goalStop 被调（官方 goal 停止，会话保留）");
+    assert.ok(mock.calls.includes("goalStop"), "官方 goal stop 被调（命令链第 1 环）");
+    assert.ok(mock.calls.includes("sendMessage"), "注入停止收尾指令（命令链第 2 环）");
+    assert.equal(mock.lastSentSessionId, "mock-brain-1", "指令注入大脑会话（大脑负责停小脑，e2e-mcp 不越级）");
+    assert.ok(String(mock.lastSentMessage).includes("停止收尾"), "指令为「停止收尾」");
+    assert.ok(String(mock.lastSentMessage).includes("先停小脑"), "指令含先停小脑语义（收尾协议）");
+    // 状态核对（命令链第 3 环）：大脑 + 小脑全 paused → ok
+    const result = data as {
+      brain: { session_id: string; execution_status: string };
+      cerebellum: { session_id: string | null; execution_status: string | null };
+      ok: boolean;
+    };
+    assert.equal(result.ok, true, "大脑+小脑全 paused → ok");
+    assert.equal(result.brain.session_id, "mock-brain-1");
+    assert.equal(result.brain.execution_status, "paused");
+    assert.equal(result.cerebellum.session_id, "mock-cerebellum-1", "小脑 = 壳会话列表非大脑会话");
+    assert.equal(result.cerebellum.execution_status, "paused");
+  });
+
+  test("computeStopCascadeOk 纯函数——小脑残留 running → 不 ok（停彻底程序保障）", () => {
+    // 大脑 paused + 小脑仍 running → 残留，不谎报 ok
+    assert.equal(
+      computeStopCascadeOk("paused", [{ sessionId: "mock-cerebellum-1", executionStatus: "running" }]),
+      false,
+      "小脑 running 残留 → ok=false",
+    );
+    // 全部 stopped（含无小脑——others 空）→ ok
+    assert.equal(
+      computeStopCascadeOk("paused", [{ sessionId: "mock-cerebellum-1", executionStatus: "finished" }]),
+      true,
+      "小脑 finished → ok",
+    );
+    assert.equal(computeStopCascadeOk("paused", []), true, "无小脑 → 大脑停即 ok");
+    assert.equal(computeStopCascadeOk("finished", []), true, "大脑 finished → ok");
+    // 大脑未停 → 不 ok（无论小脑）
+    assert.equal(
+      computeStopCascadeOk("running", [{ sessionId: "mock-cerebellum-1", executionStatus: "paused" }]),
+      false,
+      "大脑仍 running → ok=false",
+    );
   });
 
   test("e2e_intervene 未知 action → 拒绝", async () => {
@@ -182,6 +276,104 @@ export async function run() {
     const data = await handleCall("e2e_intervene", { action: "finish", reason: "确证无法达成" }) as Record<string, unknown>;
     assert.equal(data.action, "finish");
     assert.equal((data.result as { status: string }).status, "ok");
+  });
+
+  test("e2e_spawn computer_use 类 goal → 注入 computer_use_user_interact 封装（搭屏 workflow + 归一化坐标）", async () => {
+    const mock = makeMockClient();
+    setClientFactory(mock.factory);
+    await handleCall("e2e_spawn", { goal: "computer_use 打开 Excel 填写表格", acceptance: "errHits 非空" });
+    assert.ok(mock.lastGoalObjective.includes("搭屏"), "含搭屏字样（搭屏前置段）");
+    assert.ok(mock.lastGoalObjective.includes("归一化坐标"), "含归一化坐标（搭屏坐标机制）");
+    assert.ok(mock.lastGoalObjective.includes("screen_windows_list"), "含枚举窗口步骤");
+    assert.ok(mock.lastGoalObjective.includes("screen_layout_windows"), "含三列平铺步骤");
+    assert.ok(mock.lastGoalObjective.includes("三分屏就位"), "含回报三分屏就位");
+    assert.ok(mock.lastGoalObjective.includes("computer_use 执行纪律"), "含 computer_use 执行纪律段");
+    assert.ok(mock.lastGoalObjective.includes("闭环协议"), "含闭环协议引用段");
+    assert.ok(mock.lastGoalObjective.includes("打开 Excel 填写表格"), "objective 含 goal");
+    assert.ok(mock.lastGoalObjective.includes("errHits 非空"), "objective 含验收标准");
+  });
+
+  test("e2e_spawn 非 computer_use goal → 回退通用闭环协议（GOAL_INSTRUCTION_TEMPLATE 保留）", async () => {
+    const mock = makeMockClient();
+    setClientFactory(mock.factory);
+    await handleCall("e2e_spawn", { goal: "检测 mermaid 渲染错误", acceptance: "errHits 非空" });
+    assert.ok(mock.lastGoalObjective.includes("闭环流程"), "通用模板含闭环流程");
+    assert.ok(mock.lastGoalObjective.includes("搭屏 workflow"), "通用模板环境准备段含搭屏 workflow 简述（plan 36 可执行语义）");
+    assert.ok(mock.lastGoalObjective.includes("环境准备"), "通用模板仍含环境准备段（约束 3）");
+    assert.ok(!mock.lastGoalObjective.includes("版本：v0"), "非 computer_use 不注入完整搭屏 workflow（版本块——computer_use_user_interact 专属）");
+    assert.ok(!mock.lastGoalObjective.includes("computer_use 执行纪律"), "非 computer_use 不注入封装层执行纪律段（回退语义）");
+  });
+
+  // -------------------------------------------------------------------------
+  // computer-use-user-interact build 函数单测（占位符替换 + 归一化 env 解析 + 默认值）
+  // -------------------------------------------------------------------------
+
+  test("buildComputerUseGoalInstruction 占位符替换（goal/acceptance/搭屏 workflow 嵌入）", () => {
+    const ins = buildComputerUseGoalInstruction("打开计算器", "errHits 非空", THREE_SCREEN_NORM_DEFAULT);
+    assert.ok(ins.includes("打开计算器"), "goal 占位符替换");
+    assert.ok(ins.includes("errHits 非空"), "验收标准占位符替换");
+    assert.ok(ins.includes("搭屏 workflow"), "搭屏 workflow 嵌入（占位符 <搭屏 workflow>）");
+    assert.ok(ins.includes("版本：v0"), "workflow 版本块（doc-completeness）");
+    assert.ok(ins.includes("变更历史"), "workflow 变更历史");
+    assert.ok(!ins.includes("<goal>") && !ins.includes("<验收标准>"), "占位符全部替换，无残留");
+  });
+
+  test("buildThreeScreenWorkflow 默认归一化（1/4 1/4 1/2）嵌入 + 搭屏步骤齐全", () => {
+    const wf = buildThreeScreenWorkflow();
+    assert.ok(wf.includes("norm_left=0.25 norm_mid=0.25"), "默认 norm_left/norm_mid = 0.25（1/4）");
+    assert.ok(wf.includes("剩余 0.5"), "默认右列 = 0.5（1/2）");
+    assert.ok(wf.includes("screen_windows_list"), "步骤 1 枚举窗口");
+    assert.ok(wf.includes("screen_click"), "步骤 2 缺失窗口启动");
+    assert.ok(wf.includes("screen_layout_windows"), "步骤 3 三列平铺");
+    assert.ok(wf.includes("screen_perceive"), "步骤 4 全屏确认");
+    assert.ok(wf.includes("三分屏就位"), "步骤 5 回报三分屏就位");
+    assert.ok(wf.includes("不临场判断"), "布局失效恢复：重调不临场判断");
+  });
+
+  test("buildThreeScreenWorkflow env OH_THREE_SCREEN_NORM 覆盖归一化（0.3,0.3,0.4）", () => {
+    const old = process.env.OH_THREE_SCREEN_NORM;
+    process.env.OH_THREE_SCREEN_NORM = "0.3,0.3,0.4";
+    try {
+      const wf = buildThreeScreenWorkflow();
+      assert.ok(wf.includes("norm_left=0.3 norm_mid=0.3"), "env 覆盖 norm_left/norm_mid");
+      assert.ok(wf.includes("剩余 0.4"), "env 覆盖右列");
+    } finally {
+      if (old === undefined) delete process.env.OH_THREE_SCREEN_NORM;
+      else process.env.OH_THREE_SCREEN_NORM = old;
+    }
+  });
+
+  test("buildComputerUseGoalInstruction 显式 norm 参数优先于 env", () => {
+    const old = process.env.OH_THREE_SCREEN_NORM;
+    process.env.OH_THREE_SCREEN_NORM = "0.4,0.4,0.2";
+    try {
+      const ins = buildComputerUseGoalInstruction("g", "a", THREE_SCREEN_NORM_DEFAULT);
+      assert.ok(ins.includes("norm_left=0.25"), "显式 norm 参数优先（env 0.4 被忽略）");
+    } finally {
+      if (old === undefined) delete process.env.OH_THREE_SCREEN_NORM;
+      else process.env.OH_THREE_SCREEN_NORM = old;
+    }
+  });
+
+  test("resolveThreeScreenNorm env 解析（合法/非法/缺失回退默认）", () => {
+    assert.deepEqual(resolveThreeScreenNorm(undefined), THREE_SCREEN_NORM_DEFAULT, "缺失 → 默认");
+    assert.deepEqual(resolveThreeScreenNorm("0.3,0.3,0.4"), { left: 0.3, mid: 0.3, right: 0.4 }, "合法解析");
+    assert.deepEqual(resolveThreeScreenNorm("0.25,0.25,0.5"), THREE_SCREEN_NORM_DEFAULT, "默认值等价");
+    assert.deepEqual(resolveThreeScreenNorm("0.1,0.2"), THREE_SCREEN_NORM_DEFAULT, "不足 3 值 → 默认");
+    assert.deepEqual(resolveThreeScreenNorm("abc"), THREE_SCREEN_NORM_DEFAULT, "非数字 → 默认");
+    assert.deepEqual(resolveThreeScreenNorm("1.5,0.2,0.3"), THREE_SCREEN_NORM_DEFAULT, "越界(>1) → 默认");
+    assert.deepEqual(resolveThreeScreenNorm(""), THREE_SCREEN_NORM_DEFAULT, "空串 → 默认");
+    assert.deepEqual(THREE_SCREEN_NORM_DEFAULT, { left: 0.25, mid: 0.25, right: 0.5 }, "默认常量 1/4 1/4 1/2");
+  });
+
+  test("COMPUTER_USE_USER_INTERACT_TEMPLATE 常量结构（搭屏前置 + 执行纪律 + 闭环引用，不内联闭环协议全文）", () => {
+    assert.ok(COMPUTER_USE_USER_INTERACT_TEMPLATE.includes("第一义务：搭屏前置"), "搭屏前置段");
+    assert.ok(COMPUTER_USE_USER_INTERACT_TEMPLATE.includes("computer_use 执行纪律"), "执行纪律段");
+    assert.ok(COMPUTER_USE_USER_INTERACT_TEMPLATE.includes("闭环协议（引用"), "闭环协议引用段");
+    assert.ok(COMPUTER_USE_USER_INTERACT_TEMPLATE.includes("禁 bash 捷径"), "禁 bash 捷径纪律");
+    assert.ok(COMPUTER_USE_USER_INTERACT_TEMPLATE.includes("不临场判断"), "布局失效重调不临场判断");
+    // 引用语义：不含通用闭环协议的逐条展开（如"长轮询（after 游标"——GOAL_INSTRUCTION_TEMPLATE 专属细节）
+    assert.ok(!COMPUTER_USE_USER_INTERACT_TEMPLATE.includes("after 游标"), "不内联通用闭环协议实现细节（引用非复制）");
   });
 
   // 顺序执行（真正串行——沿用 computer-use 修复判定：立即入队会交错，防全局状态竞态）

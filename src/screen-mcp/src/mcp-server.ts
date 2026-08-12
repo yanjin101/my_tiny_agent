@@ -2,7 +2,7 @@
 // src/screen-mcp/src/mcp-server.ts — stdio MCP server（小脑工具通道）
 // 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/mcp-server.ts（参考源 = MYPI_REF），
 //   适配：vision import 改 ../ocr/*（复用 07 已移植 src/ocr/，不重复移植 vision 层）。
-// 工具面 = SCREEN_TOOLS（11 个契约，对齐 openhand_service/tools/types.ts）。
+// 工具面 = SCREEN_TOOLS（14 个契约，对齐 openhand_service/tools/types.ts；13 暴露 + screen_window_move 内部原语）。
 // 实现分层（design §4/§5）：
 //   - screen_perceive：截图（GDI）→ win OCR（Python 子进程，英文准）→ 消化摘要
 //   - screen_perceive_region：区域截图 → Paddle det+批量 rec（中文准）→ 双通道合并
@@ -35,6 +35,7 @@ import {
   setForegroundWindow,
   setWindowPos,
   showWindow,
+  sleep,
   typeText,
   VK,
 } from "./win32/ffi.ts";
@@ -543,6 +544,62 @@ function backWindow(hwnd: number): CmdResult {
   return actWindow(hwnd);
 }
 
+// ---------------------------------------------------------------------------
+// 三列布局归一化（plan 36 computer_use_user_interact——归一化坐标驱动布局：
+// 用户/主 agent 只配归一化占比，绝对像素 = 归一化 × 屏幕宽，工具内部算）
+// 默认 1/4 1/4 1/2（参考原项目 640/640/1280 = 2560 屏宽），env OH_THREE_SCREEN_NORM 可配
+// ---------------------------------------------------------------------------
+
+/** 三列归一化宽度占比（0-1；right 隐含 = 1 - left - mid） */
+export interface ThreeScreenNorm {
+  left: number;
+  mid: number;
+}
+
+/** env OH_THREE_SCREEN_NORM 解析（"0.25,0.25,0.5" 格式：left,mid,right，严格 3 段——与
+ *  computer-use-user-interact.resolveThreeScreenNorm 一致，防同一 env 两消费方产出不一致）；未设/非法 → null */
+export function envThreeScreenNorm(): ThreeScreenNorm | null {
+  const raw = process.env.OH_THREE_SCREEN_NORM;
+  if (raw === undefined || raw === null) return null;
+  const parts = raw.split(",").map((s) => Number(s.trim()));
+  if (parts.length !== 3) return null;
+  const left = parts[0]!;
+  const mid = parts[1]!;
+  if (!Number.isFinite(left) || !Number.isFinite(mid) || left <= 0 || mid <= 0 || left >= 1 || mid >= 1 || left + mid >= 1) {
+    return null;
+  }
+  return { left, mid };
+}
+
+/**
+ * 解析三列归一化宽度（参数优先 → env OH_THREE_SCREEN_NORM → 默认 1/4 1/4 1/2）。
+ * 非法（非有限数/≤0/≥1/left+mid≥1）→ null（调用方报错，不静默回退）。可选参数单个缺失用默认 0.25。
+ */
+export function resolveThreeScreenNorm(args: Record<string, unknown>): ThreeScreenNorm | null {
+  const pLeft = args.norm_left;
+  const pMid = args.norm_mid;
+  if (pLeft !== undefined || pMid !== undefined) {
+    const left = pLeft !== undefined ? Number(pLeft) : 0.25;
+    const mid = pMid !== undefined ? Number(pMid) : 0.25;
+    if (!Number.isFinite(left) || !Number.isFinite(mid) || left <= 0 || mid <= 0 || left >= 1 || mid >= 1 || left + mid >= 1) {
+      return null;
+    }
+    return { left, mid };
+  }
+  return envThreeScreenNorm() ?? { left: 0.25, mid: 0.25 };
+}
+
+/** 三列连续排布像素宽：w1 = round(left×screenWidth)，w2 = round(mid×screenWidth)，w3 = 余量铺满 */
+export function computeThreeColWidths(
+  screenWidth: number,
+  norm: ThreeScreenNorm,
+): { w1: number; w2: number; w3: number } {
+  const w1 = Math.round(norm.left * screenWidth);
+  const w2 = Math.round(norm.mid * screenWidth);
+  const w3 = screenWidth - w1 - w2;
+  return { w1, w2, w3 };
+}
+
 /** 确定性原语：布局（SetWindowPos 二列或三列——坑 62-3：高度用工作区非全屏） */
 function layoutWindows(args: Record<string, unknown>): CmdResult {
   const leftHwnd = Number(args.left_hwnd);
@@ -550,18 +607,26 @@ function layoutWindows(args: Record<string, unknown>): CmdResult {
   const midHwnd = Number(args.mid_hwnd ?? 0); // 三列：mid = 观测页/中间窗口
   const wa = getWorkArea(); // 工作区（排除任务栏），坑 62-3
   const H = wa.height;
-  if (midHwnd) {
-    const okL = setWindowPos(leftHwnd, 0, 0, 640, H);
-    const okM = setWindowPos(midHwnd, 640, 0, 640, H);
-    const okR = setWindowPos(rightHwnd, 1280, 0, wa.width - 1280, H);
-    // 三列窗口不重叠（0-640 / 640-1280 / 1280-2560），无需置顶——置顶 mid 会把
-    // VS Code（小脑操作目标）挤下去。z-order 不影响不重叠窗口的可见性（坑 64 修正）。
-    return { cmd: "layout_windows", ok: okL && okM && okR, left_hwnd: leftHwnd, mid_hwnd: midHwnd, right_hwnd: rightHwnd, mode: "3col" };
+  if (!midHwnd) {
+    // 二列：半屏（保持现行为；mid 缺失时忽略 norm 参数——向后兼容）
+    const half = Math.floor(wa.width / 2);
+    const okL = setWindowPos(leftHwnd, 0, 0, half, H);
+    const okR = setWindowPos(rightHwnd, half, 0, wa.width - half, H);
+    return { cmd: "layout_windows", ok: okL && okR, left_hwnd: leftHwnd, right_hwnd: rightHwnd, mode: "2col" };
   }
-  const half = Math.floor(wa.width / 2);
-  const okL = setWindowPos(leftHwnd, 0, 0, half, H);
-  const okR = setWindowPos(rightHwnd, half, 0, wa.width - half, H);
-  return { cmd: "layout_windows", ok: okL && okR, left_hwnd: leftHwnd, right_hwnd: rightHwnd, mode: "2col" };
+  // 三列：归一化宽度 × 屏幕宽（plan 36——默认 1/4 1/4 1/2，env OH_THREE_SCREEN_NORM 可配）
+  const norm = resolveThreeScreenNorm(args);
+  if (norm === null) {
+    return { cmd: "layout_windows", ok: false, left_hwnd: leftHwnd, mid_hwnd: midHwnd, right_hwnd: rightHwnd, error: "ERR_SCREEN_MCP_LAYOUT: 非法归一化参数 norm_left/norm_mid（需 0-1 且 left+mid<1）" };
+  }
+  const screenWidth = getScreenSize().width;
+  const { w1, w2, w3 } = computeThreeColWidths(screenWidth, norm);
+  const okL = setWindowPos(leftHwnd, 0, 0, w1, H);
+  const okM = setWindowPos(midHwnd, w1, 0, w2, H);
+  const okR = setWindowPos(rightHwnd, w1 + w2, 0, w3, H);
+  // 三列窗口不重叠（0-w1 / w1-w1+w2 / w1+w2-屏幕宽），无需置顶——置顶 mid 会把
+  // VS Code（小脑操作目标）挤下去。z-order 不影响不重叠窗口的可见性（坑 64 修正）。
+  return { cmd: "layout_windows", ok: okL && okM && okR, left_hwnd: leftHwnd, mid_hwnd: midHwnd, right_hwnd: rightHwnd, mode: "3col", norm_left: norm.left, norm_mid: norm.mid, screen_width: screenWidth };
 }
 
 /** 确定性原语：清遮挡（把覆盖目标中心且标题不含关键词的全屏窗口移出屏幕） */
@@ -635,14 +700,20 @@ function hotkey(args: Record<string, unknown>): CmdResult {
   return { cmd: "hotkey", ok: true, keys: String(args.keys) };
 }
 
-/** 确定性原语：输入文本（逐字符 40ms 间隔防丢字符；enter 参数控制是否回车——S11 消费层 cmdType 逐字符纯输入用） */
+/** 确定性原语：输入文本（人类化间隔防丢字符，pit83；hwnd 聚焦语义——schema 承诺 hwnd，
+ *  先激活窗口 + 就绪等待再输入，消除"小脑以为传 hwnd 能聚焦"的契约误导；enter 参数控制是否回车） */
 async function typeTextCmd(args: Record<string, unknown>): Promise<CmdResult> {
   const text = String(args.text ?? "");
-  await typeText(text);
+  const hwnd = Number(args.hwnd ?? 0);
+  if (hwnd > 0) {
+    actWindow(hwnd); // 激活目标窗口（SetForegroundWindow + 校验重试 + 点击兜底）
+    await sleep(300); // 聚焦就绪等待（pit83：聚焦后立即输入可能丢——地址栏未就绪）
+  }
+  await typeText(text, { humanize: args.humanize !== false });
   if (args.enter !== false) {
     keyPress(0x0d); // 默认回车；send:"none" 语义（消费层逐字符输入）传 enter:false
   }
-  return { cmd: "type", ok: true, chars: text.length };
+  return { cmd: "type", ok: true, chars: text.length, hwnd: hwnd > 0 ? hwnd : undefined };
 }
 
 // ---------------------------------------------------------------------------

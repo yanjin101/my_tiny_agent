@@ -5,7 +5,7 @@
 
 ## 业务场景
 
-引擎是 screen 工具服务的**执行端**：消费层（src/screen-tools/）经 MCP stdio spawn 本引擎，引擎提供截图（koffi GDI 直调 user32/gdi32）、感知（Paddle + win OCR 双通道，复用 src/ocr/）、输入（鼠标/键盘/窗口）、窗口枚举布局。14 个 screen_* 工具（11 暴露 + 3 内部原语）是工具面唯一事实源（消费层白名单过滤 11 个）。
+引擎是 screen 工具服务的**执行端**：消费层（src/screen-tools/）经 MCP stdio spawn 本引擎，引擎提供截图（koffi GDI 直调 user32/gdi32）、感知（Paddle + win OCR 双通道，复用 src/ocr/）、输入（鼠标/键盘/窗口）、窗口枚举布局。14 个 screen_* 工具（13 暴露 + 1 内部原语 screen_window_move）是工具面唯一事实源（消费层白名单过滤 13 个）。
 
 ## 功能范围
 
@@ -53,14 +53,14 @@
 
 - **主接缝 1** = `node src/screen-mcp/bin/screen-mcp.js self-test`（真实引擎：模型就绪/批量推理/性能 ≤1s/确定性原语/工具面 14/win-ocr 可用）
 - **主接缝 2** = `node src/screen-mcp/bin/screen-mcp.js ffi-smoke`（真实 koffi：截图/枚举/输入）
-- **主接缝 3** = `npx tsx src/screen-mcp/tests/smoke-screen-tools.mts`（全链路：entry.ts → MCP 面 11 工具 → 真实 window_title）
+- **主接缝 3** = `npx tsx src/screen-mcp/tests/smoke-screen-tools.mts`（全链路：entry.ts → MCP 面 13 工具 → 真实 window_title）
 - 全量验收 = `npm run verify`
 
 ## 接口定义
 
 ```typescript
 // src/screen-mcp/src/types.ts（引擎 types 单一事实源）
-export const SCREEN_TOOLS: ScreenToolSchema[];  // 14 工具（11 暴露 + 3 内部原语 screen_windows_list/screen_screen_size/screen_window_move）
+export const SCREEN_TOOLS: ScreenToolSchema[];  // 14 工具（13 暴露 + 1 内部原语 screen_window_move）
 export interface PerceiveResult {
   ok: boolean;
   window_focus: string;              // "fullscreen" / "window:<hwnd>" / "region:x,y,WxH"
@@ -99,7 +99,7 @@ node bin/screen-mcp.js ffi-smoke    # 真实 koffi 冒烟
 - [ ] `npm run verify` 全过（typecheck/test/check 24 项）
 - [ ] self-test 全绿（模型就绪/引擎加载/批量推理/性能 ≤1s/确定性原语/工具面 14/win-ocr 可用）
 - [ ] ffi-smoke 全绿（真实截图/枚举/输入）
-- [ ] smoke-screen-tools 全绿（真实 spawn → MCP 面 11 工具 → 真实 window_title）
+- [ ] smoke-screen-tools 全绿（真实 spawn → MCP 面 13 工具 → 真实 window_title）
 - [ ] 无盘符硬编码：`grep -rn "[A-Za-z]:[\\/]" src/screen-mcp/` 零命中
 - [ ] vision 复用：import src/ocr/（无复制 vision 文件）
 - [ ] 注册未接入（无 ToolRegistry 注册）

@@ -346,10 +346,17 @@ export function keyPress(vkCode: number, modifiers: number[] = []): void {
 }
 
 /** 字符间延迟（防目标应用处理不过来丢字符——坑：极速批量 SendInput 打字不全） */
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** 键盘输入文本（逐字符：ASCII 用虚拟键码，Unicode 用 SendInput KEYEVENTF_UNICODE；每字符 40ms 间隔模拟人类打字，防丢字符） */
-export async function typeText(text: string): Promise<void> {
+/** 键盘输入文本（逐字符：ASCII 用虚拟键码，Unicode 用 SendInput KEYEVENTF_UNICODE）。
+ *  间隔人类化（pit83）：默认 60-150ms 随机（模拟人类 + 防丢字符——40ms 固定间隔对真实
+ *  应用如浏览器地址栏仍可能丢输入）；humanize:false 用固定 delayMs（默认 40，测试/内部用）。 */
+export async function typeText(
+  text: string,
+  opts: { delayMs?: number; humanize?: boolean } = {},
+): Promise<void> {
+  const humanize = opts.humanize ?? true;
+  const fixedMs = opts.delayMs ?? 40;
   for (const ch of text) {
     const code = charToVk(ch);
     if (code !== null) {
@@ -357,7 +364,7 @@ export async function typeText(text: string): Promise<void> {
     } else {
       typeUnicodeChar(ch);
     }
-    await sleep(40);
+    await sleep(humanize ? 60 + Math.floor(Math.random() * 90) : fixedMs);
   }
 }
 

@@ -1,9 +1,10 @@
 // =============================================================================
 // 测试：approval-gate（壳侧审批门控——_OpenHandsACPBridge.request_permission 注入门控判定）
 // 覆盖（plan 验收标准）：
-//   1 guardrailDecision 纯函数：布局模式命中（screen_window_move / SetWindowPos
-//     / 观测面板 → reject 理由含 desc+id）/ 正常工具（bash echo/read → null 放行）
-//     / 边界（正则编译失败跳过、大小写敏感决策、args 缺省、自定义模式注入）
+//   1 guardrailDecision 纯函数：布局模式命中（观测面板 brain-dashboard → reject 理由含
+//     desc+id）/ **窗口移动类已移除保护**（screen_window_move/screen_layout_windows/
+//     SetWindowPos → null 放行——plan 36 决策 5 小脑可执行）/ 正常工具（bash echo/read
+//     → null 放行）/ 边界（正则编译失败跳过、大小写敏感决策、args 缺省、自定义模式注入）
 //   2 approvalGatePatchCode：monkey-patch 关键段（ACPAgent/request_permission/reject
 //     逻辑/APPROVAL_GATE_ENABLED 开关）/ 幂等标记 / enabled=false no-op / 自定义模式
 //     / 生成代码无盘符硬编码
@@ -31,35 +32,35 @@ export async function run() {
 
   console.log("\n📦 approval-gate（壳侧审批门控——guardrail 判定 + monkey-patch 指令）");
 
-  // ---- guardrailDecision：布局保护命中 → reject 理由（desc + id）----
-  test("guardrailDecision：screen_window_move 命中 → 移动窗口（布局破坏）（layout-move）", () => {
+  // ---- guardrailDecision：窗口移动类已移除保护（plan 36 决策 5——小脑可执行，决策归 workflow）----
+  test("guardrailDecision：screen_window_move → null 放行（窗口移动类保护已移除）", () => {
     assert.equal(
       guardrailDecision({ tool: "screen_window_move", args: "window_id=3 x=0 y=0" }),
-      "移动窗口（布局破坏）（layout-move）",
+      null,
     );
   });
 
-  test("guardrailDecision：screen_layout_windows 命中 → 重新布局窗口（布局破坏）（layout-arrange）", () => {
+  test("guardrailDecision：screen_layout_windows → null 放行（布局保护已移除）", () => {
     assert.equal(
       guardrailDecision({ tool: "screen_layout_windows", args: "target=left" }),
-      "重新布局窗口（布局破坏）（layout-arrange）",
+      null,
     );
   });
 
-  test("guardrailDecision：args 含 SetWindowPos（bash 调 Win32 API）→ 窗口移动 API（布局破坏）（layout-win32）", () => {
+  test("guardrailDecision：args 含 SetWindowPos（bash 调 Win32 API）→ null 放行（layout-win32 已移除）", () => {
     const reason = guardrailDecision({
       tool: "bash",
       args: 'powershell -Command "SetWindowPos(hwnd, x, y)"',
     });
-    assert.equal(reason, "窗口移动 API（布局破坏）（layout-win32）");
+    assert.equal(reason, null);
   });
 
-  test("guardrailDecision：args 含 MoveWindow → 窗口移动 API（布局破坏）（layout-win32）", () => {
+  test("guardrailDecision：args 含 MoveWindow → null 放行（layout-win32 已移除）", () => {
     const reason = guardrailDecision({
       tool: "bash",
       args: "python -c 'win32gui.MoveWindow(hwnd, 0, 0, 800, 600)'",
     });
-    assert.equal(reason, "窗口移动 API（布局破坏）（layout-win32）");
+    assert.equal(reason, null);
   });
 
   test("guardrailDecision：观测面板（brain-dashboard）→ 观测面板操作（干扰观测）（layout-observe）", () => {
@@ -85,27 +86,27 @@ export async function run() {
       ...LAYOUT_GUARD_PATTERNS,
     ];
     assert.equal(
-      guardrailDecision({ tool: "screen_window_move" }, mixed),
-      "移动窗口（布局破坏）（layout-move）",
+      guardrailDecision({ tool: "bash", args: "brain-dashboard/server.py" }, mixed),
+      "观测面板操作（干扰观测）（layout-observe）",
       "坏规则跳过，后续有效规则仍命中",
     );
     // 只有坏规则 → null 放行（不抛异常）
-    assert.equal(guardrailDecision({ tool: "screen_window_move" }, [["(", "坏规则", "bad"]]), null);
+    assert.equal(guardrailDecision({ tool: "bash", args: "brain-dashboard" }, [["(", "坏规则", "bad"]]), null);
   });
 
-  test("guardrailDecision：大小写敏感（对齐归档——SetWindowPos 是精确 API 名，tool 名恒小写）", () => {
-    assert.equal(guardrailDecision({ tool: "SCREEN_WINDOW_MOVE" }), null, "大写 tool 名不命中");
+  test("guardrailDecision：大小写敏感（对齐归档——精确匹配语义，tool 名恒小写）", () => {
+    assert.equal(guardrailDecision({ tool: "BRAIN-DASHBOARD" }), null, "大写 tool 名不命中");
     assert.equal(
-      guardrailDecision({ tool: "bash", args: "Setwindowpos(x,y)" }),
+      guardrailDecision({ tool: "bash", args: "Brain-Dashboard/server.py" }),
       null,
-      "大小写不一的 API 名不命中（保持归档精确匹配语义）",
+      "大小写不一的名称不命中（保持精确匹配语义）",
     );
   });
 
   test("guardrailDecision：args 缺省时仅 tool 名参与判定", () => {
     assert.equal(
-      guardrailDecision({ tool: "screen_layout_windows" }),
-      "重新布局窗口（布局破坏）（layout-arrange）",
+      guardrailDecision({ tool: "brain-dashboard" }),
+      "观测面板操作（干扰观测）（layout-observe）",
     );
   });
 
@@ -142,16 +143,22 @@ export async function run() {
     assert.equal(decideApprovalGate({ tool: "screen_type" }).action, "approve");
   });
 
-  test("decideApprovalGate：布局保护 > 白名单——screen_window_move 虽属 screen_* 仍 reject", () => {
+  test("decideApprovalGate：白名单 screen_window_move → approve（窗口移动类保护已移除——plan 36 决策 5）", () => {
     const d = decideApprovalGate({ tool: "screen_window_move", args: "window_id=3" });
-    assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.equal(d.reason, "移动窗口（布局破坏）（layout-move）");
+    assert.equal(d.action, "approve", "screen_window_move 属白名单 → 秒批（小脑可执行，布局决策归 workflow）");
+    assert.equal(decideApprovalGate({ tool: "screen_layout_windows", args: "target=left" }).action, "approve");
   });
 
-  test("decideApprovalGate：bash 参数含布局 API → 布局保护优先（layout-win32 而非 bash-gate）", () => {
+  test("decideApprovalGate：bash 参数含布局 API → Bash 门控 reject（bash-gate 而非 layout-win32）", () => {
     const d = decideApprovalGate({ tool: "bash", args: 'powershell -Command "SetWindowPos(hwnd,0,0)"' });
     assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.equal(d.reason, "窗口移动 API（布局破坏）（layout-win32）");
+    if (d.action === "reject") assert.ok(d.reason.includes("bash-gate"), `理由含 bash-gate（${d.reason}）`);
+  });
+
+  test("decideApprovalGate：观测面板（brain-dashboard）→ 布局保护 reject（保留 layout-observe）", () => {
+    const d = decideApprovalGate({ tool: "bash", args: "brain-dashboard/server.py --port 3000" });
+    assert.equal(d.action, "reject");
+    if (d.action === "reject") assert.equal(d.reason, "观测面板操作（干扰观测）（layout-observe）");
   });
 
   test("decideApprovalGate：kimi 默认 approve 工具（read/grep/web_search）→ pass（本就不 ask，调原方法）", () => {
@@ -216,7 +223,7 @@ export async function run() {
     assert.ok(code.includes('return ("reject", reason)'), "含 reject 分支");
   });
 
-  test("approvalGatePatchCode：默认布局保护模式 4 条内嵌（与 TS 侧同源）", () => {
+  test("approvalGatePatchCode：默认布局保护模式 1 条内嵌（观测面板；窗口移动类已移除——plan 36）", () => {
     const code = approvalGatePatchCode();
     for (const [re, desc, id] of LAYOUT_GUARD_PATTERNS) {
       // Python 侧反斜杠双写（\\b），但子串匹配只断言关键内容
@@ -224,7 +231,10 @@ export async function run() {
       assert.ok(code.includes(desc), `模式 desc ${desc} 内嵌`);
       assert.ok(code.includes(re.replace(/\\/g, "\\\\")), `模式 regex 转义后内嵌（${re}）`);
     }
-    assert.ok(code.includes('"layout-move"'), "含 layout-move tuple");
+    assert.ok(code.includes('"layout-observe"'), "含 layout-observe tuple");
+    assert.ok(!code.includes("layout-move"), "不含 layout-move（窗口移动类保护已移除）");
+    assert.ok(!code.includes("layout-arrange"), "不含 layout-arrange");
+    assert.ok(!code.includes("layout-win32"), "不含 layout-win32");
   });
 
   test("approvalGatePatchCode：enabled=false → no-op（不注入 patch 主体，恢复 auto-approve）", () => {

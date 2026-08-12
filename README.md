@@ -31,6 +31,29 @@
 
 > **设计思想（为什么这样分层）**：屏幕操作是高频"感知→判断→动作"循环，若大脑直接做会被操作细节淹没上下文——小脑持有执行上下文（长时间低功耗跑），大脑只在升级/卡住时介入（控制面）。**小脑工具面白名单是硬约束**：只能屏幕操作、不能跑脚本——防止"作弊路径"（绕过真实桌面操作直接用脚本求结果）。端到端验证必须走小脑屏幕操作路径。
 
+## openhands-client 状态机（agent 工作状态的抽象分类）
+
+**本质**：openhands-client 的状态机（`src/openhands-client/state-machine.ts` + `types.ts` Status）**不是业务逻辑，是对 agent 工作状态的抽象分类**——把连续的工作过程离散为有限状态类别，作为状态持久化 / 转换校验 / 控制面决策的统一底座。
+
+**7 态分类**（消费层 Status，大写别名）：
+
+| 状态 | 语义（一类工作阶段） |
+|------|---------------------|
+| `IDLE` | 空闲，可接任务（run/goal 的起点） |
+| `RUNNING` | 执行中（agent 正在跑一轮） |
+| `PAUSED` | 暂停（可恢复） |
+| `WAITING` | 等待审批（waiting_for_confirmation，工具权限 ask） |
+| `STUCK` | 卡住（无进展，需介入/回退） |
+| `FINISHED` | 完成（可重置接新任务） |
+| `ERROR` | 出错（终止态） |
+
+**机制**（为什么"分类"是底座）：
+- **状态持久化**：`execution_status` 落盘 `engine.state`——跨进程/跨调用从文件恢复（每次工具调用新建 client，从 state 恢复上下文），不靠内存
+- **转换校验**：`validateTransition` 程序化判定合法转换（如 `run` 要求 IDLE→RUNNING）——非法操作被状态机拦截（`CommandError`）
+- **控制面决策依据**：命令合法性由状态机决定（`cu_run` 只对 IDLE、`cu_abort` 对 STUCK/WAITING → IDLE 且 RUNNING → PAUSED——plan 36 决策 6：大脑能停 running 小脑、`cu_resume` 只对 PAUSED/WAITING/STUCK）——控制面命令 = "状态机允许的转换"
+
+**意义**：大脑/小脑会话（壳内被管会话）的连续工作被状态机抽象为可观测、可恢复、可控制的状态分类——主 agent/大脑控制小脑的动作全部映射为状态转换（run/abort/resume/cleanup），杜绝"对任意状态做任意操作"的混乱。
+
 ## 壳侧审批门控（approval-gate，2026-08-12 接线结论）
 
 **定位**：约束大脑/小脑（kimi ACP 子进程）的 built-in 工具（bash/read）。**Bash 物理禁用**（大脑/小脑禁 bash，走捷径行为根除——三分屏操作面走 screen_* 点图标）+ 布局保护 + 白名单秒批。模块 `src/openhands-client/approval-gate.ts`（曾用名 `acp-hook`，2026-08-12 改名）。

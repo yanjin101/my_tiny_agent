@@ -20,9 +20,10 @@ export interface ScreenToolSchema {
 }
 
 // ---------------------------------------------------------------------------
-// 暴露面白名单：引擎 SCREEN_TOOLS 14 个——含 3 个内部原语
-//   （screen_windows_list / screen_screen_size / screen_window_move，消费层
-//   编排经 desktop_* 调用，不直接给小脑）。小脑可见工具面 = 白名单 11 个。
+// 暴露面白名单：引擎 SCREEN_TOOLS 14 个——含 1 个内部原语
+//   （screen_window_move，消费层编排经 desktop_* 调用，不直接给小脑）。
+//   小脑可见工具面 = 白名单 13 个（plan 36：+screen_windows_list hwnd 事实源 +
+//   screen_screen_size 归一化基准——搭屏 workflow 能力）。
 //   **schema 单一事实源在引擎**（ScreenMcpBridge.listTools 运行时拉），本表只定
 //   暴露面（业务边界）。
 // ---------------------------------------------------------------------------
@@ -38,6 +39,8 @@ export const EXPOSED_TOOL_NAMES: readonly string[] = [
   "screen_scroll_page",
   "screen_hotkey",
   "screen_type",
+  "screen_windows_list", // plan 36 新增：hwnd 事实源（小脑枚举窗口 → 按标题匹配三窗口）
+  "screen_screen_size", // plan 36 新增：归一化→绝对计算基准（搭屏 workflow 用）
 ];
 
 

@@ -13,7 +13,7 @@
 
 - `src/openhands-tools/` 模块（消费方独立目录，与 openhands-mcp/serve 对称）+ 测试
 - **cu_* 工具面（brain-link，11 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）/ cu_review（goal_memory 复盘，resolve 白名单防 `../` 逃逸）
-- **e2e_* 工具面（e2e-mcp，4 工具）**：e2e_spawn（官方 goal 循环启动）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
+- **e2e_* 工具面（e2e-mcp，4 工具）**：e2e_spawn（官方 goal 循环启动——**computer_use 类 goal 走 computer-use-user-interact 封装层注入**（搭屏前置 + computer_use 执行纪律 + 闭环协议引用），非 computer_use 回退通用模板）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 - **http-mcp.ts**：MCP streamable-http 传输层（共享，brain-link/e2e-mcp 两用）
 - **timeout.ts**：withTimeout 超时包装（零依赖）
 - **MCP 协议**：brain-link 手写 stdio JSON-RPC 2.0（对齐参考源，协议版本 2024-11-05）；e2e-mcp 用官方 SDK（McpServer + StdioServerTransport + streamableHttp，SDK 1.30.0 已装）
@@ -51,6 +51,8 @@
 | brainClient 反模式 | 消除模块级 `let brainClient` → per-session keyed 状态 | AGENTS.md scope 原语：App 级隐式持有 = 反模式（用户 2026-08-08 审查定）；参考源自标"反模式边缘" | §约束 |
 | 残留 import | 删 brain-link 的 ApprovalPolicy 残留 import（未使用） | 无死代码（项目硬规则） | §功能范围 |
 | cu_run 注入 header | 泛化（去 screen 工具限定） | 语义依赖 computer-use 小脑形态；本项目小脑 = 通用被管会话 | §Out of Scope |
+| e2e_spawn 注入分流（2026-08-12 plan 37 登记） | computer_use 类 goal → computer-use-user-interact 封装层（搭屏前置 + computer_use 执行纪律 + 闭环协议引用）；非 computer_use 回退通用模板 | computer_use 类 goal（屏幕操作型）需三分屏搭屏前置 + 屏幕操作纪律，与通用闭环协议解耦（引用而非内联复制）；正则 `/computer_use/i` 分流 | §功能范围 |
+| stop_goal 命令链（2026-08-12 plan 37 登记） | e2e_intervene stop_goal = 命令链：① 官方 goal stop → ② 注入「停止收尾」指令（大脑先停小脑 cu_abort/cu_cleanup → 复盘 → finish）→ ③ 状态核对大脑+小脑全 paused/finished 才返回 ok；返回 `StopGoalCascadeResult{action, brain, cerebellum, ok}`（不再 `{action, result}`） | 主 agent 一次 stop = 执行单元（大脑+小脑）整体停，程序保障；命令链自上而下，e2e-mcp 只注入指令 + 核对状态，不越级 interrupt 小脑（大脑管小脑） | §功能范围 |
 
 ## 测试接缝（Seam）
 

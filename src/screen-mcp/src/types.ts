@@ -1,7 +1,7 @@
 // =============================================================================
 // src/screen-mcp/src/types.ts — screen-mcp 类型（先类型后实现）
 // 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/types.ts（参考源 = MYPI_REF）
-// 工具契约对齐 openhand_service/tools/types.ts（14 个 screen_* 契约冻结参考：11 暴露 + 3 内部原语），
+// 工具契约对齐 openhand_service/tools/types.ts（14 个 screen_* 契约冻结参考：13 暴露 + 1 内部原语——plan 36 白名单扩展），
 //   内部实现替换 nuphus（Paddle 批量推理 + Win32 FFI），返回结构不变——消费层零改动。
 // =============================================================================
 
@@ -22,7 +22,7 @@ export interface ScreenToolSchema {
 
 /**
  * 14 个 screen_* 工具定义（契约对齐 openhand_service/tools/types.ts SCREEN_TOOLS，
- *   逐字提取冻结参考：11 暴露 + 3 内部原语）。新增工具须两边同步。
+ *   逐字提取冻结参考：13 暴露 + 1 内部原语——plan 36 白名单扩展）。新增工具须两边同步。
  */
 export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
@@ -75,13 +75,15 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_layout_windows",
     description:
-      "确定性布局（SetWindowPos）：二列（终端左半 + 目标右半）或三列（终端 640 | 观测页 640 | 目标 1280，传 mid_hwnd）。高度用工作区（排除任务栏，坑 62-3）。执行前必须先调。",
+      "确定性布局（SetWindowPos）：二列（终端左半 + 目标右半）或三列（终端 | 观测页 | 目标，传 mid_hwnd）。**三列宽度 = 归一化参数 norm_left/norm_mid（0-1 占比）× 屏幕宽，三列连续排布铺满**（right 宽度 = 剩余，绝对像素工具内部算）；不传 norm 用 env OH_THREE_SCREEN_NORM（格式 \"0.25,0.25,0.5\"）或默认 1/4 1/4 1/2。高度用工作区（排除任务栏，坑 62-3）。执行前必须先调。",
     inputSchema: {
       type: "object",
       properties: {
         left_hwnd: { type: "number", description: "左列窗口 hwnd（用户终端）" },
         right_hwnd: { type: "number", description: "右列窗口 hwnd（目标窗口）" },
         mid_hwnd: { type: "number", description: "中列窗口 hwnd（观测页/浏览器，三列布局时传）" },
+        norm_left: { type: "number", description: "可选：左列宽度归一化占比（0-1，仅三列时生效），不传用 env OH_THREE_SCREEN_NORM 或默认 0.25" },
+        norm_mid: { type: "number", description: "可选：中列宽度归一化占比（0-1，仅三列时生效），不传用 env OH_THREE_SCREEN_NORM 或默认 0.25" },
       },
       required: ["left_hwnd", "right_hwnd"],
     },
@@ -126,8 +128,17 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   },
   {
     name: "screen_type",
-    description: "向窗口逐字符输入文本并按回车（适合命令面板输入）。",
-    inputSchema: { type: "object", properties: { hwnd: { type: "number" }, text: { type: "string" } }, required: ["hwnd", "text"] },
+    description: "向窗口逐字符输入文本并按回车（人类化间隔 60-150ms 防丢字符，pit83；hwnd 先激活窗口 + 聚焦就绪再输入）。参数 hwnd（目标窗口）、text、enter（默认 true）、humanize（默认 true，false 用 40ms 固定间隔）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        hwnd: { type: "number", description: "目标窗口 hwnd（先激活 + 聚焦就绪再输入）" },
+        text: { type: "string" },
+        enter: { type: "boolean", description: "是否回车（默认 true）" },
+        humanize: { type: "boolean", description: "人类化间隔（默认 true：60-150ms 随机；false：40ms 固定）" },
+      },
+      required: ["hwnd", "text"],
+    },
   },
   {
     name: "screen_windows_list",

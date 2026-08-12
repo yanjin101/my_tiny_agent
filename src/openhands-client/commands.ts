@@ -321,10 +321,27 @@ export class OpenHandsClient {
     return next;
   }
 
-  /** abort：STUCK/WAITING → IDLE；cancel + 弃会话 + 重置状态（下次 run 全新任务） */
+  /**
+   * abort：STUCK/WAITING → IDLE（弃会话 + 重置，下次 run 全新任务——原语义）；
+   * RUNNING → PAUSED（interrupt 语义——大脑能停 running 小脑，plan 36 决策 6：
+   *   stop 命令链里大脑 cu_abort 停 running 小脑；会话保留可 resume 续跑）。
+   * 状态机：RUNNING → PAUSED 已是合法边（pause/interrupt 在用），零状态机改动。
+   */
   async abort(): Promise<StateSnapshot> {
     const s = this.state.get();
-    this.assertStatus(s.execution_status, [Status.STUCK, Status.WAITING], "abort");
+    this.assertStatus(s.execution_status, [Status.STUCK, Status.WAITING, Status.RUNNING], "abort");
+    if (s.execution_status === Status.RUNNING) {
+      // RUNNING → PAUSED（interrupt 语义：sessionCancel 打断，会话保留可 resume）
+      const to = validateTransition(s.execution_status, Status.PAUSED);
+      if (s.session_id !== null) {
+        await this.transport.sessionCancel({ sessionId: s.session_id });
+      }
+      this.commitTransition(s.execution_status, to);
+      const next = this.state.update({ execution_status: to });
+      this.events.emitEngine({ type: "engine.state", from: s.execution_status, to, at: now() });
+      return next;
+    }
+    // STUCK/WAITING → IDLE（原 abort 语义）
     const to = validateTransition(s.execution_status, Status.IDLE);
     if (s.session_id !== null) {
       await this.transport.sessionCancel({ sessionId: s.session_id });

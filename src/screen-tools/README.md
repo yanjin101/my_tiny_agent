@@ -4,10 +4,10 @@ screen 工具服务的**消费层**——小脑唯一 MCP 面（MCP stdio / stre
 
 ## 是什么
 
-screen 工具服务 = 大脑（本 agent）控制小脑（kimi）操作屏幕的唯一通道：**11 个 screen_* 工具**（暴露面白名单，见 types.ts `EXPOSED_TOOL_NAMES`），经 MCP server 暴露给 kimi 会话。screen-mcp 引擎细节（截图 + v6 双通道 OCR + 择优 + digest 确定性信号）由 `ScreenMcpBridge` 封装，小脑只见 screen_*，不见 desktop_* 内部原语。
+screen 工具服务 = 大脑（本 agent）控制小脑（kimi）操作屏幕的唯一通道：**13 个 screen_* 工具**（暴露面白名单，见 types.ts `EXPOSED_TOOL_NAMES`），经 MCP server 暴露给 kimi 会话。screen-mcp 引擎细节（截图 + v6 双通道 OCR + 择优 + digest 确定性信号）由 `ScreenMcpBridge` 封装，小脑只见 screen_*，不见 desktop_* 内部原语。
 
 **链路（08 移植，computer-use 未注册拍板延续）**：
-- `index.ts` 门面组装：`ScreenMcpBridge`（spawn 自研 screen-mcp）+ `dispatchScreenTool`（11 工具分发）+ `startScreenToolServer`（stdio 协议）
+- `index.ts` 门面组装：`ScreenMcpBridge`（spawn 自研 screen-mcp）+ `dispatchScreenTool`（13 工具分发）+ `startScreenToolServer`（stdio 协议）
 - `screen-bridge.ts` = 消费层与引擎唯一后端入口：`call(desktop_*, args)` 内部映射 `screen_*`（S11 适配层）
 - `layout.ts` = Python 确定性原语（window-facts 只读窗口枚举 + win32-place 布局/清障），venv 复用 `.mypi/ocr-venv`（OCR_VENV_PY env 覆盖）
 - `digest.ts` = 感知指纹（content_changed / no_progress 确定性信号）+ 消化摘要
@@ -30,7 +30,7 @@ src/screen-tools/
 ├── digest.ts             ← 感知消化 + 指纹跟踪（确定性信号）
 ├── layout.ts             ← Python 确定性原语（window-facts + win32-place，venv 探测）
 ├── screen-bridge.ts      ← ScreenMcpBridge（desktop_* → screen_* 映射，唯一 spawn 引擎点）
-├── dispatch.ts           ← 11 screen_* 工具分发（参数转换）
+├── dispatch.ts           ← 13 screen_* 工具分发（参数转换）
 ├── server.ts             ← MCP stdio server（协议分发 + 5s 超时预算）
 ├── http-mcp.ts           ← streamable-http 长驻传输层（SDK，每请求独立 McpServer）
 ├── index.ts              ← 门面（startScreenToolService / startScreenToolServiceHttp）
@@ -45,7 +45,7 @@ src/screen-tools/
 - `startScreenToolService({bridge?, server?})` —— stdio MCP server 入口（`ScreenToolServerOptions` 注入 input/output 供测试）
 - `startScreenToolServiceHttp({port, bridge?})` —— http 长驻入口（service 管理生命周期）
 - `ScreenMcpBridge.call(desktop_*, args)` / `listTools()` —— 引擎唯一后端入口（运行时工具面拉取，消费层不维护 SCREEN_TOOLS 副本）
-- `dispatchScreenTool(ctx, name, args)` —— 11 工具分发（未知工具抛 `ERR_SCREEN_TOOL_UNKNOWN`）
+- `dispatchScreenTool(ctx, name, args)` —— 13 工具分发（未知工具抛 `ERR_SCREEN_TOOL_UNKNOWN`）
 - `digestPerceive(call, targetHwnd?, region?)` —— 感知消化三模式（全屏/窗口/区域）
 - `trackProgress` / `normalizeProgressKey` —— 指纹确定性信号（content_changed / no_progress）
 

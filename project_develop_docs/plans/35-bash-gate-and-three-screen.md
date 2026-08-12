@@ -1,20 +1,20 @@
-# Plan: 35-bash-gate-and-three-screen — 约束 3 落地：Bash 门控（manual config + approval-gate 壳回调）+ 三分屏环境准备
+# Plan: 35-bash-gate-and-three-screen — 约束 3 落地：Bash 门控（per-run 注入 + approval-gate 壳回调）+ 三分屏环境准备
 
 > 创建日期: 2026-08-12 17:10
 > 场景: 约束 1/2 落地后（大脑挂 brain-link + 主 agent 观测工具面），约束 3 仍缺——**① Bash 门控**（大脑/小脑物理禁 bash，用户："大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"）；**② 三分屏环境准备**（spec 决策 5 已拍板：SessionStart hook + 环境文件 + AGENTS 注入）。**Bash 门控终局**（2026-08-12 源码取证 + 小实验 + 集成验证）：**yolo 模式 kimi 不发 request_permission**（`yolo-mode-approve` 直接 approve，wire 铁证）；**manual 模式 kimi 产 ask + 发 request_permission + 壳回调被调**（CALLED 实证）→ approval-gate 壳回调拦截 Bash（端到端铁证：`Tool "Bash" was not run because the approval request was cancelled.`）。**同时接线死代码审查确认的孤立底座 approval-gate**（曾用名 `acp-hook`）。
-> 状态：进行中（Step 3 集成验证完成——Bash 门控实证 reject 生效；manual config 已落地（用户拍板）；文档 + 审查完成；收尾提交）
+> 状态：进行中（Step 3 集成验证完成——Bash 门控实证 reject 生效；**per-run 注入方案（sessionMode=default）验证成功，替代全局 manual config**；文档 + 审查完成；收尾提交）
 > 关联 spec: `project_develop_docs/specs/computer-use/e2e-supervision.md`（2026-08-12 更新约束 3 落地登记：Bash 门控 + 三分屏）
 > 关联 design: `project_develop_docs/designs/computer-use/e2e-supervision.md`（§4.4.1 三分屏落点 + §4.4.2 Bash 门控）
 > Blocked by: 无——可立即开工
 
 ## 变更范围
 
-### Bash 门控（manual config + approval-gate 壳回调，2026-08-12 终局）
+### Bash 门控（per-run 注入 + approval-gate 壳回调，2026-08-12 终局）
 
-- **前提（manual config）**：`~/.kimi-code/config.toml` `default_permission_mode = "manual"`——kimi 走审批流产 ask（yolo 模式 `yolo-mode-approve` 直接 approve 不发 request_permission，wire 实证）。**代价**：全局 manual 影响主 agent 日常会话（工具产 ask）——主 agent 用 `/yolo` 或会话级 mode 覆盖；大脑/小脑 ACP 会话继承 manual（approval-gate 程序化裁决不卡自治）。
+- **前提（per-run 注入）**：openhands 建大脑/小脑会话传 `sessionMode: "default"`（ACP modeId → `acpModeToToggles('default').permission = manual`）——kimi 会话走审批流产 ask（yolo 模式 `yolo-mode-approve` 直接 approve 不发 request_permission，wire 实证）。**主 agent 独立会话不传 sessionMode 保持 yolo——无需改全局 config**（2026-08-12 端到端铁证：yolo config + sessionMode=default → Bash reject）。**备选**：全局 config `default_permission_mode = "manual"`（影响主 agent，需 /yolo 覆盖）——仅当 ACP 会话无法传 sessionMode 时用。
 - **approval-gate 壳回调**：agent-server 启动 wrapper exec monkey-patch `_OpenHandsACPBridge.request_permission`——三态门控（布局保护命中 → reject / Bash → reject / 白名单 screen_* → approve / 其他放行）。
 - **_tool_name/_layout_reject 修复（2026-08-12 集成验证）**：壳回调收到 ACP SDK `ToolCallUpdate`（字段 `title`/`raw_input`/`tool_call_id`，无 name/tool）——初版只提取 name/tool → 空 → pass → auto-approve 放行。修复：`_tool_name` 支持 title（"Running: echo ..." 前缀）+ raw_input（command）提取；`_layout_reject` 组合 title+name+raw 判定。
-- **不需要改 session_mode**（openhands 的 acp_session_mode 对 kimi unknown provider 无效；kimi 读 config 的 default_permission_mode）
+- **sessionMode 传递是核心**：openhands `acp_session_mode` → `set_session_mode('default')`（acp_agent.py:2919，kimi unknown provider 时**显式传才生效**——之前未传导致 mode_id=None 跳过）→ kimi `setMode('default')` → `setPermission(manual)`
 
 ### 三分屏环境准备
 
@@ -25,13 +25,13 @@
 
 ### 不改动
 
-- 大脑/小脑会话语义、screen-mcp/screen-tools 布局工具、openhands-client 业务代码、kimi 用户级 config 的 provider/model 配置（只加 hook 节 + 改 default_permission_mode）
+- 大脑/小脑会话语义、screen-mcp/screen-tools 布局工具、openhands-client 业务代码、kimi 用户级 config 的 provider/model 配置（只加 hook 节；**不改 default_permission_mode——per-run 注入方案保持全局 yolo**）
 
 ## 验收标准（必填，可验证）
 
 - [x] 1. approval-gate 注入落地 + _tool_name 修复（ACP ToolCallUpdate title/raw_input 提取）——测试 26 项全绿
 - [x] 2. **Bash 门控集成验证（核心）**：manual config + 注入 approval-gate → 建大脑会话 → 大脑调 Bash → **reject（Bash 未执行，`raw_output: "Tool "Bash" was not run because the approval request was cancelled."` 铁证）**；壳日志 `approval_gate reject: bash 工具被门控拒绝（bash-gate）`
-- [x] 3. manual config 落地（`default_permission_mode = "manual"`，2026-08-12 用户拍板直接落地）+ 主 agent 运行时 /yolo 或会话级覆盖（用户："主 agent 到时候我用的时候会运行时修改"）
+- [x] 3. **per-run 注入验证**（2026-08-12）：yolo config + sessionMode="default" → Bash reject（端到端铁证 `Tool "Bash" was not run because the approval request was cancelled.`）——主 agent 不受影响，无需改全局 config
 - [x] 4. env.md 存在且含三分屏义务；hook 脚本单测（插入/更新/幂等）；集成验证：跑 hook → AGENTS.md 出现「大脑环境指示」节
 - [x] 5. e2e-mcp GOAL_INSTRUCTION_TEMPLATE 含「环境准备（三分屏）」段（测试断言"三分屏"字样）
 - [ ] 6. `npm run verify --strict` 全绿

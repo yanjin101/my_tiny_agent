@@ -126,7 +126,7 @@ const decision = await policy.decide("screen_window_move", {
 >
 > **官方文档佐证**（[kimi acp 参考](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)）：`session/request_permission` 标"是"（工具审批通道）；`session/set_mode` 标"是"；终端 reverse-RPC 标"否"（shell 本地执行）。
 >
-> **终局方案**：**config `default_permission_mode = "manual"`（全局）+ approval-gate 壳回调拦截 Bash**（Bash reject / 白名单 screen_* approve / 其他放行）。**代价**：kimi 全局 manual 会影响主 agent 日常会话（工具调用产 ask）——主 agent 会话可用 `/yolo` 或会话级 mode 覆盖，但 ACP 大脑/小脑会话继承 manual（走审批流，approval-gate 程序化裁决不卡自治）。
+> **终局方案**：**per-run 会话级注入 + approval-gate 壳回调拦截 Bash**——openhands 建大脑/小脑会话传 `sessionMode: "default"`（ACP modeId → `acpModeToToggles('default').permission = manual`）→ kimi 会话走 manual 审批流 → approval-gate 壳回调（Bash reject / 白名单 screen_* approve / 其他放行）。**主 agent 不受影响**（主 agent 是独立 kimi 会话，不传 sessionMode 保持 yolo）——**无需改全局 config**。**2026-08-12 端到端铁证**：yolo config 下 sessionMode="default" 注入 → Bash reject（`Tool "Bash" was not run because the approval request was cancelled.`）。
 
 **机制**：
 - `guardrailDecision(toolCall, layoutPatterns?)` —— 纯函数：tool 名 + args 拼接后逐一匹配布局保护正则，命中返回 `${desc}（${id}）`（reject 理由），未命中返回 `null`（放行）；正则编译失败跳过（不抛）；大小写敏感（对齐归档——`SetWindowPos`/`MoveWindow` 是精确 API 名）
@@ -203,9 +203,11 @@ kimi acp-server（ACP server / agent 角色）              openhands agent-serv
 - **官方文档佐证**：[kimi acp 参考](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)——`session/request_permission` 标"是"（工具审批通道）；`session/set_mode` 标"是"；终端 reverse-RPC 标"否"（shell 本地执行）。
 - **wire.jsonl 取证**：`~/.kimi-code/sessions/{wd}/.../agents/main/wire.jsonl`——`interaction.request`（产 ask）/`permission.record_approval_result`（裁决结果）/`permission.set_mode`（mode）是审批链铁证。
 
-### 5. 部署注意（manual config 落地代价）
+### 5. 部署注意（per-run 注入——主 agent 不受影响）
 
-- `default_permission_mode = "manual"` 是**全局**——主 agent 日常会话也变 manual（工具产 ask）。主 agent 可用 `/yolo` 或会话级 mode 覆盖；大脑/小脑 ACP 会话继承 manual（approval-gate 程序化裁决不卡自治）。
+- **推荐：per-run 会话级注入**——openhands 建大脑/小脑会话传 `sessionMode: "default"`（ACP modeId → permission manual）——**主 agent 独立会话不传，保持 yolo**，无需改全局 config（2026-08-12 端到端验证：yolo config 下注入仍生效）
+- **备选：全局 config manual**——`default_permission_mode = "manual"`（用户级）影响所有 kimi 会话（含主 agent，需 /yolo 覆盖）——仅当 ACP 会话无法传 sessionMode 时用
+- **注入链**：openhands `acp_session_mode`（transport sessionMode）→ `set_session_mode('default')`（acp_agent.py:2919，kimi unknown provider 时显式传才生效）→ kimi `setMode('default')` → `setPermission(manual)`
 - config 变更需**重启 kimi 进程**生效（acp-server 启动时读 config）。
 
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）

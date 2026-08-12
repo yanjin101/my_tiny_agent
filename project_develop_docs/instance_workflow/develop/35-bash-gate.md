@@ -39,6 +39,7 @@
 | D5 | （用户追问后）"kimi 产 ask——wire 显示 interaction.request approval" | 小实验：wire.jsonl 铁证 + **manual 模式**验证 | 改 config 为 manual | ✅ **转折**：用户坚持机制存在 → 小实验发现真相 |
 | D6 | "壳回调被调但 `_tool_name` 提取空（ACP ToolCallUpdate 无 name/tool）" | CALLED 日志：回调被调，tool 名空 → 判定 pass → auto-approve 放行 | manual 模式 | 🔴 **偏离⑤**：patch 字段 bug 掩盖真相——提取空 → pass，看起来像"门控无效" |
 | D7 | "修复 `_tool_name` 后 Bash 被 reject——门控生效" | 端到端铁证：`Tool "Bash" was not run because the approval request was cancelled.` | manual 模式 | ✅ **终局**：机制成立 |
+| D8 | （用户追问"per-run config 注入覆盖"后）"sessionMode='default' 会话级注入——主 agent 不受影响" | 源码：`config.set(domain, patch, ConfigTarget.Memory)`（configService.ts:430）+ ACP `set_config_option` mode 分支（server.ts:458）+ openhands `acp_session_mode` → `set_session_mode`（acp_agent.py:2919）；端到端铁证：**yolo config + sessionMode=default → Bash reject** | yolo 模式（config 无关） | ✅ **更优终局**：替代全局 manual config，主 agent 保持 yolo |
 
 ### 偏离模式总结（根本原因）
 
@@ -56,7 +57,7 @@
 
 ## 关键决策/上下文（防压缩丢失）
 
-- **终局方案**：`~/.kimi-code/config.toml` `default_permission_mode = "manual"`（kimi 全局走审批流）+ approval-gate 壳回调（`_OpenHandsACPBridge.request_permission` monkey-patch：Bash reject / screen_* approve / 其他放行）
+- **终局方案**：**per-run 会话级注入**——openhands 建大脑/小脑会话传 `sessionMode: "default"`（ACP modeId → `acpModeToToggles('default').permission = manual`）→ kimi 会话走审批流 + approval-gate 壳回调（`_OpenHandsACPBridge.request_permission` monkey-patch：Bash reject / screen_* approve / 其他放行）。**主 agent 独立会话不传保持 yolo，无需改全局 config**（2026-08-12 端到端铁证：yolo config + sessionMode=default → Bash reject）
 - **mode 决定审批流**：manual 产 ask（壳回调被调）/ yolo/auto 直接 approve（`yolo-mode-approve`/`auto-mode-approve` policy 在 fallback-ask 之前）——**测试必须 manual 模式**
 - **ACP ToolCallUpdate 字段**：title（"Running: bash -c ..."）/ raw_input / tool_call_id——**无 name/tool**，patch 提取用 title/raw_input
 - **Bash 在 kimi 进程内执行**：openhands 壳 `create_terminal` NotImplementedError（未声明 terminal 能力）——壳只能事后收事件，唯一拦截点 = request_permission 回调

@@ -151,14 +151,15 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 4. **AGENTS.md 专属节通用化**：hook 写入的节对**所有加载项目根 AGENTS.md 的 kimi 会话生效**（主 agent / 大脑 / 小脑——AGENTS.md 按 workDir git root→leaf 收集注入）。三分屏义务对主 agent 观测者同样有意义（主 agent 不碰屏幕 = 观测者纪律），节内容设计成通用观测纪律。**节模板必须过 check**（doc-flow-diagram 若含流程描述会要求 mermaid 图——节内容写"指示/义务"不写"步骤"；doc-reference-freshness 不引用路径/诊断码）。
 5. **e2e-mcp.ts GOAL_INSTRUCTION_TEMPLATE**：加回「环境准备（三分屏）」段（e2e-mcp.ts:60-85 内联模板裁剪了三分屏——约束 3 补回：大脑闭环第一义务 = 确认 env.md 已注入 + 三分屏就位（小脑 screen_* 布局，主 agent 不碰屏幕坑 34））。
 
-### 4.4.2 Bash 门控（manual config + approval-gate 壳回调，2026-08-12 终局——源码取证 + 集成验证实证）
+### 4.4.2 Bash 门控（per-run 注入 + approval-gate 壳回调，2026-08-12 终局——源码取证 + 集成验证实证）
 
 > 背景：用户指出"大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"——大脑/小脑必须物理禁 bash，三分屏操作面只能走小脑 screen_* 点图标（用户路径）。**门控位置 = 壳 `request_permission` 回调**（approval-gate monkey-patch）。
 
 **机制（源码实证 + 端到端铁证，2026-08-12）**：
 
 ```
-~/.kimi-code/config.toml default_permission_mode = "manual"（kimi 全局，agent-core-v2 bindBootstrap 应用）
+openhands 建会话传 sessionMode: "default"（ACP modeId → acpModeToToggles('default').permission = manual）
+  → openhands acp_session_mode → set_session_mode('default')（acp_agent.py:2919）→ kimi setMode('default') → setPermission(manual)
   → kimi permissionPolicyService policy 链：manual → 非 yolo/auto → Bash 不在
     DEFAULT_APPROVE_TOOLS（default-tool-approve.ts：Read/Grep/Glob/WebSearch/Agent/Goal 系列——不含 Bash）
     → 兜底 FallbackAsk（fallback-ask.ts）→ kind: 'ask'
@@ -171,13 +172,13 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 
 **关键取证**：
 - **mode 决定审批流**：manual 产 ask（壳回调被调，approval-gate 可拦截）/ **yolo/auto 直接 approve**（`yolo-mode-approve`/`auto-mode-approve` policy 在 fallback-ask 之前——壳回调零调用，门控不参与）。**yolo 实验 ≠ manual 结果**（2026-08-12 教训：曾 6 方向曲解源码）
-- **kimi 的 mode 来源**：`~/.kimi-code/config.toml` `default_permission_mode`（agent-core-v2 `agentLifecycleService.bindBootstrap` :197 读取应用，wire `permission.set_mode` 记录）——**不是** openhands 的 `acp_session_mode`（kimi unknown provider 不识别，transport-openhands.ts:103 传了也无效）
+- **kimi 的 mode 来源（双通道）**：① **per-run 注入（推荐）**：openhands `acp_session_mode` → `set_session_mode('default')`（acp_agent.py:2919——kimi unknown provider 时**显式传才生效**，之前未传导致 mode_id=None 跳过）→ kimi `setMode` → `setPermission`；② **用户 config**：`~/.kimi-code/config.toml` `default_permission_mode`（agent-core-v2 `bindBootstrap` :197 应用）——per-run 注入优先且**主 agent 不受影响**（2026-08-12 端到端铁证）
 - **ACP `session/new` 参数**只有 `_meta`/`additionalDirectories`/`cwd`/`mcpServers`（无 agent/工具面参数——排除 agent 文件 disallowedTools 路线；workspace `.agents/agents/*.md` 发现但不激活，ACP 会话无 profileName 选择）
 - **壳回调收到 ACP `ToolCallUpdate`**（字段 `title`/`raw_input`/`tool_call_id`，**无 name/tool**）——approval-gate `_tool_name`/`_layout_reject` 必须用 title/raw_input 提取（2026-08-12 修复；初版只提取 name/tool → 空 → pass → auto-approve 放行）
 - **Bash 在 kimi 进程内执行**：openhands 壳 `create_terminal` 等 `raise NotImplementedError("ACP server handles terminal operations")`（未声明 terminal 能力）——壳只能事后收事件，唯一拦截点 = request_permission 回调
 
 **落地**：
-1. **manual config**：`~/.kimi-code/config.toml` `default_permission_mode = "manual"`——kimi 走审批流产 ask。**代价**：全局 manual 影响主 agent 日常会话（工具产 ask）——主 agent 用 `/yolo` 或会话级 mode 覆盖；大脑/小脑 ACP 会话继承 manual（approval-gate 程序化裁决不卡自治）。**状态：待落地（plan 35 收尾项）**
+1. **per-run 注入**：openhands 建大脑/小脑会话传 `sessionMode: "default"`（transport sessionMode → `acp_session_mode` → `set_session_mode('default')` → kimi `setMode('default')` → `setPermission(manual)`）——**主 agent 独立会话不传保持 yolo，无需改全局 config**（2026-08-12 端到端铁证：yolo config + sessionMode=default → Bash reject）。**备选**：全局 config `default_permission_mode = "manual"`（影响主 agent，需 /yolo 覆盖）。**状态：✅ 已验证（plan 35）**
 2. **approval-gate 注入落地**：agent-server 启动 wrapper exec `approvalGatePatchCode()` 生成的 Python monkey-patch（`_OpenHandsACPBridge.request_permission` 门控）——service-manager 选型 = wrapper 方案（`.mypi/service/agent-server-wrapper.py` 预加载 acp_agent → exec patch → `runpy.run_module("openhands.agent_server")`），patch 单一事实源 = `approvalGatePatchCode()`（service-manager import src/openhands-client/approval-gate.ts）。**已实现 + 集成验证（plan 35）**
 3. **门控规则**：三态决策 `decideApprovalGate`——布局保护（reject）→ Bash（reject）→ 白名单（approve）→ 其他（pass）；布局保护 > 白名单（screen_window_move 仍 reject）；`APPROVAL_GATE_ENABLED` 开关保留。**已实现（plan 35）**
 

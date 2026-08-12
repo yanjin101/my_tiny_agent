@@ -62,6 +62,19 @@
 
 > **env 语义**：`OH_BRAIN_MCP_CONFIG`（e2e-mcp 进程读，注入**大脑**会话）/ `OH_CEREBELLUM_MCP_CONFIG`（brain-link 进程读，注入**小脑**会话）——都是"下一级会话挂 MCP"的注入。
 
+## 落地登记（2026-08-12 约束 3：三分屏环境准备程序化——SessionStart hook + env.md + AGENTS 注入）
+
+> 背景：约束 1/2 落地后（大脑挂 brain-link + 主 agent 观测工具面），约束 3 仍缺——spec 决策 5 已拍板机制（2026-08-08：SessionStart hook + 环境文件 + AGENTS 注入，"创建时注入任务开始时执行的机制，大脑重启时重新检查环境文件，环境文件里有用户最新的指示"），参考源 design §4.4 已定稿但未实现（env.md/hook 脚本均不存在）。源码取证：config.toml 只加载用户级（agent-core/src/config/path.ts:13），projectLocalConfig 只支持 local.toml additionalDirs——**hook 注册走用户级 config.toml**（既有先例：PreToolUse test-guard + Stop compliance-self-check 已注册）。
+
+| 项 | 落地内容 | 状态 |
+|----|---------|------|
+| 环境文件 | 新增 `.mypi/goal_memory/env.md`（用户最新指示模板——三分屏义务 + 环境准备要求 + 用户优先级占位；用户随时改，每次大脑启动 hook 重读） | 待实施（plan 35） |
+| SessionStart hook 脚本 | 新增 `.agents/hooks/session-start-env/handler.mjs`：workDir 项目检测（env.md 存在）→ 读 env.md → 渲染 AGENTS.md 专属节「大脑环境指示（hook 维护）」→ 幂等更新项目根 AGENTS.md（内容相同跳过写入，防 git 工作区脏） | 待实施（plan 35） |
+| hook 注册 | 用户级 `~/.kimi-code/config.toml` 加 `[[hooks]] event="SessionStart"`（kimi acp 只加载用户级 config——源码取证；脚本 workDir 项目检测防污染其他项目） | 待实施（plan 35） |
+| 大脑闭环指令 | `e2e-mcp.ts` GOAL_INSTRUCTION_TEMPLATE 加回「环境准备（三分屏）」段（大脑闭环第一义务：确认 env.md 已注入 + 三分屏就位——小脑 screen_* 布局，主 agent 不碰屏幕坑 34） | 待实施（plan 35） |
+
+> **三分屏定义（2026-08-08 用户定）**：屏 1 kimi 终端（主 agent 用户控制面）/ 屏 2 brain-dashboard 观测页（8124）/ 屏 3 VS Code 操作面（小脑实际操作，屏 3 不动防干扰 OCR）——三屏可见是用户能看到执行过程的前提（人类观察需要）；三分屏搭建归大脑 goal 流程（小脑 screen_* 执行），主 agent 保持观测者不碰屏幕。
+
 ## 核心决策（用户拍板记录）
 
 | 决策 | 内容 | 理由（用户原话/讨论结论） | 落点 |

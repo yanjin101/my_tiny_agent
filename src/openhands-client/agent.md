@@ -16,6 +16,18 @@
 
 > 明细见 spec §约束 + §Scope 归属表；改 Scope 必须同步本表 + spec。
 
+## 底座接线状态（2026-08-12 审查——开发前必查）
+
+> 底座最重模块：历史教训=实现+测试全绿但未接线，后续遗忘造重复。开发前查下表，接线 ⚠️ 底座先与主 agent 确认（写进 plan）。
+
+| 底座 | 状态 |
+|------|------|
+| PhaseGuard/FactLog/StateStore/EventBus/state-machine | ✅ 已接线（commands.ts 内部构造，随 OpenHandsClient 消费） |
+| trace-recorder | ✅ 已接线（goal-session → traces → judge 证据源） |
+| approval.ts / guardrail.ts | ⚠️ 未接线（零生产消费方，guardrail LLM 无注入；待 acp-hook 接线并入） |
+| acp-hook.ts（acpHookPatchCode） | ⚠️ 未接线（注入零落地；约束 3 Bash 门控接线目标） |
+| tool-state-tracker.ts | ⚠️ 未接线（无实例化；goal 监督候选） |
+
 ## 接口规范（新增能力往哪挂——开闭原则落点）
 
 - 新增**控制命令** → `commands.ts` 类方法 + 状态机合法转换（`validateTransition` 强制；`state-machine.ts` 8 态转换表）
@@ -43,8 +55,6 @@
 
 ## 文档地图
 
-- spec: `project_develop_docs/specs/modules/openhands-client.md`（决策表/Scope 原语/测试接缝）
-- design: `project_develop_docs/designs/openhands-client.md`（终态：会话复用 + 工具状态文件化）
-- README: `src/openhands-client/README.md`（外部认知）
-- 审查专家: `.agents/agents/openhandsclient-reviewer.md`（spec 决策表 + 已知坑）
-- 测试: `src/openhands-client/openhands-client.test.ts` + `transport-openhands.test.ts` + `trace-recorder.test.ts`
+- spec/design: `specs/modules/openhands-client.md` + `designs/openhands-client.md`（决策表/Scope/终态）
+- README: `src/openhands-client/README.md`（外部认知，含底座状态 ⚠️ 标注）
+- 审查专家: `.agents/agents/openhandsclient-reviewer.md`；测试: `openhands-client.test.ts` + `transport-openhands.test.ts` + `trace-recorder.test.ts`

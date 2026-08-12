@@ -22,9 +22,9 @@ src/openhands-client/
 ├── phase.ts              ← PhaseGuard（resuming→live 双相位）
 ├── state-machine.ts      ← 8 态转换表 + validateTransition 强制
 ├── events.ts             ← EventBus（engine.* + Signal 双通道，订阅者异常隔离）
-├── approval.ts           ← ApprovalPolicy（消费方可复用审批策略组件，不从门面导出；decide async + guardrail riskProvider 接入，2026-08-09）
-├── guardrail.ts          ← GuardrailAnalyzer（self-discipline：独立 guardrail LLM 审动作 + parseRisk 防注入，2026-08-09 移植 ToolShield 模式）
-├── acp-hook.ts           ← ACP 审批 hook（guardrail 判定纯函数 + monkey-patch 指令，2026-08-09）
+├── approval.ts           ← ⚠️ 未接线（2026-08-12 死代码审查：ApprovalPolicy 实现+测试完整，零生产消费方——spec 登记"当前无产品使用"；待 acp-hook 注入落地时并入决策链）
+├── guardrail.ts          ← ⚠️ 未接线（2026-08-12 死代码审查：GuardrailAnalyzer 无消费方构造 llm 注入——guardrail LLM 未接入任何执行链；与 approval.ts 同为审批链组件）
+├── acp-hook.ts           ← ⚠️ 未接线（2026-08-12 死代码审查：acpHookPatchCode monkey-patch 指令定义完成+测试全绿，**注入零落地**——agent-server 启动处无 exec；约束 3 Bash 门控接线目标）
 ├── shell-guardrail.ts    ← ⚠️ 已归档 2026-08-09（ACP 形态不消费壳确认链，无消费方）——代码移 project_develop_docs/archive/shell-guardrail-2026-08-09/，见"壳侧约束下发"节
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
 ├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
@@ -37,11 +37,11 @@ src/openhands-client/
 
 ## 核心 API
 
-- `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）；审批入口 = `ToolStateTrackerOptions.allowPrefixes`
+- `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）。**审批现状（2026-08-12 审查）**：`ToolStateTrackerOptions.allowPrefixes` 审批入口**无消费方**（ToolStateTracker 未实例化）——当前审批实际走壳 auto-approve + openhands-mcp `confirm` 人工确认命令面；agent-server 层门控（acp-hook 注入）待约束 3 接线
 - `OpenHandsClient` —— `run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status` + `goalStart/Stop/Resume/list/result` + `escalate/notifyStuck`（消费方判定后驱动状态转换）+ `onEngine/onSignal`
 - `OpenHandsClient.sessionOps` —— 会话直通（`newSession/sendMessage/events/finalResponse/status`，不经状态机、操作任意会话；judge 工具面等消费方业务用，plan 20）
 - `runSubagent(sessionOps, {sessionId?, task, timeoutMs?, cwd?})` —— **通用 subagent 调用骨架**（plan 22 subagent-bridge）：无 sessionId → newSession（spawn）/ 有 → 复用（resume）→ sendMessage 注入任务书 → 轮询 status 到 finished（有界超时；终态非 finished 提前抛 `ERR_SUBAGENT_BRIDGE_SESSION_ERROR`；白名单内探测 finalResponse 非空且 ≠ prevOutput 即视为完成——🟡-2 防陈旧：复用路径 sendMessage 前记录 prevOutput，探测相等继续轮询，宁等不返回上次结论）→ finalResponse 读输出 → `{output, sessionId}`。**判定语义（verdict/提醒）留在各消费方**——judge 命令 = 验证配置（**验证裁决**：错误映射回 ERR_JUDGE_*）；serve steer 监督端点 = 监督配置（**监督纠偏**——plan 25 从 judge 命名解耦：judge = 验证裁决 / steer = 监督纠偏，runSubagent 骨架通用，两角色共用）。错误码 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT——TRANSPORT 为轮询中途 status()/finalResponse() 传输错误统一归类，2026-08-10 对抗式审查 💭-9 处置）
-- `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— 消费方判定器（no_progress 计数 → onStuck / escalate 解析 → onEscalate / 审批决策）
+- `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— ⚠️ 未接线（2026-08-12 审查：实现+测试完整，**无生产实例化**——消费方判定层（no_progress→STUCK / escalate / 审批）待接线；goal 监督原语候选）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
 - `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— guardrail LLM 布局保护审批器（self-discipline，见下节）
 - `guardrailDecision` / `acpHookPatchCode` / `LAYOUT_GUARD_PATTERNS` —— ACP 审批 hook（壳 request_permission 注入 guardrail 判定，见"acp-hook"节）
@@ -49,6 +49,8 @@ src/openhands-client/
 - `ITransport` —— 可插拔后端（InMemory 骨架 / OpenHandsTransport 真实壳，App 级复用）
 
 ## guardrail 布局保护审批（self-discipline）
+
+> **⚠️ 未接线（2026-08-12 死代码审查）**：本节描述的机制（guardrail LLM 审大脑动作 + escalate 审批）**设计完整但未接入任何执行链**——无消费方构造 `GuardrailAnalyzer`/`llm` 注入。当前壳实际 auto-approve 全放行。接线目标 = acp-hook 注入落地（agent-server 层 request_permission 决策）或 ToolStateTracker 接线。**在接线前，本节是设计文档不是运行事实。**
 
 **定位**：端到端 goal 闭环中，大脑（执行者）调用 screen 窗口工具可能破坏主 agent 摆好的三分屏布局。约束目标 = "self-discipline"——**guardrail LLM（独立裁判，非主 agent、非 actor 自评）**审大脑每个动作（含动作历史窗口上下文），越界动作 escalate 审批、正常动作 LOW 放行，主 agent 只观测（e2e-supervision 纪律）。移植自参考源 `ToolShieldLLMSecurityAnalyzer` 模式（参考源 = MYPI_REF）。
 

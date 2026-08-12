@@ -6,7 +6,7 @@
 
 跨模块复用的工具函数集合。目前仅一个：
 
-- `getProjectRoot(cwd?)` — 从当前目录向上查找项目根（含 `AGENTS.md` 的目录），供需要定位项目根的工具（如 memory-append）使用。
+- `getProjectRoot(cwd?)` — ⚠️ 零消费方（2026-08-12 死代码审查确认：plan 03 改 `process.cwd()` 后无调用方；README 原"如 memory-append 使用"不实）——待归档
 
 ## 目录
 

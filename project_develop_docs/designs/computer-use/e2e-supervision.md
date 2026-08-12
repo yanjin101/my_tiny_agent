@@ -139,6 +139,18 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 
 **验收（可机检）**：① 起 kimi acp 会话 → `AGENTS.md` 出现"环境指示"节（hook 写入）② 改 `env.md` 内容 → 重启会话 → AGENTS.md 节更新（重读生效）③ 两轮 e2e 观察大脑首次动作 = 环境准备（三分屏布局调用 > 0）。
 
+### 4.4.1 落地补充（2026-08-12 约束 3，plan 35——本项目落点定稿）
+
+> §4.4 是参考源定稿设计（参考源 = MYPI_REF，未实现）。本项目落地需定落点：
+
+**本项目落点（源码取证 + 既有先例）**：
+
+1. **env.md 位置**：`.mypi/goal_memory/env.md`——goal_memory 是大脑外化状态家（types.ts:43 默认 `{root}/.mypi/goal_memory`），env.md 是用户给大脑的最新指示（用户随时改，hook 每次 SessionStart 重读）。不放项目根（根目录白名单硬规则）。
+2. **hook 脚本位置**：`.agents/hooks/session-start-env/handler.mjs`——对齐现有 `.agents/hooks/test-guard/` 结构（handler.mjs）。逻辑：workDir 项目检测（env.md 存在）→ 读 env.md → 渲染 AGENTS.md 专属节 `## 大脑环境指示（hook 维护）` → 幂等更新项目根 AGENTS.md（内容相同跳过写入——防每次 SessionStart 产生 git diff）。
+3. **hook 注册**：用户级 `~/.kimi-code/config.toml` `[[hooks]] event="SessionStart"`——源码取证 config.toml 只加载用户级（agent-core/src/config/path.ts:13，仅 homeDir + configPath 显式传参；agent-core-v2 projectLocalConfig 只支持 local.toml additionalDirs）。既有先例：PreToolUse test-guard + Stop compliance-self-check 已注册用户级。**脚本 workDir 项目检测防污染其他项目**（非本项目 env.md 不存在 → no-op）。
+4. **AGENTS.md 专属节通用化**：hook 写入的节对**所有加载项目根 AGENTS.md 的 kimi 会话生效**（主 agent / 大脑 / 小脑——AGENTS.md 按 workDir git root→leaf 收集注入）。三分屏义务对主 agent 观测者同样有意义（主 agent 不碰屏幕 = 观测者纪律），节内容设计成通用观测纪律。**节模板必须过 check**（doc-flow-diagram 若含流程描述会要求 mermaid 图——节内容写"指示/义务"不写"步骤"；doc-reference-freshness 不引用路径/诊断码）。
+5. **e2e-mcp.ts GOAL_INSTRUCTION_TEMPLATE**：加回「环境准备（三分屏）」段（e2e-mcp.ts:60-85 内联模板裁剪了三分屏——约束 3 补回：大脑闭环第一义务 = 确认 env.md 已注入 + 三分屏就位（小脑 screen_* 布局，主 agent 不碰屏幕坑 34））。
+
 ## 5. 主 agent 挂载（约束工具面）
 
 `.kimi-code/mcp.json`：

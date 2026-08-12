@@ -34,7 +34,7 @@ src/screen-tools/
 ├── server.ts             ← MCP stdio server（协议分发 + 5s 超时预算）
 ├── http-mcp.ts           ← streamable-http 长驻传输层（SDK，每请求独立 McpServer）
 ├── index.ts              ← 门面（startScreenToolService / startScreenToolServiceHttp）
-├── entry.ts              ← stdio 进程入口（被 openhands-client spawn）
+├── entry.ts              ← ⚠️ 遗留 stdio 进程入口（2026-08-12 审查：生产无人 spawn——service 拉起 http-entry-screen 8123，小脑 mcpConfig 指 http URL；仅 smoke 测试保留）
 ├── http-entry-screen.ts  ← http 长驻进程入口（service 拉起，--port 参数）
 ├── win32-place.py        ← 布局原语（ShowWindow + SetWindowPos，2026-08-05 迁入）
 └── screen-tools.test.ts  ← 全 mock 测试（mock call/exec，不依赖真实引擎/屏幕/Python）

@@ -10,7 +10,7 @@ openhands-client 的**首个消费方**：**18 命令**（help/run/resume/pause/
 - **CLI 形态**：大脑/用户终端敲 `openhands-mcp <command>`——命令分发 = **注册表**（开闭原则：新增命令只加一项，`if (cmd ===` 零命中）
 - **service 形态（v2，用户拍板）**：`--http --port` 长驻 HTTP JSON API（service manager 托管 8130）——`POST /api/command {name,args}` → `{status:"ok",data}` / `{status:"error",code,message}`，**包 runCommand 纯函数**（与 CLI 同一套注册表/handler/client 生命周期，零逻辑分叉）
 - **内部托管 steer mcp（v2，用户拍板）**：steer_start/steer_status 注册进 openhands-mcp 工具面（独立 steer-mcp server 8127 停用移除）；CLI 形态 `openhands-mcp steer_start --task "..."` 也可用
-- **goal_control 工具归属（v2，用户拍板）**：主 agent 工具面 computer_use → **goal_control** = goal 命令封装（后端 `OPENHANDS_MCP_URL`，默认 `http://127.0.0.1:8130`）
+- **goal_control 工具归属（v2，用户拍板）**：主 agent 工具面 computer_use → **goal_control** = goal 命令封装（后端 `OPENHANDS_MCP_URL`，默认 `http://127.0.0.1:8130`）——**⚠️ 已实现未注册（2026-08-12 审查）**：`src/tools/builtins/computer-use/goalControlTool` 未进 `src/index.ts` createTools（主 agent 12 工具无它）；「主 agent 只挂 e2e MCP」约束下不注册（goal 观测走 e2e_*）
 - run **完全裁剪 spawn**（tool-service 依赖未移植的 screen-mcp 外设，后续随屏幕工具服务一起移植）
 - 参数双支持：`--flag value`（人肉）+ `--json '{"k":"v"}'`（Agent 机器调用）
 - **单会话**：stateDir 定位当前会话，无 `--session`（fork 切换后续按需）

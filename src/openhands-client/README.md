@@ -210,6 +210,53 @@ kimi acp-server（ACP server / agent 角色）              openhands agent-serv
 - **注入链**：openhands `acp_session_mode`（transport sessionMode）→ `set_session_mode('default')`（acp_agent.py:2919，kimi unknown provider 时显式传才生效）→ kimi `setMode('default')` → `setPermission(manual)`
 - config 变更需**重启 kimi 进程**生效（acp-server 启动时读 config）。
 
+### 6. per-run 注入接口链（关键接口信息——2026-08-12 源码取证 + 端到端验证）
+
+> **核心结论**：Bash 门控（per-run manual）的完整接口链——**openhands 侧传 `sessionMode: "default"`（ACP modeId）→ kimi 侧映射 permission manual**。主 agent 独立会话不传保持 yolo。
+
+```
+openhands（本项目）                          kimi acp-server（被管 agent）
+┌───────────────────────────────┐          ┌──────────────────────────────────┐
+│ transport-openhands.ts        │          │ session.ts setMode(id)           │
+│  sessionNew({agent:{          │          │  const {plan, permission} =      │
+│    sessionMode: "default"}})  │  ACP      │    acpModeToToggles(id)          │
+│  → agent_settings: {          │ ────────▶ │  await agent.setPermission(      │
+│      acp_session_mode: "default"}│       │    permission)  ← permission=manual│
+└───────────────┬───────────────┘          └──────────────────────────────────┘
+                │ openhands ACPAgent（壳）
+                │  acp_agent.py:2919
+                │  mode_id = self.acp_session_mode or (...)
+                │  if mode_id is not None:
+                │    await conn.set_session_mode(mode_id, session_id)
+                └───────────────────────────────┐
+                                               │ session/set_mode('default')
+                                               ▼
+                                          kimi setMode('default')
+                                          → acpModeToToggles('default').permission = 'manual'
+                                          → 产 ask → request_permission → 壳 approval-gate
+```
+
+**接口签名**：
+
+| 层 | 接口 | 签名/字段 | 关键点 |
+|----|------|----------|--------|
+| 本项目 transport | `sessionNew` | `opts.agent?.sessionMode?: string` | 透传 `agent_settings.acp_session_mode`（transport-openhands.ts:85/103） |
+| 本项目消费方 | openhands-mcp goal/lifecycle | `--mode` flag → `sessionMode` | goal.ts:46 / lifecycle.ts:31 已有透传先例 |
+| openhands 壳 | `ACPAgent` `acp_session_mode` | `str \| None`（acp_agent.py:1534） | **kimi 是 unknown provider → `mode_id = self.acp_session_mode`（显式传才生效，否则 None 跳过 set_session_mode）**（acp_agent.py:2915-2919） |
+| ACP 协议 | `session/set_mode` | `{modeId}` | 官方稳定方法（标"是"）——`modeId ∈ {default, plan, auto, yolo}`，**无 manual**（manual 是 permission 语义非 modeId） |
+| kimi acp-server | `AcpSession.setMode` | `id: AcpModeId`（session.ts:1103） | `acpModeToToggles(id).permission`（modes.ts）：default→manual / auto→auto / yolo→yolo |
+| kimi engine | `setPermission(mode)` | `mode: manual\|auto\|yolo` | `agentLifecycleService`/`permissionMode` wire 模型（permissionModeOps.ts 初始 manual） |
+
+**⚠️ 关键坑（2026-08-12 实证）**：
+- **传 `sessionMode: "manual"` 会失败**——ACP modeId 无 manual（kimi `Unknown modeId: manual`），必须传 `"default"`（映射 permission manual）。之前"sessionMode 无效"实验是传错值
+- **openhands 对 kimi 不自动传 mode**——kimi 是 unknown provider（`detect_acp_provider_by_agent_name` 返回 None）→ `mode_id = None` → 跳过 `set_session_mode`。**必须显式传 `sessionMode`**（transport 已支持，消费方接线即可）
+- **`session/set_config_option({configId:'mode'})` 等价**（server.ts:458-462 同一 setMode 分发）——ACP 客户端两种方式都可触发
+
+**待接线消费方**（让 Bash 门控在生产生效）：
+- `e2e-mcp.ts` `e2e_spawn`（建大脑会话）→ `sessionNew({agent: {sessionMode: "default"}})`
+- `brain-link` `cu_run`（建小脑会话）→ 同上
+- openhands-mcp goal/lifecycle 已有 `--mode` flag 透传——默认值补 `"default"` 或由调用方传
+
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）
 
 > **⚠️ 已归档 2026-08-09**：ACP 形态不消费壳确认链（🔴-1）——大脑会话 = agent_kind:"acp"（kimi 子进程），built-in 工具在子进程内执行，壳拦不住，**对 ACP 形态零效果**。无消费方，代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`（e2e_spawn 集成点已移除）。本节约为**双形态文档结论**保留作参考：ACP 形态无效（本模块）/ 壳 sdk 类型有效（`ITransport.post` 桥保留，未来 ACP hook 可能复用）。

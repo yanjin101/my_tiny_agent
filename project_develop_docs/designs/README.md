@@ -68,7 +68,7 @@ project_develop_docs/      → (文档目录，非源码架构)
 |------|---------|------|---------|
 | agent 核心（01 移植） | `agent-core-port.md` | 已完成（2026-08-08） | `src/` |
 | OpenHands 消费层（02/03） | `openhands-client.md` | 已完成（2026-08-08 定位修正：适配层薄 + 小脑 call 级 + 工具状态文件化） | `src/openhands-client/` |
-| self-discipline 布局保护审批 | `self-discipline.md` | 已完成（2026-08-09 guardrail LLM 审大脑动作，LOW 放行 / 越界 escalate，主 agent 只观测） | `src/openhands-client/guardrail.ts` + `approval.ts` |
+| self-discipline 布局保护审批 | `self-discipline.md` | ⚠️ **已归档**（2026-08-12，plan 36——guardrail.ts + approval.ts 零消费方死代码，代码移 `project_develop_docs/archive/2026-08-12-dead-code/`；文档保留设计参考，接线目标 = acp-hook 注入） | `project_develop_docs/archive/2026-08-12-dead-code/` |
 | shell-self-discipline 壳侧约束 | `shell-self-discipline.md` | 已完成（2026-08-09 REST 下发 confirmation_policy + security_analyzer；⚠️ **已归档**——ACP 形态不消费壳确认链，对壳 sdk 类型会话有效；代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`，文档保留双形态结论） | `project_develop_docs/archive/shell-guardrail-2026-08-09/` |
 | acp-hook（ACP 审批 hook） | `acp-hook.md` | 实施中（2026-08-09 定义完成：guardrail 判定 + monkey-patch 指令；端到端注入 agent-server 待后续） | `src/openhands-client/acp-hook.ts` |
 | OpenHands 控制面 CLI（04） | `openhands-mcp.md` | 已完成（2026-08-08 首个消费方：注册表分发 + --flag/--json 双输入） | `src/openhands-mcp/` |
@@ -97,7 +97,7 @@ project_develop_docs/      → (文档目录，非源码架构)
 | 工具系统 | `tools.md` | 已完成 | `src/tools/` |
 | FetchURL 工具 | `fetch-url-tool.md` | 已完成 | `src/tools/` |
 | helpers | `helpers.md` | 已完成 | `src/helpers/` |
-| 子 agent 运行时 | `subagent-runtime.md` | 已完成 | `src/subagent-runtime/` |
+| 子 agent 运行时 | `subagent-runtime.md` | ⚠️ **已归档**（2026-08-12，plan 36——仅测试引用死代码，代码移 `project_develop_docs/archive/2026-08-12-dead-code/`；受控 subagent 执行归 kimi 原生 Agent 工具 + module-dev agent） | `project_develop_docs/archive/2026-08-12-dead-code/` |
 | CLI Harness 标准 | `cli-harness.md` | 已完成 | `src/cli-harness/` |
 | skill 层 | `skill-layer.md` | 已完成 | `.agents/skills/` |
 | 代码审查 skill | `code-review-skill.md` | 已完成 | `.agents/skills/code-review/` |

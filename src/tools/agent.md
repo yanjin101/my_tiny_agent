@@ -23,7 +23,7 @@
 - 新增**内置工具** → `builtins/<domain>/` 新文件实现 `Tool<A,O>` + `builtins/index.ts` re-export（不手写 ToolDyn）
 - 新增**注册** → 装配层 `src/index.ts` createTools 的 `registry.register(toToolDyn(...))`——tools 模块自身无注册逻辑
 - 新增**类型** → `types/` 按职责拆分 + `types.ts` 桶 re-export（签名单一事实源）
-- 新增 **CLI 桥接工具** → `harness/bridge.ts` `registerFromConfig`（CLI Harness help --json 契约 → Tool）
+- 新增 **CLI 桥接工具** → ⚠️ 已归档（plan 36：`harness/bridge.ts` `registerFromConfig` 死代码处置——零生产消费方，代码移 `project_develop_docs/archive/2026-08-12-dead-code/`；需用时从 archive 取回）
 - 新增**工具描述** → `docs/*.md`（`?raw` 注入 description，如 `docs/mcp.md?raw`）
 - 新增**流式输出** → `stream/helpers.ts`（terminalOnly/withProgress）
 

@@ -1,4 +1,5 @@
 # Subagent Runtime 规格
+> **⚠️ 已归档（plan 36）**：实现（`src/subagent-runtime/`）已移 `project_develop_docs/archive/2026-08-12-dead-code/`（仅测试引用死代码）。受控 subagent 执行归 kimi 原生 Agent 工具 + `.agents/agents/module-dev.md`。本文档保留作设计参考——**勿按本文档重建 subagent-runtime**。
 > 创建日期: 2026-07-27 00:00
 > 场景: 编写 Subagent Runtime 模块规格说明
 

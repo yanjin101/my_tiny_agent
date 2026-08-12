@@ -1,6 +1,9 @@
 /**
  * mcp_call 工具 — 调用 MCP server 工具（概率性/可选通道）。
  *
+ * ⚠️ 已实现未注册（死代码审查登记，plan 36）——未进 src/index.ts createTools；底层
+ * mcp-client.ts 被 screen-tools 复用（活）。保留供约束 3 方向评估。
+ *
  * 定位：mypi 通用 MCP 客户端入口。MVP 极简——只做"拉起配置的 MCP server
  * 并调用其工具"，工具名作为参数传入（不动态注册）。
  *

@@ -22,9 +22,9 @@ src/openhands-client/
 ├── phase.ts              ← PhaseGuard（resuming→live 双相位）
 ├── state-machine.ts      ← 8 态转换表 + validateTransition 强制
 ├── events.ts             ← EventBus（engine.* + Signal 双通道，订阅者异常隔离）
-├── approval.ts           ← ⚠️ 未接线（2026-08-12 死代码审查：ApprovalPolicy 实现+测试完整，零生产消费方——spec 登记"当前无产品使用"；待 acp-hook 注入落地时并入决策链）
-├── guardrail.ts          ← ⚠️ 未接线（2026-08-12 死代码审查：GuardrailAnalyzer 无消费方构造 llm 注入——guardrail LLM 未接入任何执行链；与 approval.ts 同为审批链组件）
-├── acp-hook.ts           ← ⚠️ 未接线（2026-08-12 死代码审查：acpHookPatchCode monkey-patch 指令定义完成+测试全绿，**注入零落地**——agent-server 启动处无 exec；约束 3 Bash 门控接线目标）
+├── approval.ts           ← ⚠️ 已归档（plan 36）（plan 36 死代码处置：ApprovalPolicy 零生产消费方——代码移 project_develop_docs/archive/2026-08-12-dead-code/，见"guardrail 布局保护审批"节历史结论）
+├── guardrail.ts          ← ⚠️ 已归档（plan 36）（plan 36 死代码处置：GuardrailAnalyzer 无消费方构造 llm 注入——代码移 archive/2026-08-12-dead-code/，与 approval.ts 同为审批链组件）
+├── acp-hook.ts           ← ⚠️ 未接线（死代码审查：acpHookPatchCode monkey-patch 指令定义完成+测试全绿，**注入零落地**——agent-server 启动处无 exec；约束 3 Bash 门控接线目标）
 ├── shell-guardrail.ts    ← ⚠️ 已归档 2026-08-09（ACP 形态不消费壳确认链，无消费方）——代码移 project_develop_docs/archive/shell-guardrail-2026-08-09/，见"壳侧约束下发"节
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
 ├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
@@ -37,20 +37,20 @@ src/openhands-client/
 
 ## 核心 API
 
-- `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）。**审批现状（2026-08-12 审查）**：`ToolStateTrackerOptions.allowPrefixes` 审批入口**无消费方**（ToolStateTracker 未实例化）——当前审批实际走壳 auto-approve + openhands-mcp `confirm` 人工确认命令面；agent-server 层门控（acp-hook 注入）待约束 3 接线
+- `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）。**审批现状（审查）**：`ToolStateTrackerOptions.allowPrefixes` 审批入口**无消费方**（ToolStateTracker 未实例化）——当前审批实际走壳 auto-approve + openhands-mcp `confirm` 人工确认命令面；agent-server 层门控（acp-hook 注入）待约束 3 接线
 - `OpenHandsClient` —— `run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status` + `goalStart/Stop/Resume/list/result` + `escalate/notifyStuck`（消费方判定后驱动状态转换）+ `onEngine/onSignal`
 - `OpenHandsClient.sessionOps` —— 会话直通（`newSession/sendMessage/events/finalResponse/status`，不经状态机、操作任意会话；judge 工具面等消费方业务用，plan 20）
 - `runSubagent(sessionOps, {sessionId?, task, timeoutMs?, cwd?})` —— **通用 subagent 调用骨架**（plan 22 subagent-bridge）：无 sessionId → newSession（spawn）/ 有 → 复用（resume）→ sendMessage 注入任务书 → 轮询 status 到 finished（有界超时；终态非 finished 提前抛 `ERR_SUBAGENT_BRIDGE_SESSION_ERROR`；白名单内探测 finalResponse 非空且 ≠ prevOutput 即视为完成——🟡-2 防陈旧：复用路径 sendMessage 前记录 prevOutput，探测相等继续轮询，宁等不返回上次结论）→ finalResponse 读输出 → `{output, sessionId}`。**判定语义（verdict/提醒）留在各消费方**——judge 命令 = 验证配置（**验证裁决**：错误映射回 ERR_JUDGE_*）；serve steer 监督端点 = 监督配置（**监督纠偏**——plan 25 从 judge 命名解耦：judge = 验证裁决 / steer = 监督纠偏，runSubagent 骨架通用，两角色共用）。错误码 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT——TRANSPORT 为轮询中途 status()/finalResponse() 传输错误统一归类，2026-08-10 对抗式审查 💭-9 处置）
-- `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— ⚠️ 未接线（2026-08-12 审查：实现+测试完整，**无生产实例化**——消费方判定层（no_progress→STUCK / escalate / 审批）待接线；goal 监督原语候选）
+- `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— ⚠️ 未接线（审查：实现+测试完整，**无生产实例化**——消费方判定层（no_progress→STUCK / escalate / 审批）待接线；goal 监督原语候选）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
-- `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— guardrail LLM 布局保护审批器（self-discipline，见下节）
+- `GuardrailAnalyzer` / `parseRisk` / `RiskProvider` —— ⚠️ 已归档（plan 36）（guardrail LLM 布局保护审批器，plan 36 死代码处置——代码移 archive/2026-08-12-dead-code/，见下节历史结论）
 - `guardrailDecision` / `acpHookPatchCode` / `LAYOUT_GUARD_PATTERNS` —— ACP 审批 hook（壳 request_permission 注入 guardrail 判定，见"acp-hook"节）
 - `configureShellGuardrail` / `buildShellGuardrailConfig` —— ⚠️ 已归档 2026-08-09（代码移 `project_develop_docs/archive/shell-guardrail-2026-08-09/`，见"壳侧约束下发"节——仅文档结论保留）
 - `ITransport` —— 可插拔后端（InMemory 骨架 / OpenHandsTransport 真实壳，App 级复用）
 
 ## guardrail 布局保护审批（self-discipline）
 
-> **⚠️ 未接线（2026-08-12 死代码审查）**：本节描述的机制（guardrail LLM 审大脑动作 + escalate 审批）**设计完整但未接入任何执行链**——无消费方构造 `GuardrailAnalyzer`/`llm` 注入。当前壳实际 auto-approve 全放行。接线目标 = acp-hook 注入落地（agent-server 层 request_permission 决策）或 ToolStateTracker 接线。**在接线前，本节是设计文档不是运行事实。**
+> **⚠️ 已归档（plan 36）（plan 36 死代码处置）**：本节描述的机制（guardrail LLM 审大脑动作 + escalate 审批）设计完整但**从未接入任何执行链**——无消费方构造 `GuardrailAnalyzer`/`llm` 注入，零生产消费方。代码（`guardrail.ts` + `approval.ts` + 对应测试）已移 `project_develop_docs/archive/2026-08-12-dead-code/`。本节约为**设计结论**保留作参考（接线目标若未来落地 = acp-hook 注入（agent-server 层 request_permission 决策）或 ToolStateTracker 接线，需从 archive 取回代码）。当前壳实际 auto-approve 全放行。
 
 **定位**：端到端 goal 闭环中，大脑（执行者）调用 screen 窗口工具可能破坏主 agent 摆好的三分屏布局。约束目标 = "self-discipline"——**guardrail LLM（独立裁判，非主 agent、非 actor 自评）**审大脑每个动作（含动作历史窗口上下文），越界动作 escalate 审批、正常动作 LOW 放行，主 agent 只观测（e2e-supervision 纪律）。移植自参考源 `ToolShieldLLMSecurityAnalyzer` 模式（参考源 = MYPI_REF）。
 
@@ -133,8 +133,8 @@ const res = await configureShellGuardrail(client, sessionId);
 | ToolStateTracker | **call 级** | 判定中间状态（no_progress 计数），随一次 run |
 | 工具状态文件（ToolStateStore） | **Agent 级** | keyed by 工具名，跨 session 存活（模式 = goal_memory） |
 | ITransport 连接 | **App**（复用） | 无状态连接，消费方工厂持有单例注入 |
-| ApprovalPolicy / Factory | **App** | 无状态配置/纯行为 |
-| GuardrailAnalyzer | **call 级** | 动作历史窗口上下文（单会话），跨会话复用需 resetHistory |
+| ApprovalPolicy / Factory | **App** | ⚠️ 已归档（plan 36）（plan 36：无状态配置/纯行为，零消费方） |
+| GuardrailAnalyzer | **call 级** | ⚠️ 已归档（plan 36）（plan 36：动作历史窗口上下文，跨会话复用需 resetHistory） |
 
 ## 依赖方向
 

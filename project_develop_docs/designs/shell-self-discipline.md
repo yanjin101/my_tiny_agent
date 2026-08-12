@@ -1,5 +1,7 @@
 # shell-self-discipline 设计（壳侧约束——confirmation_policy + security_analyzer REST 配置）
 
+> **⚠️ 已归档（2026-08-09 shell-guardrail 归档；2026-08-12 引用的 guardrail.ts 也归档，plan 36）**：本文档描述机制的实现已移 `project_develop_docs/archive/`——本文档保留作设计参考（ACP 形态不消费壳确认链）。"复用 guardrail.ts 逻辑"表述过时（guardrail.ts 已移 `archive/2026-08-12-dead-code/`）。
+
 > 创建日期: 2026-08-09 23:59
 > 场景: 端到端闭环暴露根本问题——大脑 built-in 工具（bash/read）工具面白名单管不到，需壳 permission 层约束。查证 agent-server 暴露 REST 端点（POST /confirmation_policy + /security_analyzer），不 fork SDK 可直接配置。审批者 = 壳 confirmation 链（非主 agent），主 agent 只观测。
 > 关联 spec: `project_develop_docs/specs/modules/shell-self-discipline.md`

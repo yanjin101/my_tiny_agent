@@ -13,7 +13,7 @@
 | AgentStore（agent-store.ts） | App（单例 registry） | `agents/` 目录索引 + meta.json 读写（keyed by agentId）；index.ts 装配一次 |
 | meta.json（AgentMeta） | Agent（keyed by agentId） | 目录即 agent；workspacePath 是绑定 meta（恢复匹配键 = cwd）；isPrimary 兜底 |
 | EngramStore（engram-store.ts） | App（工厂） | engram.md 记忆痕读写（agents/{agentId}/），run 级注入 system prompt（index.ts:136/299） |
-| MemoryStore（MemoryStore.ts） | Agent（构造持 agentId） | 旧接口适配（委托 EngramStore，保留 IMemoryStore）——无运行时引用，仅导出兼容 |
+| MemoryStore（MemoryStore.ts） | Agent（构造持 agentId） | ⚠️ 已归档（plan 36：旧接口适配零运行时引用，代码移 archive/2026-08-12-dead-code/；IMemoryStore 类型保留于 types.ts） |
 | wire（SessionManager，src/session.ts） | Session（工作记忆） | wire.jsonl 全量事件日志；恢复 getState/getWindow 走重放；agent 主键模式下物理落 agents/{agentId}/ |
 
 > 明细见 spec §核心定义 + §存储模型；改 Scope 必须同步本表 + spec。

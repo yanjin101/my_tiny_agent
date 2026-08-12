@@ -1,11 +1,10 @@
 // =============================================================================
-// 测试：openhands-client（状态机/相位机/Fact 日志/快照/审批/命令流/事件流）
+// 测试：openhands-client（状态机/相位机/Fact 日志/快照/命令流/事件流）
 // 闭环验证覆盖 plan 全部原始目标：
 //   1 状态机 8 态转换合法/非法（spec §3.2 全部边 + 扩展边 + DELETING）
 //   2 相位机 resuming 禁 commit/effect/signal（design §5.4.3）
 //   3 持久化双轨：Fact 日志可回放 + 快照 autosave（design §5.4.2）
 //   4 命令流：8 命令验证→commit→Transport 副作用→写回声（design §4/§5.4.4）
-//   5 审批决策器：白名单/拒绝/升级三路（design §9.1）
 //   6 事件流：engine.* 投影 + Signal 不落盘（design §7）+ escalate 提取（§8.3）
 // =============================================================================
 
@@ -14,7 +13,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ApprovalPolicy } from "./approval.ts";
 import { OpenHandsClient } from "./commands.ts";
 import { FactLog } from "./fact-log.ts";
 import { PhaseError, PhaseGuard } from "./phase.ts";
@@ -478,27 +476,6 @@ export async function run() {
       "prompt 失败清理孤儿会话（run 是第一次，session_id 未保存）",
     );
     assert.equal(client.status().execution_status, Status.IDLE, "状态不提交");
-  });
-
-  // ---------------------------------------------------------------------------
-  // 5. 审批决策器（design §9.1）
-  // ---------------------------------------------------------------------------
-
-  test("审批：白名单 approve_always / 非白 reject / escalate 三路", async () => {
-    const policy = new ApprovalPolicy({ allowPrefixes: ["mcp__plugin-computer-use_engine__"] });
-    assert.equal(
-      (await policy.decide("mcp__plugin-computer-use_engine__screen_perceive")).kind,
-      "approve_always",
-    );
-    assert.equal((await policy.decide("mcp__plugin-computer-use_engine__screen_click")).kind, "approve_always");
-    assert.equal((await policy.decide("read")).kind, "reject");
-    assert.equal(
-      (await policy.decide("read", { escalateReasons: ["需要大脑确认"] })).kind,
-      "escalate",
-    );
-    // 无白名单 = 全拒
-    const strict = new ApprovalPolicy({ allowPrefixes: [] });
-    assert.equal((await strict.decide("mcp__plugin-computer-use_engine__screen_perceive")).kind, "reject");
   });
 
   test("审批：request_permission 事件 → 透传 engine.request_permission（判定上移消费方，2026-08-08）", async () => {

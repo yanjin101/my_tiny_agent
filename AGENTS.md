@@ -166,10 +166,9 @@ my_tiny_agent/
 │   ├── screen-tools/      screen 工具服务消费层（第四个消费方；ScreenMcpBridge + dispatch + MCP stdio/http server，11 个 screen_* 工具，不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── screen-mcp/        screen-mcp 引擎（自研 MCP server：GDI 截图 + Win32 FFI + 14 screen_* 工具 + 截图缓存；vision 层复用 ocr/（同源不重复移植），bin/screen-mcp.js 被 screen-tools spawn，不注册，2026-08-09 移植）
 │   ├── tui/                AppTUI（纯展示层，零业务依赖）
-│   ├── subagent-runtime/   executeSubagent（临时 Agent 实例）
 │   ├── agent-profiles/     角色加载（src/profiles/roles/*.yaml）
 │   ├── compaction/         上下文压缩（Full-Replace）
-│   ├── cli-harness/        CLI 扩展标准类型/扫描
+│   ├── cli-harness/        CLI 扩展标准类型（scanner 已归档 2026-08-12）
 │   ├── bin/                tsx ?raw loader（register-raw-text-loader.mjs）
 │   ├── profiles/           角色定义 YAML（内移，根目录白名单不允许平级）
 │   ├── test/               核心测试 + run-all 聚合器
@@ -180,6 +179,8 @@ my_tiny_agent/
 ├── package.json            ← npm run check / verify（跑 built-in-cli/check 引擎 + 项目规范声明）
 └── .gitignore
 ```
+
+> **死代码归档（2026-08-12，plan 36）**：`src/openhands-client/approval.ts` + `guardrail.ts` + 对应测试、`src/helpers/project.ts`、`src/tools/harness/bridge.ts`、`src/cli-harness/scanner.ts`、`src/memory/MemoryStore.ts`、`src/subagent-runtime/` 已移 `project_develop_docs/archive/2026-08-12-dead-code/`（保留 `src/` 目录结构供追溯）——零生产消费方死代码，物理隔离防再造（复用时从 archive 取回，勿从零重写）。
 
 > **cli-harness 标准**：CLI 扩展标准（ToolCLI 接口 + scanner）规范见 `.agents/skills/develop-workflow/cli-harness-spec.md`；旧 mypi 有实现参考（参考源，见下节）。
 

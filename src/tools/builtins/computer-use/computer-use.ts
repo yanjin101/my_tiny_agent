@@ -1,5 +1,7 @@
 // =============================================================================
 // src/tools/builtins/computer-use/computer-use.ts — goal_control 内置工具
+// ⚠️ 已实现未注册（死代码审查登记，plan 36）——未进 src/index.ts createTools（主 agent 12 工具无它）；
+// 「主 agent 只挂 e2e MCP」约束下不注册（goal 观测走 e2e_*）。保留供约束 3 方向评估。
 // 主 agent（大脑）经此工具下发目标/控制官方 goal 循环——**goal 命令的封装**
 // （plan 27，用户拍板：computer_use 工具 = goal 命令封装，不用保留
 // computer_use 名字；serve 移除后主 agent 会话操控入口回归 openhands-mcp）。

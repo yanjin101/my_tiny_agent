@@ -47,7 +47,7 @@ mypi 从"一个 Agent 运行时"演化为"**Agent 核心 + 可插拔外设**"的
 | `tui/` | 终端交互 | 交互本体 |
 | `memory/` / `session.ts` / `compaction/` | 记忆 / 会话 / 压缩 | 状态管理 |
 | `hooks/` / `trace/` | 事件订阅 / 可观测性 | 自省能力 |
-| `cli-harness/` / `subagent-runtime/` / `agent-profiles/` / `helpers/` | CLI 标准 / 子 agent / 角色 / 工具函数 | 核心伴生 |
+| `cli-harness/` / ~~`subagent-runtime/`~~ / `agent-profiles/` / `helpers/` | CLI 标准 / ~~子 agent（已归档 2026-08-12，plan 36——归 kimi 原生 Agent 工具）~~ / 角色 / 工具函数 | 核心伴生 |
 | `config.ts` / `types.ts` | 配置 / 共享类型 | 基础设施 |
 
 ### 消费层配套（外设，全部外移）

@@ -16,7 +16,7 @@
 
 > 明细见 spec §约束 + §Scope 归属表；改 Scope 必须同步本表 + spec。
 
-## 底座接线状态（2026-08-12 审查——开发前必查）
+## 底座接线状态（审查——开发前必查）
 
 > 底座最重模块：历史教训=实现+测试全绿但未接线，后续遗忘造重复。开发前查下表，接线 ⚠️ 底座先与主 agent 确认（写进 plan）。
 
@@ -24,7 +24,7 @@
 |------|------|
 | PhaseGuard/FactLog/StateStore/EventBus/state-machine | ✅ 已接线（commands.ts 内部构造，随 OpenHandsClient 消费） |
 | trace-recorder | ✅ 已接线（goal-session → traces → judge 证据源） |
-| approval.ts / guardrail.ts | ⚠️ 未接线（零生产消费方，guardrail LLM 无注入；待 acp-hook 接线并入） |
+| approval.ts / guardrail.ts | ⚠️ 已归档（plan 36 死代码处置——零生产消费方，guardrail LLM 无注入；代码移 `project_develop_docs/archive/2026-08-12-dead-code/`，复用从 archive 取回） |
 | acp-hook.ts（acpHookPatchCode） | ⚠️ 未接线（注入零落地；约束 3 Bash 门控接线目标） |
 | tool-state-tracker.ts | ⚠️ 未接线（无实例化；goal 监督候选） |
 

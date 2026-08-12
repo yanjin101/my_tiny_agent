@@ -17,7 +17,7 @@ mypi 需要按任务类型切换 Agent 行为：调研、写 spec、设计、实
 
 - `loadProfile(name)` / `loadAllProfiles()` — YAML 加载解析
 - `resolveProfile` — 模式 → 工具白名单展开
-- 下游：`subagent-runtime` 用它过滤工具并创建 Agent
+- 下游：~~`subagent-runtime` 用它过滤工具并创建 Agent~~（**已归档 2026-08-12，plan 36**——归 kimi 原生 Agent 工具 + module-dev agent）
 
 ## 详细文档
 

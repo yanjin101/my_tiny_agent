@@ -1,5 +1,7 @@
 # self-discipline 设计（guardrail LLM 布局保护审批）
 
+> **⚠️ 已归档（2026-08-12，plan 36）**：本文档描述机制的实现（guardrail.ts / approval.ts）已移 `project_develop_docs/archive/2026-08-12-dead-code/`。本文档保留作**设计参考**（接线目标 = acp-hook 注入落地）——非运行事实。
+
 > 创建日期: 2026-08-09 23:59
 > 场景: 用户拍板 ToolShield 模式（2026-08-09）——guardrail LLM 审大脑动作（独立裁判，非主 agent），越界动作 escalate 审批，主 agent 只观测。参考 openhands-sdk `ToolShieldLLMSecurityAnalyzer`（actor/judge 分离 + RISK 解析 + 防注入）。
 > 关联 spec: `project_develop_docs/specs/modules/self-discipline.md`

@@ -38,7 +38,7 @@ Spec → Design → Plan → Implement → Review → Verify
 
 **进模块先读 agent.md**（三种 md 本体论落地）：开发 `src/{模块}/` 的代码前，先读 `src/{模块}/agent.md`（模块 AI 开发指南：世界观 Scope 归属 / 接口规范落点 / 开发纪律 ≤15 条 / 文档地图）——对齐 kimi-code "follow the nearest AGENTS.md"。agent.md 是内部主体自我认知（怎么改），README 是外部认知（怎么用），spec 是契约（决策表）。无 agent.md 的模块 → 先读 spec 决策表 + README + 模块 reviewer 文件（.agents/agents/）。
 
-**子模块开发委托（主 agent 架构统筹 → coder subagent 独立实现）**：主 agent 是架构统筹者，不该被子模块实现细节耗散上下文（subagent-runtime 已就位，implementer 角色 profile 已有）。**委托是默认路径，不是可选项**——判定见下。
+**子模块开发委托（主 agent 架构统筹 → coder/module-dev subagent 独立实现）**：主 agent 是架构统筹者，不该被子模块实现细节耗散上下文（委托机制已就位——kimi 原生 Agent 工具 + `.agents/agents/module-dev.md`；旧 `src/subagent-runtime/` 已归档，plan 36）。**委托是默认路径，不是可选项**——判定见下。
 
 **① 委托决策表（开发前先判定，按行自上而下命中即定）**：
 

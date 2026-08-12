@@ -12,11 +12,11 @@
 
 ## 接口
 
-- `getProjectRoot(cwd?)` — 项目根解析；找不到返回 null
+- ~~`getProjectRoot(cwd?)` — 项目根解析；找不到返回 null~~（**已归档 plan 36**——零消费方，代码移 `project_develop_docs/archive/2026-08-12-dead-code/`；本项目用 `process.cwd()`）
 
 ## 使用方
 
-- `src/tools/builtins/data/memory-append.ts`（记忆写入前定位项目根）
+- ~~`src/tools/builtins/data/memory-append.ts`（记忆写入前定位项目根）~~（**不实**——死代码审查确认 memory-append 实际不用，plan 36 删除）
 
 ## 约定
 

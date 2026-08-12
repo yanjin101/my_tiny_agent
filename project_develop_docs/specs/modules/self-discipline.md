@@ -1,5 +1,7 @@
 # Spec: self-discipline 布局保护审批（guardrail LLM 审大脑动作，主 agent 只观测）
 
+> **⚠️ 已归档（2026-08-12，plan 36）**：本文档描述机制的实现（guardrail.ts / approval.ts）已移 `project_develop_docs/archive/2026-08-12-dead-code/`（零生产消费方死代码）。本文档保留作**设计参考**（接线目标 = acp-hook 注入落地，见 openhands-client/agent.md 底座状态）——非运行事实。
+
 > 创建日期: 2026-08-09 23:59
 > 场景: 用户拍板"就这个方向了 开始"（2026-08-09）——三分屏布局会被执行者（大脑/小脑）的屏幕操作破坏，需要"self-discipline"约束：permission 拦大脑行为 + **外部 guardrail LLM 审批**（非主 agent——主 agent 只观测，e2e-supervision skill 纪律）。基于 openhands-sdk 的 ToolShieldLLMSecurityAnalyzer 模式（actor 与 judge 分离，独立 LLM 审动作序列）。
 

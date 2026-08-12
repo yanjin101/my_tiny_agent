@@ -15,7 +15,7 @@ src/memory/
 ├── types.ts           ← 核心类型（AgentMeta/AgentState/IAgentStore/IEngramStore）
 ├── agent-store.ts     ← agents/ 目录管理（扫描/匹配/创建，最近活跃恢复）
 ├── engram-store.ts    ← engram 记忆痕读写（agents/{id}/engram.md）
-├── MemoryStore.ts     ← 旧接口适配（委托 EngramStore，保留 IMemoryStore）
+├── MemoryStore.ts     ← ⚠️ 已归档（plan 36）（plan 36 死代码处置：旧接口适配零运行时引用——代码移 project_develop_docs/archive/2026-08-12-dead-code/，保留 IMemoryStore 类型于 types.ts）
 └── index.ts           ← public API
 ```
 

@@ -42,7 +42,6 @@ async function runAll() {
     await runOnly("cli-harness", "../cli-harness/types.test.ts", "run");
     await runOnly("hooks", "../hooks/hooks.test.ts", "run");
     await runOnly("agent-profiles", "../agent-profiles/agent-profiles.test.ts", "run");
-    await runOnly("subagent-runtime", "../subagent-runtime/subagent-runtime.test.ts", "run");
     await runOnly("computer-use", "../tools/builtins/computer-use/computer-use.test.ts", "run");
     await runOnly("agent-store", "../memory/agent-store.test.ts", "run");
     await runOnly("engram-store", "../memory/engram-store.test.ts", "run");
@@ -50,8 +49,6 @@ async function runAll() {
     await runOnly("openhands-client", "../openhands-client/openhands-client.test.ts", "run");
     await runOnly("transport-openhands", "../openhands-client/transport-openhands.test.ts", "run");
     await runOnly("tool-state-tracker", "../openhands-client/tool-state-tracker.test.ts", "run");
-    await runOnly("guardrail", "../openhands-client/guardrail.test.ts", "run");
-    await runOnly("approval", "../openhands-client/approval.test.ts", "run");
     await runOnly("acp-hook", "../openhands-client/acp-hook.test.ts", "run");
     await runOnly("trace-recorder", "../openhands-client/trace-recorder.test.ts", "run");
     await runOnly("run-subagent", "../openhands-client/run-subagent.test.ts", "run");
@@ -101,8 +98,6 @@ async function runAll() {
   await hooksTest.run();
   const profileTest = await import("../agent-profiles/agent-profiles.test.ts");
   await profileTest.run();
-  const runtimeTest = await import("../subagent-runtime/subagent-runtime.test.ts");
-  await runtimeTest.run();
   const goalControlToolTest = await import("../tools/builtins/computer-use/computer-use.test.ts");
   await goalControlToolTest.run();
   const agentStoreTest = await import("../memory/agent-store.test.ts");
@@ -119,10 +114,6 @@ async function runAll() {
   await openhandsTransportTest.run();
   const toolStateTrackerTest = await import("../openhands-client/tool-state-tracker.test.ts");
   await toolStateTrackerTest.run();
-  const guardrailTest = await import("../openhands-client/guardrail.test.ts");
-  await guardrailTest.run();
-  const approvalTest = await import("../openhands-client/approval.test.ts");
-  await approvalTest.run();
   const acpHookTest = await import("../openhands-client/acp-hook.test.ts");
   await acpHookTest.run();
   const traceRecorderTest = await import("../openhands-client/trace-recorder.test.ts");

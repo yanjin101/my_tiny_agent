@@ -14,9 +14,8 @@ src/tools/
 ├── types.ts      ← 类型桶（re-export，满足模块 types.ts 规范）
 ├── registry.ts   ← ToolRegistry
 ├── builtins/     ← 内置工具（calculator/search/todo/memory-append/filesystem/bash/mcp_call...）
-│   └── mcp/      ← MCP 客户端（mcp_call 工具：JSON-RPC over stdio + 配置解析）
+│   └── mcp/      ← MCP 客户端（mcp_call 工具：JSON-RPC over stdio + 配置解析；**mcpCallTool 已实现未注册**，mcp-client.ts 被 screen-tools 复用——活）
 ├── stream/       ← 流式输出辅助（terminalOnly/withProgress）
-├── harness/      ← 工具执行 harness
 ├── helpers/      ← 工具辅助
 ├── docs/         ← 工具描述文档
 └── index.ts      ← public API

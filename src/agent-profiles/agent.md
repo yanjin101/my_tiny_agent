@@ -23,7 +23,7 @@
 - 新增 **capability→实例化映射** → `factory.ts` CAPABILITY_TO_SUBAGENT（当前环境实情，换环境改这里）
 - 新增**解析字段** → `types.ts` RawRole + `loader.ts` toRawRole/resolveRole（校验 + base 合并同步）
 - 新增**公开 API** → `index.ts` 重导出（types/capabilities/loader/factory）
-- 消费方（subagent-runtime 等）只 import 类型/API——实例化权在消费方，本模块零 agent 生命周期管理
+- 消费方（未来接线方——subagent-runtime 已归档（plan 36））只 import 类型/API——实例化权在消费方，本模块零 agent 生命周期管理
 
 > 接口签名以 `types.ts` 为单一事实源（本文件只写"往哪挂"，不重复签名）。
 

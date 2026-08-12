@@ -19,16 +19,19 @@ function makeMockClient(): {
   client: OpenHandsClient;
   calls: string[];
   lastGoalObjective: string;
+  lastGoalSessionMode: string;
   lastWorkDir: string;
   factory: (workDir: string) => OpenHandsClient;
 } {
   const calls: string[] = [];
   let lastGoalObjective = "";
+  let lastGoalSessionMode = "";
   let lastWorkDir = "";
   const client = {
-    goalStart: async (opts: { objective: string }) => {
+    goalStart: async (opts: { objective: string; sessionMode?: string }) => {
       calls.push("goalStart");
       lastGoalObjective = opts.objective;
+      lastGoalSessionMode = opts.sessionMode ?? "";
       return { session_id: "mock-brain-1" };
     },
     goalStop: async () => { calls.push("goalStop"); return { status: "ok" }; },
@@ -43,6 +46,7 @@ function makeMockClient(): {
     client,
     calls,
     get lastGoalObjective() { return lastGoalObjective; },
+    get lastGoalSessionMode() { return lastGoalSessionMode; },
     factory: (workDir: string) => { lastWorkDir = workDir; return client; },
     get lastWorkDir() { return lastWorkDir; },
   };
@@ -74,6 +78,7 @@ export async function run() {
     assert.ok(mock.lastGoalObjective.includes("检测 mermaid 渲染错误"), "objective 含 goal");
     assert.ok(mock.lastGoalObjective.includes("errHits 非空"), "objective 含验收标准");
     assert.ok(mock.lastGoalObjective.includes("闭环流程"), "objective 含闭环协议（内联模板）");
+    assert.equal(mock.lastGoalSessionMode, "default", "大脑会话传 sessionMode=default（plan 35 per-run 注入——Bash 门控）");
   });
 
   test("e2e_spawn objective 含「环境准备（三分屏）」段（约束 3：大脑闭环第一义务）", async () => {

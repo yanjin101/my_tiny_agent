@@ -270,6 +270,9 @@ class BrainLinkServer {
           ...(instruction.length > 0 ? { instruction } : {}),
           ...(typeof args.workDir === "string" ? { workDir: args.workDir } : {}),
           ...(typeof args.model === "string" ? { model: args.model } : {}),
+          // plan 35 终局：per-run 会话级注入——小脑会话走审批流（bash 被门控，
+          // screen_* 白名单 approve）；主 agent 独立会话不传保持 yolo
+          sessionMode: "default",
         });
       }
       case "cu_abort":

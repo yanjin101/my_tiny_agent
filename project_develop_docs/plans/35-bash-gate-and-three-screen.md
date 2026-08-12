@@ -2,7 +2,7 @@
 
 > 创建日期: 2026-08-12 17:10
 > 场景: 约束 1/2 落地后（大脑挂 brain-link + 主 agent 观测工具面），约束 3 仍缺——**① Bash 门控**（大脑/小脑物理禁 bash，用户："大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"）；**② 三分屏环境准备**（spec 决策 5 已拍板：SessionStart hook + 环境文件 + AGENTS 注入）。**Bash 门控终局**（2026-08-12 源码取证 + 小实验 + 集成验证）：**yolo 模式 kimi 不发 request_permission**（`yolo-mode-approve` 直接 approve，wire 铁证）；**manual 模式 kimi 产 ask + 发 request_permission + 壳回调被调**（CALLED 实证）→ approval-gate 壳回调拦截 Bash（端到端铁证：`Tool "Bash" was not run because the approval request was cancelled.`）。**同时接线死代码审查确认的孤立底座 approval-gate**（曾用名 `acp-hook`）。
-> 状态：进行中（Step 3 集成验证完成——Bash 门控实证 reject 生效；**per-run 注入方案（sessionMode=default）验证成功，替代全局 manual config**；文档 + 审查完成；收尾提交）
+> 状态：已完成（Step 3 集成验证完成——Bash 门控实证 reject 生效；**per-run 注入方案（sessionMode=default）验证成功，替代全局 manual config**；文档 + 审查完成；**2026-08-13 接线完成 + 集成验证**）
 > 关联 spec: `project_develop_docs/specs/computer-use/e2e-supervision.md`（2026-08-12 更新约束 3 落地登记：Bash 门控 + 三分屏）
 > 关联 design: `project_develop_docs/designs/computer-use/e2e-supervision.md`（§4.4.1 三分屏落点 + §4.4.2 Bash 门控）
 > Blocked by: 无——可立即开工
@@ -34,7 +34,14 @@
 - [x] 3. **per-run 注入验证**（2026-08-12）：yolo config + sessionMode="default" → Bash reject（端到端铁证 `Tool "Bash" was not run because the approval request was cancelled.`）——主 agent 不受影响，无需改全局 config
 - [x] 4. env.md 存在且含三分屏义务；hook 脚本单测（插入/更新/幂等）；集成验证：跑 hook → AGENTS.md 出现「大脑环境指示」节
 - [x] 5. e2e-mcp GOAL_INSTRUCTION_TEMPLATE 含「环境准备（三分屏）」段（测试断言"三分屏"字样）
-- [ ] 6. `npm run verify --strict` 全绿
+- [x] 6. `npm run verify --strict` 全绿（2026-08-13：测试全绿 + check 25 项 0 错误 + 解耦/存储断言通过）
+
+## per-run 接线记录（2026-08-13，plan 35 收尾）
+
+- **接线消费方**（终局方案落生产）：`src/openhands-tools/e2e-mcp.ts` `e2e_spawn` 建大脑会话 → `goalStart({objective, sessionMode:"default"})`；`src/openhands-tools/brain-link.ts` `cu_run` 建小脑会话 → `run({... , sessionMode:"default"})`——openhands-client `run()`/`goalStart()` 已透传 `sessionMode`（commands.ts），transport `sessionNew` 已透传 `acp_session_mode`（transport-openhands.ts:103）。
+- **单测**：e2e-mcp.test.ts 新增断言 `goalStart` 收到 `sessionMode="default"`（13 用例全绿）；brain-link 6 用例全绿；typecheck 通过。
+- **集成验证（端到端铁证，经 MCP 工具面完整链路）**：agent-server（wrapper + approval-gate.patch.py 注入）就绪 → `e2e_spawn` 建大脑会话成功（`session_id=7b672645-...`）→ 壳日志 `Setting ACP session mode: default`（**per-run 注入生效**）→ 大脑调 Bash → 壳日志 `approval_gate reject: bash`（**门控 reject 生效**，×3）→ 清理：agent-server 进程树已杀、临时脚本已删。
+- **过时注释同步**：transport-openhands.ts / types.ts 的 sessionMode 注释更新（原"acp_session_mode = yolo / 默认 yolo" → per-run 注入说明）。
 
 ## 完成 checklist（收尾必做，check 强制——状态"已完成"必须全勾）
 

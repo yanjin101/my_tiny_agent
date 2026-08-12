@@ -88,8 +88,9 @@ export class OpenHandsTransport implements ITransport {
     // 判别联合（kind="LocalWorkspace"，字段 working_dir）；agent_settings 用 agent_kind="acp"
     // 判别 + acp_server="custom"（ACPServerKind 无 kimi，须显式 acp_command）；
     // confirmation_policy 默认 NeverConfirm()，显式传判别联合对象。
-    // 小脑配置（卡点 2.5a/b 拍板）：acp_model = 快模型；acp_session_mode = yolo
-    //   （AgentProfile 字段已取证：openhands-sdk/profiles/agent_profile.py ACPAgentProfile）。
+    // 小脑配置（卡点 2.5a/b 拍板）：acp_model = 快模型；acp_session_mode 默认不传（kimi 默认，
+    // 主 agent 会话保持 yolo）。plan 35 终局：被管会话（大脑/小脑）显式传 sessionMode="default"
+    // → kimi 走审批流产 ask → approval-gate 壳回调门控 Bash（per-run 注入，不依赖全局 config）。
     const body = {
       workspace: {
         kind: "LocalWorkspace",

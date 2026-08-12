@@ -81,7 +81,8 @@ export interface RunOptions {
   instruction?: string;
   /** 小脑模型（快模型 id，卡点 2.5b 拍板——默认推理模型分钟级不适用小脑；默认 deepseek-v4-flash 级） */
   model?: string;
-  /** 小脑 session mode（卡点 2.5b 拍板：yolo = 工具自动批准 + 可提问；默认 yolo） */
+  /** 小脑 session mode（ACP modeId；plan 35 终局：大脑/小脑会话显式传 "default"——kimi 走
+   *  审批流产 ask → approval-gate 壳回调门控 Bash；主 agent 独立会话不传保持 yolo） */
   sessionMode?: string;
   /** 小脑工作目录（AGENTS.md 角色注入目录，卡点 2.5a 拍板——kimi acp spawn cwd = 此目录，原生加载 AGENTS.md） */
   workDir?: string;

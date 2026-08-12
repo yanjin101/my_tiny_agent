@@ -196,8 +196,10 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
       }
       const client = clientFactory(workDir);
       const instruction = loadGoalInstruction(goal, acceptance);
-      // 官方 goal 循环（objective = 完整闭环指令；后台自治 loop）
-      const result = await client.goalStart({ objective: instruction });
+      // 官方 goal 循环（objective = 完整闭环指令；后台自治 loop）。
+      // sessionMode="default"（plan 35 终局：per-run 会话级注入——大脑会话走审批流，
+      // approval-gate 壳回调门控 Bash；主 agent 独立会话不传保持 yolo，无需改全局 config）
+      const result = await client.goalStart({ objective: instruction, sessionMode: "default" });
       const rawId = (result as { session_id?: string })?.session_id ?? "";
       // 返回 id 与 Map key 一致（fallback 时间戳 key 也返回给调用方——observe/intervene/result 传回可查）
       const sessionId = rawId.length > 0 ? rawId : `e2e-${Date.now().toString(36)}`;

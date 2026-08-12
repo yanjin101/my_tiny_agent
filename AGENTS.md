@@ -142,7 +142,7 @@ my_tiny_agent/
 │   │   ├── bin/check.js       CLI 入口（--json/--strict/--root/--config）
 │   │   ├── default-config.json  引擎内置可移植默认（全 disabled，无 --config 时兜底）
 │   │   └── src/               types / config / runner / checkers / formats
-│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / agent-server 8000 + **idle-watchdog 空闲回收（2026-08-11，plan 29：轮询 /server_info 超阈值自动回收 agent-server）**；brain-dashboard-server 含 **POST /api/events/{id} 原始事件落盘**（plan 30：观测页转发 agent-server WS 原始事件 → .mypi/traces/events/））
+│   ├── service/              ← App 级进程管理 CLI（start 拉起长驻服务 + pid 文件 + 就绪探测 / stop taskkill 整树 + 孤儿兜底 / status 活性，2026-08-09 移植；管 screen-tools 8123 / openhands-mcp 8130 / **brain-dashboard 观测页托管 8124（2026-08-11）** / **e2e-mcp 主 agent 观测工具面 8126（2026-08-12，plan 33——service 托管 + 项目级 .kimi-code/mcp.json 挂载，spec「主 agent 只挂 e2e MCP」落地）** / agent-server 8000 + **idle-watchdog 空闲回收（2026-08-11，plan 29：轮询 /server_info 超阈值自动回收 agent-server）**；brain-dashboard-server 含 **POST /api/events/{id} 原始事件落盘**（plan 30：观测页转发 agent-server WS 原始事件 → .mypi/traces/events/））
 │   ├── window-facts/       ← Win32 窗口事实源 CLI（ctypes 只读：list/active/self-test，screen 工具服务确定性通道，2026-08-09 移植）
 │   └── trace/              ← trace 消费 CLI（mytiny-trace：ls/show/review/html 回放 .mypi/traces/ span 树——目录分层 conversations/agent_core/events，review 复盘聚合（plan 31），CLI Harness 标准，2026-08-10 移植）
 ├── src/                    ← agent 核心代码（2026-08-08 从 mypi-agent-core 移植 + scope 原语解耦改造）
@@ -158,7 +158,7 @@ my_tiny_agent/
 │   ├── memory/             AgentStore（{cwd}/.mypi/agents）+ EngramStore（engram.md）
 │   ├── openhands-client/   OpenHands 消费层核心骨架（2026-08-08 移植；8 命令 + 状态机 + 读写模型 + 可插拔 Transport；**brain-dashboard/ 观测页资产（2026-08-11 重定位，service manager 8124 托管**——serve 移除后观测页归本模块））
 │   ├── openhands-mcp/      OpenHands 控制面（首个消费方，CLI Harness 标准；注册表分发 + --flag/--json 双输入，2026-08-08 移植；**service 级 2026-08-10**：--http --port 长驻 HTTP JSON API（POST /api/command，service manager 托管 8130）+ **内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）+ goal_control 工具（主 agent 工具面）= goal 命令封装）
-│   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环；steer 已移入 openhands-mcp 内部托管——2026-08-10 plan 27），不注册——computer-use 未注册拍板，2026-08-09 移植）
+│   ├── openhands-tools/    cu_*/e2e_* 工具面 MCP server（第三消费方；cu_* 控制小脑 + e2e_* 观测闭环；steer 已移入 openhands-mcp 内部托管——2026-08-10 plan 27），不注册——computer-use 未注册拍板，2026-08-09 移植；**e2e-mcp 例外：2026-08-12 plan 33 经项目级 .kimi-code/mcp.json 挂载给主 agent（service 托管 8126，观测工具面）**——cu_*/screen_* 仍不注册）
 │   ├── ocr/               OCR 感知引擎（双通道：TS PaddleOCR + Python winrt 子进程；独立零依赖，不注册，2026-08-09 移植）
 │   ├── screen-tools/      screen 工具服务消费层（第四个消费方；ScreenMcpBridge + dispatch + MCP stdio/http server，11 个 screen_* 工具，不注册——computer-use 未注册拍板，2026-08-09 移植）
 │   ├── screen-mcp/        screen-mcp 引擎（自研 MCP server：GDI 截图 + Win32 FFI + 14 screen_* 工具 + 截图缓存；vision 层复用 ocr/（同源不重复移植），bin/screen-mcp.js 被 screen-tools spawn，不注册，2026-08-09 移植）

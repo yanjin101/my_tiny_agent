@@ -93,8 +93,30 @@ sequenceDiagram
 |-----|------|------|------|
 | screen-tools | 8123 | node tsx src/screen-tools/http-entry-screen.ts | http 常驻 MCP（真实消费方） |
 | agent-server | 8000 | python -m openhands.agent_server | 外部 OpenHands SDK（引用） |
+| openhands-mcp | 8130 | node tsx src/openhands-mcp/main.ts --http | http 常驻控制面（plan 27） |
+| brain-dashboard | 8124 | node tsx built-in-cli/service/brain-dashboard-server.ts | http 常驻观测页（plan 28） |
+| idle-watchdog | — | node tsx built-in-cli/service/idle-watchdog.ts | 无端口（随 agent-server 附带，plan 29） |
 
-serve / brain-link / e2e：服务定义预留（有消费方按同一 ServiceProc 模式追加——B1 决策）
+### e2e-mcp 服务定义（2026-08-12 约束 2 落地，plan 33）
+
+> 背景：e2e-mcp 有实现（4 工具 + http 入口 `--http --port 8126`）但 service 不托管、主 agent 无挂载——spec「主 agent 只挂 e2e MCP」未接线。用户拍板主 agent = kimi code（用户对话端），走原项目路线（参考源 `infra/service-manager.mts` e2e-mcp 服务定义同款，参考源 = MYPI_REF）。
+
+| key | 端口 | 命令 | 形态 |
+|-----|------|------|------|
+| e2e-mcp | 8126 | node tsx src/openhands-tools/e2e-mcp.ts --http --port 8126 | http 常驻 MCP（主 agent 观测通道） |
+
+- **env 注入**（对齐原项目，本阶段裁剪）：
+  - `OH_BASE_URL` = `http://127.0.0.1:8000`（e2e_spawn 连壳必需）
+  - `OH_PROJECT_ROOT` = 项目根（状态/复盘落盘定位）
+  - **不注入 `OH_BRAIN_MCP_CONFIG`**（本阶段——那是约束 1「大脑挂 brain-link」的事；约束 2 只保证 e2e-mcp 作为观测通道被托管。术语对齐：原项目注入 `brain-control`（旧命名），本项目统一 brain-link / cu_*）
+- **readyCheck**：POST `http://127.0.0.1:8126/mcp` ping → 200（对齐 screen-tools readyCheck 模式）
+- **主 agent 挂载**：项目根建 `.kimi-code/mcp.json`（对齐原项目 `.kimi-code/mcp.json`，项目级配置不污染用户全局）：
+  ```json
+  { "mcpServers": { "e2e": { "transport": "http", "url": "http://127.0.0.1:8126/mcp" } } }
+  ```
+- **效果**：主 agent（kimi code）会话可见 e2e_* 4 工具，cu_*/screen_* 仍不可见（挂载层消灭越权形态——spec「主 agent 只挂 e2e MCP」落地）
+
+serve / brain-link：服务定义预留（brain-link 为约束 1——大脑挂载 cu_* 工具面，需 http 化后按同一 ServiceProc 模式追加）
 
 ## 类型定义（先于实现）
 

@@ -37,6 +37,18 @@
 - e2e MCP 是主 agent 侧挂载（.kimi-code/mcp.json 或 mcp 配置），非大脑会话
 - **兜底调整**：v1 的"主 agent cron + check-stall 判停滞"——停滞判定归**官方 goal 循环**（PAUSED/ERROR/STUCK 早停），主 agent cron 降级为"空闲唤醒提醒用户看进度"（不再自主判停滞介入）
 
+## 落地登记（2026-08-12 约束 2：主 agent 挂载 e2e MCP——从"应然"到"接线"）
+
+> 背景：调研确认 spec 的"主 agent 只挂 e2e MCP"（越权形态程序化消灭）**代码未接线**——e2e-mcp 有实现（4 工具 + http 入口）但 service 不托管、主 agent 无 mcp.json。用户拍板主 agent = kimi code（用户对话端），走原项目路线落地。
+
+| 项 | 落地内容 | 状态 |
+|----|---------|------|
+| e2e-mcp 服务托管 | `built-in-cli/service/service-manager.ts` 加 e2e-mcp 服务定义（:8126 + `OH_BASE_URL`/`OH_PROJECT_ROOT` env——**本阶段不注入 `OH_BRAIN_MCP_CONFIG`**，那是约束 1（大脑挂 brain-link）的事，约束 2 只保证 e2e-mcp 作为观测通道被托管） | 待实施（plan 33） |
+| 主 agent 挂载 | 项目根建 `.kimi-code/mcp.json`：`{"mcpServers": {"e2e": {"transport": "http", "url": "http://127.0.0.1:8126/mcp"}}}`（对齐原项目项目级 `.kimi-code/mcp.json`，参考源 = MYPI_REF——项目级配置，不污染用户全局） | 待实施（plan 33） |
+| 主 agent 工具面隔离 | 挂载后主 agent（kimi code）会话可见 e2e_* 4 工具——cu_*/screen_* 仍不可见（挂载层消灭越权形态） | 待实施（plan 33） |
+
+> **术语对齐**：原项目 env 注入 `brain-control`（旧命名）；本项目术语表禁用 `brain-control`，统一 **brain-link / cu_***（约束 1 落地时注入 `OH_BRAIN_MCP_CONFIG` 指向 brain-link）。
+
 ## 核心决策（用户拍板记录）
 
 | 决策 | 内容 | 理由（用户原话/讨论结论） | 落点 |

@@ -68,6 +68,6 @@
 
 ### Step 4: 对抗式审查 + postmortem
 
-- 文件：`project_develop_docs/audits/2026-08-12-trace-wiring-{review,postmortem}.md`
+- 文件：`project_develop_docs/audits/2026-08-12-trace-wiring-review.md` + `project_develop_docs/audits/2026-08-12-trace-wiring-postmortem.md`
 - 改动：审查报告 + 复盘（成对）
 - 验证：checklist 全勾 → plan 状态改"已完成"

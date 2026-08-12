@@ -24,7 +24,8 @@
         ".git",
         ".agents",
         ".mypi",
-        "coderead"
+        "coderead",
+        ".kimi-code"
       ]
     },
     "moduleStructure": {

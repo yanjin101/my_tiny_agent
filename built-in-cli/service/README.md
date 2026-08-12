@@ -1,7 +1,7 @@
 # service — App 级进程管理 CLI
 
 > 创建日期: 2026-08-09
-> 场景: 长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页托管 8124 + agent-server 外部引用 8000）需要统一生命周期——start 拉起 + pid 文件 + 就绪探测、stop 杀整树 + 孤儿兜底、status 活性查询。移植自参考源 `infra/service-manager.mts`（参考源 = MYPI_REF，344 行）的 App 级进程管理（参考源 design §3.2：所有长驻进程由 service 统一管理，唯一停止路径 = service stop）。
+> 场景: 长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页托管 8124 + e2e-mcp 观测工具面 8126 + agent-server 外部引用 8000）需要统一生命周期——start 拉起 + pid 文件 + 就绪探测、stop 杀整树 + 孤儿兜底、status 活性查询。移植自参考源 `infra/service-manager.mts`（参考源 = MYPI_REF，344 行）的 App 级进程管理（参考源 design §3.2：所有长驻进程由 service 统一管理，唯一停止路径 = service stop）。
 
 ## 用法
 
@@ -27,7 +27,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 ## 输出（JSON）
 
 ```json
-{"status":"ok","data":{"status":"ok","procs":["screen-tools","openhands-mcp","brain-dashboard"],"ports":{"screenTools":8123,"openhandsMcp":8130,"brainDashboard":8124,"agentServer":8000}}}
+{"status":"ok","data":{"status":"ok","procs":["screen-tools","openhands-mcp","brain-dashboard","e2e-mcp"],"ports":{"screenTools":8123,"openhandsMcp":8130,"brainDashboard":8124,"e2eMcp":8126,"agentServer":8000}}}
 {"status":"ok","data":{"status":"ok","killed":["screen-tools(12345)"],"orphans":[]}}
 {"status":"ok","data":{"status":"running","pidFile":{"started_at":"...","procs":{...}},"procs":[{"key":"screen-tools","alive":true,"port":8123}]}}
 {"status":"error","code":"ERR_SERVICE_RUNNING","message":"service 已在运行（...），先 service stop 再 start"}
@@ -40,6 +40,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 | screen-tools | node + tsx 跑 `src/screen-tools/http-entry-screen.ts` | 8123 | POST `/mcp` ping → 200 |
 | openhands-mcp | node + tsx 跑 `src/openhands-mcp/main.ts --http` | 8130 | POST `/api/command {name:"goal"}` → 200 |
 | brain-dashboard | node + tsx 跑 `built-in-cli/service/brain-dashboard-server.ts` | 8124 | GET `/brain-dashboard.html` → 200 |
+| e2e-mcp | node + tsx 跑 `src/openhands-tools/e2e-mcp.ts --http`（plan 33：主 agent 观测工具面，env 注入 `OH_BASE_URL` 连壳 + `OH_PROJECT_ROOT` 工作目录；不注入 `OH_BRAIN_MCP_CONFIG`——约束 1 大脑挂 brain-link 的事） | 8126 | POST `/mcp` ping → 200 |
 | agent-server | `SERVICE_AGENT_SERVER_PY` + `python -m openhands.agent_server` | 8000 | GET `/api/conversations/search?limit=1` → ok |
 | idle-watchdog | node + tsx 跑 `built-in-cli/service/idle-watchdog.ts`（agent-server 配置时附带拉起） | —（无端口） | —（进程存活即可） |
 
@@ -47,12 +48,18 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 
 > agent-server 是外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）：`SERVICE_AGENT_SERVER_PY` 未设时从 serviceDefs **排除**（B1 决策）——screen-tools/openhands-mcp 才是本仓真实服务，agent-server 缺配置不阻塞 start。
 
+### ORPHAN_PATTERNS（孤儿兜底指纹，新增服务必做）
+
+- **含义**：孤儿进程识别指纹——`service stop` 按 pid 文件 taskkill /T 杀正常服务后，再枚举**命令行匹配**的残留进程 taskkill /T 兜底（坑 51：TaskStop/异常退出只杀顶层 → 孤儿；pid 文件缺失/进程脱离管理时靠指纹兜底，防残留占端口）。
+- **匹配机制**：PowerShell `Get-CimInstance Win32_Process` 枚举 + `-cmatch`（大小写敏感）匹配 `CommandLine`；每个 pattern 是命令行子串，**精确化防误伤**——如 `openhands\.agent_server`（匹配 `python -m openhands.agent_server`，防 env 变量名 `AGENT_SERVER` 误伤自身进程）、`idle-watchdog\.ts` / `e2e-mcp\.ts`（匹配实际命令行含 `.ts` 后缀，防 `rg e2e-mcp` / `git diff idle-watchdog` 等含裸词的无关进程）。
+- **新增服务必做**：服务注册表新增服务必须同步 ORPHAN_PATTERNS（service-manager.ts 注释 + 数组两处）——如 e2e-mcp（plan 33），漏加则 `service stop` 不杀该服务残留，残留占 8126 端口导致下次 start 报 `ERR_SERVICE_PORT_BUSY`（坑 15/57 同源）。
+
 ## 为什么（技术根因）
 
 - **Start-Process 完全脱离**：PowerShell `Start-Process` 启动独立进程（无 Job 继承，父退出子存活；`taskkill /T` 杀整树仍有效——参考源坑 51/55）。
 - **⚠️ 不用 Redirect**：`Start-Process` 的 `-RedirectStandardError/-RedirectStandardOutput` 对会 spawn 子进程树的长驻服务挂起（子进程继承管道 → 等 EOF 永不返回，参考源 2026-08-06 踩坑）。日志由各服务进程自写（screen-tools http-entry 已 console.error 到 stdout）。
 - **坑 57 v2 端口预检 + PID 校验**：start 前置端口占用检查（残留进程直接报错）；readyCheck 只探测端口可达，残留旧进程占端口会误判成功 → 用 netstat LISTEN PID + 进程树归属（`pidDescendsFrom`）验证响应者 = 本次启动 PID。
-- **孤儿兜底（坑 51）**：TaskStop/异常退出只杀顶层 → 孤儿。stop 除按 pid 文件杀整树外，再枚举 commandline 匹配的进程（entry.ts / win-ocr / http-entry-screen / openhands-mcp / agent_server / screen-mcp / brain-dashboard-server）taskkill /T。
+- **孤儿兜底（坑 51）**：TaskStop/异常退出只杀顶层 → 孤儿。stop 除按 pid 文件杀整树外，再枚举 commandline 匹配的进程（entry.ts / win-ocr / http-entry-screen / openhands-mcp / agent_server / screen-mcp / brain-dashboard-server / idle-watchdog.ts / e2e-mcp.ts，见上方 ORPHAN_PATTERNS 节）taskkill /T。
 
 ## 实现
 

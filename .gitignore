@@ -1,5 +1,6 @@
 node_modules/
 .mypi/
-.kimi-code/
+.kimi-code/*
+!.kimi-code/mcp.json
 *.log
 .DS_Store

@@ -3,13 +3,16 @@
 // 移植自参考源 infra/service-manager.mts（参考源 = MYPI_REF），适配：
 //   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
 //   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
-//   - 服务注册表 4+1 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
+//   - 服务注册表 5+1 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
 //     service，plan 27——内部托管 steer mcp，独立 steer-mcp 8127 已停用移除）/ brain-dashboard
-//     （观测页静态托管，plan 28——node:http 自包含 + 薄转发壳 REST）/ agent-server
-//     （外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从 serviceDefs 排除，start 提示不报错）/
-//     idle-watchdog（agent-server 空闲回收，plan 29——随 agent-server 配置附带拉起，无端口无 readyCheck）
+//     （观测页静态托管，plan 28——node:http 自包含 + 薄转发壳 REST）/ e2e-mcp（主 agent
+//     观测工具面，plan 33——e2e_spawn/observe/intervene/result + http 8126，主 agent 只挂
+//     e2e MCP）/ agent-server（外部 OpenHands SDK，SERVICE_AGENT_SERVER_PY 未设时从
+//     serviceDefs 排除，start 提示不报错）/ idle-watchdog（agent-server 空闲回收，plan 29——
+//     随 agent-server 配置附带拉起，无端口无 readyCheck）
 //   - 去掉 computer-use 特定逻辑：engine.facts.jsonl 清理（本项目无 engine.state/facts）、
-//     brain-link/e2e-mcp 服务定义（本项目无此进程）
+//     brain-link 服务定义（本项目无此进程——e2e-mcp 已托管（plan 33），brain-link 仍预留
+//     （约束 1 大脑挂 brain-link 待 http 化））
 //   - ORPHAN_PATTERNS 按本项目实际进程名精简：entry.ts / win-ocr / http-entry-screen / agent_server / screen-mcp
 //   - 错误码沿用 ERR_SERVICE_*（RUNNING/PORT_BUSY/SPAWN/PID_MISMATCH/ACTION）
 // 形态（参考源 design §3.2，2026-08-06 定版）：所有长驻进程由 service 统一管理——start 拉起 +
@@ -33,11 +36,12 @@ function detectProjectRoot(fromUrl: string): string {
 
 export const ROOT = process.env.SERVICE_PROJECT_ROOT ?? detectProjectRoot(import.meta.url);
 
-// ---- 端口分配（单一事实源，参考源 design §3.2 精简为 4 个）----
+// ---- 端口分配（单一事实源，参考源 design §3.2 精简为 5 个）----
 export const PORTS = {
   screenTools: 8123,
   openhandsMcp: 8130,
   brainDashboard: 8124,
+  e2eMcp: 8126,
   agentServer: 8000,
 } as const;
 
@@ -124,6 +128,34 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
         }
       },
     },
+    {
+      // e2e-mcp 主 agent 观测工具面（plan 33：service 托管——e2e-mcp.ts 已有完整实现
+      // + http 入口，本阶段接线成托管服务；spec「主 agent 只挂 e2e MCP」越权形态程序化消灭）。
+      // env 注入（e2e-mcp.ts ENV.baseUrl / ENV.projectRoot）：OH_BASE_URL 连壳（e2e_spawn
+      // 建大脑会话必需）+ OH_PROJECT_ROOT 工作目录基准。不注入 OH_BRAIN_MCP_CONFIG——那是
+      // 约束 1（大脑挂 brain-link）的事，本阶段只保证 e2e-mcp 作为观测通道被托管。
+      key: "e2e-mcp",
+      command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
+      args: [tsxCli, join(env.projectRoot, "src", "openhands-tools", "e2e-mcp.ts"), "--http", "--port", String(PORTS.e2eMcp)],
+      env: {
+        OH_BASE_URL: `http://127.0.0.1:${PORTS.agentServer}`,
+        OH_PROJECT_ROOT: env.projectRoot,
+      },
+      port: PORTS.e2eMcp,
+      readyCheck: async () => {
+        try {
+          const r = await io.fetch(`http://127.0.0.1:${PORTS.e2eMcp}/mcp`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+            signal: AbortSignal.timeout(2000),
+          });
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      },
+    },
   ];
 
   // agent-server：外部 OpenHands SDK（不搬代码，参考源 = MYPI_REF）。agentServerPy 未提供时
@@ -178,14 +210,17 @@ export const defaultIo: ServiceIo = {
 // 按本项目实际进程名精简：entry.ts（stdio MCP 入口）/ win-ocr（OCR Python 子进程）/
 // http-entry-screen（screen-tools http 常驻）/ openhands-mcp（openhands-mcp 控制面 service）/
 // brain-dashboard-server（观测页静态托管）/ openhands.agent_server（agent-server 模块）/
-// screen-mcp（自研 MCP 引擎）/ idle-watchdog（agent-server 空闲回收 watchdog，plan 29）。
+// screen-mcp（自研 MCP 引擎）/ idle-watchdog（agent-server 空闲回收 watchdog，plan 29）/
+// e2e-mcp（主 agent 观测工具面，plan 33——新增服务必须同步 ORPHAN_PATTERNS，防占 8126 端口）。
 // pit 79 修复（2026-08-11）：① agent_server → openhands\.agent_server（精确匹配
 //   `python -m openhands.agent_server`，防误伤命令行含 SERVICE_AGENT_SERVER_* env 的自身进程）；
 //   ② 枚举用 -cmatch（大小写敏感）——env 变量名大写 AGENT_SERVER 不再匹配小写模式。
 // 对抗式审查 F5：idle-watchdog → idle-watchdog\.ts（精确匹配实际命令行
 //   `...built-in-cli/service/idle-watchdog.ts`——Start-Process 参数经正斜杠转换仍含 .ts 后缀；
-//   防误伤 `rg idle-watchdog` / `git diff idle-watchdog` 等命令行含裸词的无关进程）。
-const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "screen-mcp", "idle-watchdog\\.ts"];
+//   防误伤 `rg idle-watchdog` / `git diff idle-watchdog` 等命令行含裸词的无关进程）；
+//   e2e-mcp → e2e-mcp\.ts（同精确化——命令行 `...src/openhands-tools/e2e-mcp.ts --http`，
+//   防误伤 `rg e2e-mcp` / `git diff e2e-mcp` 等含裸词的无关进程）。
+const ORPHAN_PATTERNS = ["entry.ts", "win-ocr", "http-entry-screen", "openhands-mcp", "brain-dashboard-server", "openhands\\.agent_server", "screen-mcp", "idle-watchdog\\.ts", "e2e-mcp\\.ts"];
 
 export async function killOrphans(io: ServiceIo = defaultIo): Promise<string[]> {
   const killed: string[] = [];
@@ -299,9 +334,9 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
   }
 
   async function serviceStart(): Promise<{ status: string; procs: string[]; ports: typeof PORTS; mode?: "full" | "incremental" }> {
-    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/openhands-mcp/brain-dashboard 才是本仓真实服务
+    // B1：agent-server 是外部引用（不搬代码），env 未配时跳过——screen-tools/openhands-mcp/brain-dashboard/e2e-mcp 才是本仓真实服务
     if (env.agentServerPy === undefined || env.agentServerPy.length === 0) {
-      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + openhands-mcp 8130 + brain-dashboard 8124");
+      console.error("[service] agent-server 未启用（SERVICE_AGENT_SERVER_PY 未设）——只管理 screen-tools 8123 + openhands-mcp 8130 + brain-dashboard 8124 + e2e-mcp 8126");
     }
 
     const defs = serviceDefs(env, io);
@@ -475,7 +510,7 @@ export function buildHelp(baseDir: string): CLIHelpResponse {
   return {
     version: "1.0",
     cli: "service",
-    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + agent-server 8000 + idle-watchdog 空闲回收）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
+    description: "App 级进程管理——start 拉起长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页 8124 + e2e-mcp http 8126 + agent-server 8000 + idle-watchdog 空闲回收）+ pid 文件，stop taskkill /T 杀整树 + 孤儿兜底，status 活性查询",
     base_dir: baseDir,
     commands: [
       { name: "help", description: "显示命令表（help --json 契约）", params: { type: "object", properties: {}, required: [] } },

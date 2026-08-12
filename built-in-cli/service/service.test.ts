@@ -7,7 +7,7 @@
 //   4 孤儿枚举 killOrphans（mock execFile 返回 PID 列表 + mock execSync taskkill）
 //   5 serviceStart 防重（已有 pid 文件且全部存活 → ERR_SERVICE_RUNNING）+ 增量补拉
 //     （F1：部分存活 → 只补拉缺失条目，不动存活服务，保留原 started_at）
-//   6 serviceDefs 服务定义正确（screen-tools 8123 / openhands-mcp 8130 / brain-dashboard 8124 / agent-server 8000，无盘符字面量）
+//   6 serviceDefs 服务定义正确（screen-tools 8123 / openhands-mcp 8130 / brain-dashboard 8124 / e2e-mcp 8126 / agent-server 8000，无盘符字面量）
 //   7 brain-dashboard-server 端点（plan 28：静态 200 + HTML 注入 + 壳不可达 502 结构化错误 + 壳可达透传）
 // 补充：serviceStart 端口占用 → ERR_SERVICE_PORT_BUSY；成功路径全链路（Start-Process PID → readyCheck → 写 pid 文件）
 // 对抗式审查处置：F2 taskkill 失败分支（Get-Process 确认——活保条目重试 / 死移除条目）；
@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import type { ServiceIo } from "./types.ts";
 import { startBrainDashboardServer } from "./brain-dashboard-server.ts";
 import { createWatchdog, parsePositiveNumber, watchdogTick } from "./idle-watchdog.ts";
-import { createServiceManager, killOrphans, pidDescendsFrom, portListenPids, serviceDefs } from "./service-manager.ts";
+import { createServiceManager, killOrphans, pidDescendsFrom, portListenPids, PORTS, ROOT, serviceDefs } from "./service-manager.ts";
 
 /** mock io：未覆盖的副作用一律抛错（防静默绕过），测试显式注入需要的部分 */
 function makeIo(over: Partial<ServiceIo>): ServiceIo {
@@ -157,13 +157,14 @@ export async function run() {
         { projectRoot: tmp },
         makeIo({ execSync: (cmd) => (cmd.includes("Get-Process") ? "1\r\n" : "9999\r\n") }),
       );
-      // 全部 defs 条目存活（agent-server 未配置 → defs = screen-tools/openhands-mcp/brain-dashboard）
+      // 全部 defs 条目存活（agent-server 未配置 → defs = screen-tools/openhands-mcp/brain-dashboard/e2e-mcp）
       mgr.writePidFile({
         started_at: "2026-01-01T00:00:00.000Z",
         procs: {
           "screen-tools": { pid: 12345, port: 8123 },
           "openhands-mcp": { pid: 12346, port: 8130 },
           "brain-dashboard": { pid: 12347, port: 8124 },
+          "e2e-mcp": { pid: 12348, port: 8126 },
         },
       });
       await assert.rejects(mgr.serviceStart(), /ERR_SERVICE_RUNNING/);
@@ -181,7 +182,7 @@ export async function run() {
         execSync: (cmd) => {
           calls.push(cmd);
           if (cmd.includes("Get-Process")) {
-            // 常驻 3 服务存活（12345/12346/12347）；idle-watchdog 死条目（7777，回收后 watchdog 已退出）
+            // 常驻 4 服务存活（12345/12346/12347/12348）；idle-watchdog 死条目（7777，回收后 watchdog 已退出）
             const m = cmd.match(/Process -Id (\d+)/);
             const pid = Number(m?.[1]);
             return pid === 7777 ? "0\r\n" : "1\r\n";
@@ -198,13 +199,14 @@ export async function run() {
         fetch: async () => new Response("", { status: 200 }),
       });
       const mgr = createServiceManager({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp }, io);
-      // 场景（watchdog 回收后）：agent-server 条目已移除（回收）+ idle-watchdog 条目在但进程已退出 + 常驻 3 服务存活
+      // 场景（watchdog 回收后）：agent-server 条目已移除（回收）+ idle-watchdog 条目在但进程已退出 + 常驻 4 服务存活
       mgr.writePidFile({
         started_at: "2026-08-11T00:00:00.000Z",
         procs: {
           "screen-tools": { pid: 12345, port: 8123 },
           "openhands-mcp": { pid: 12346, port: 8130 },
           "brain-dashboard": { pid: 12347, port: 8124 },
+          "e2e-mcp": { pid: 12348, port: 8126 },
           "idle-watchdog": { pid: 7777 },
         },
       });
@@ -222,6 +224,7 @@ export async function run() {
       assert.equal(pf?.procs["screen-tools"]?.pid, 12345, "存活条目保留原 PID（不动进程）");
       assert.equal(pf?.procs["openhands-mcp"]?.pid, 12346, "存活条目保留原 PID");
       assert.equal(pf?.procs["brain-dashboard"]?.pid, 12347, "存活条目保留原 PID");
+      assert.equal(pf?.procs["e2e-mcp"]?.pid, 12348, "存活条目保留原 PID");
       assert.equal(pf?.procs["agent-server"]?.pid, 8888, "补拉 agent-server 条目写入");
       assert.equal(pf?.procs["idle-watchdog"]?.pid, 8888, "补拉 idle-watchdog 条目写入");
     } finally {
@@ -273,8 +276,8 @@ export async function run() {
           calls.push(cmd);
           if (cmd.includes("Get-NetTCPConnection")) {
             netConnCalls++;
-            // 前 3 次 = 端口预检（8123 + 8130 + 8124，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
-            return netConnCalls <= 3 ? "" : "12345\r\n";
+            // 前 4 次 = 端口预检（8123 + 8130 + 8124 + 8126，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
+            return netConnCalls <= 4 ? "" : "12345\r\n";
           }
           if (cmd.includes("Start-Process")) return "12345\r\n";
           if (cmd.includes("ParentProcessId")) return "9999\r\n";
@@ -285,10 +288,11 @@ export async function run() {
       const mgr = createServiceManager({ projectRoot: tmp }, io);
       const r = await mgr.serviceStart();
       assert.equal(r.status, "ok");
-      assert.deepEqual(r.procs, ["screen-tools", "openhands-mcp", "brain-dashboard"], "agent-server 未配置 → 拉起 screen-tools + openhands-mcp + brain-dashboard");
+      assert.deepEqual(r.procs, ["screen-tools", "openhands-mcp", "brain-dashboard", "e2e-mcp"], "agent-server 未配置 → 拉起 screen-tools + openhands-mcp + brain-dashboard + e2e-mcp");
       assert.equal(r.ports.screenTools, 8123);
       assert.equal(r.ports.openhandsMcp, 8130);
       assert.equal(r.ports.brainDashboard, 8124);
+      assert.equal(r.ports.e2eMcp, 8126);
       // Start-Process 命令带 tsx cli.mjs 与 http-entry-screen 入口
       const startCmd = calls.find((c) => c.includes("Start-Process"));
       assert.ok(startCmd?.includes("http-entry-screen.ts"), "screen-tools 入口正确");
@@ -304,7 +308,7 @@ export async function run() {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
       const defs = serviceDefs({ projectRoot: tmp });
-      assert.equal(defs.length, 3, "agentServerPy 未设 → 排除 agent-server（B1 决策）");
+      assert.equal(defs.length, 4, "agentServerPy 未设 → 排除 agent-server（B1 决策）；含 e2e-mcp（plan 33）");
       assert.equal(defs[0]?.key, "screen-tools");
       assert.equal(defs[0]?.port, 8123);
       assert.equal(defs[0]?.command, process.execPath, "node 解释器");
@@ -324,7 +328,7 @@ export async function run() {
       assert.equal(mcp.env?.OPENHANDS_BASE_URL, undefined, "agent-server 未配置 → 不注入（InMemory 兜底，B1）");
 
       const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
-      assert.equal(defs2.length, 5, "agent-server 配置 → 5 个定义（agent-server + idle-watchdog 附带拉起）");
+      assert.equal(defs2.length, 6, "agent-server 配置 → 6 个定义（agent-server + idle-watchdog 附带拉起）");
       const agent = defs2.find((d) => d.key === "agent-server");
       assert.equal(agent?.command, "python");
       assert.equal(agent?.cwd, tmp);
@@ -403,6 +407,54 @@ function writePidWithAgentServer(tmp: string): string {
           assert.ok(a.startsWith(tmp), `含盘符路径必须派生自 projectRoot（实测 ${a}）`);
         }
       }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6c-2 e2e-mcp 服务定义（plan 33：主 agent 挂载 e2e MCP——service 托管 + mcp.json 挂载）----
+  test("PORTS.e2eMcp === 8126（e2e-mcp http 端口，主 agent mcp.json url 引用）", () => {
+    assert.equal(PORTS.e2eMcp, 8126);
+  });
+
+  test("mcp.json 与 PORTS.e2eMcp 一致（主 agent 挂载 URL 不漂移，🟡-4 审查处置）", () => {
+    // 项目根 .kimi-code/mcp.json 的 e2e url 必须含 PORTS.e2eMcp——改端口时 mcp.json 静默漂移（审查 🟡-4）
+    const root = ROOT; // service-manager.ts 导出的项目根（SERVICE_PROJECT_ROOT ?? 本文件上溯 2 级）
+    const mcpPath = join(root, ".kimi-code", "mcp.json");
+    assert.ok(existsSync(mcpPath), `mcp.json 存在（主 agent 挂载配置，plan 33）：${mcpPath}`);
+    const mcp = JSON.parse(readFileSync(mcpPath, "utf-8")) as {
+      mcpServers?: Record<string, { transport?: string; url?: string }>;
+    };
+    const e2e = mcp.mcpServers?.["e2e"];
+    assert.ok(e2e !== undefined, "mcp.json 含 e2e server");
+    assert.equal(e2e.transport, "http", "transport http");
+    assert.ok(e2e.url?.includes(`:${PORTS.e2eMcp}/mcp`), `e2e url 含 PORTS.e2eMcp（${PORTS.e2eMcp}）：${e2e.url}`);
+  });
+
+  test("serviceDefs：e2e-mcp 定义完整（8126 / --http / env OH_BASE_URL+OH_PROJECT_ROOT / 无 OH_BRAIN_MCP_CONFIG / 就绪探测 ping→200）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const e2e = serviceDefs({ projectRoot: tmp }).find((d) => d.key === "e2e-mcp");
+      assert.ok(e2e !== undefined, "含 e2e-mcp（主 agent 观测工具面，plan 33）");
+      assert.equal(e2e.port, 8126, "端口 8126");
+      assert.equal(e2e.command, process.execPath, "node 解释器");
+      assert.ok(e2e.args.some((a) => a.includes("openhands-tools") && a.includes("e2e-mcp.ts")), "入口脚本 = src/openhands-tools/e2e-mcp.ts");
+      assert.ok(e2e.args.some((a) => a === "--http"), "--http 参数（service 形态）");
+      assert.equal(e2e.args[e2e.args.indexOf("--port") + 1], "8126", "端口参数 8126");
+      // env：e2e_spawn 连壳必需（e2e-mcp.ts ENV.baseUrl / ENV.projectRoot）
+      assert.equal(e2e.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 连壳（PORTS.agentServer 派生，非硬编码）");
+      assert.equal(e2e.env?.OH_PROJECT_ROOT, tmp, "OH_PROJECT_ROOT = projectRoot");
+      assert.equal(e2e.env?.OH_BRAIN_MCP_CONFIG, undefined, "不注入 OH_BRAIN_MCP_CONFIG（约束 1 大脑挂 brain-link 的事，本阶段只托管观测通道）");
+      // readyCheck：mock io.fetch——200 → true；500 → false
+      assert.ok(typeof e2e.readyCheck === "function", "就绪探测存在（POST /mcp ping）");
+      let status = 200;
+      const io = makeIo({ fetch: async () => new Response("", { status }) });
+      const e2eIo = serviceDefs({ projectRoot: tmp }, io).find((d) => d.key === "e2e-mcp");
+      assert.equal(await e2eIo?.readyCheck?.(), true, "ping → 200 → true");
+      status = 500;
+      assert.equal(await e2eIo?.readyCheck?.(), false, "ping → 500 → false");
+      status = 200;
+      assert.equal(await e2eIo?.readyCheck?.(), true, "恢复 200 → true（fetch mock 响应状态可变）");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -699,6 +751,19 @@ function writePidWithAgentServer(tmp: string): string {
     });
     await killOrphans(io);
     assert.ok(psCmd.includes("idle-watchdog\\.ts"), `ORPHAN_PATTERNS 精确化为 idle-watchdog\\.ts（实测片段: ${psCmd.slice(0, 200)}）`);
+    assert.ok(psCmd.includes("-cmatch"), "枚举 -cmatch 大小写敏感（pit 79）");
+  });
+
+  // ---- 6h 孤儿兜底覆盖 e2e-mcp（plan 33：新增服务必须同步 ORPHAN_PATTERNS，stop 按命令行匹配杀残留，防占 8126 端口）----
+  test("killOrphans：commandline 枚举模式含 e2e-mcp\\.ts（孤儿兜底覆盖 e2e-mcp，精确化防误伤）", async () => {
+    let psCmd = "";
+    const io = makeIo({
+      execFileP: async (_cmd, args) => { psCmd = args.join(" "); return "8888\r\n"; },
+      execSync: () => "",
+    });
+    await killOrphans(io);
+    assert.ok(psCmd.includes("e2e-mcp\\.ts"), `ORPHAN_PATTERNS 含 e2e-mcp\\.ts（实测片段: ${psCmd.slice(0, 300)}）`);
+    assert.ok(psCmd.includes("idle-watchdog\\.ts"), "既有模式不丢（idle-watchdog）");
     assert.ok(psCmd.includes("-cmatch"), "枚举 -cmatch 大小写敏感（pit 79）");
   });
 

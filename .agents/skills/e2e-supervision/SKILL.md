@@ -39,6 +39,7 @@ whenToUse: 用户要求"给个 goal 给服务观察闭环"、跑端到端测试�
 - 大脑停滞/失败由官方 goal 循环 + errHits 判定，你只如实转达观测
 - 想介入 → 先问用户（用户叫停才 `e2e_intervene`）
 - 防"手痒"：只挂 e2e MCP（看不到 cu_*/screen_*），约束工具面在挂载层消灭越权形态
+- **观测不阻塞会话**：等待/观测类操作（sleep 轮询、e2e_observe 长轮询、等就绪）一律后台 task（`run_in_background: true`），禁止前台 sleep 阻塞当前回合——占死主 agent 回合、不可并行、用户不可打断（integration-test-workflow Step 4 同步约束；依据坑 11/51/56 后台任务纪律）
 
 ## 判定成功（端到端验证的观察标准）
 

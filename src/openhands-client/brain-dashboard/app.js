@@ -317,19 +317,9 @@ function handleEvent(sessionKind, e) {
   }
 }
 
-// ---- 记录端 C（plan 30）：原始事件落盘（浏览器转发 → 托管服务同源 POST，服务端 append）----
-/** 原始事件原样 POST 到托管服务同源 /api/events/{sessionId}（body = agent-server WS 事件原样文本）；
- *  浏览器不能写文件 → brain-dashboard-server 端 append；失败静默忽略（记录端不阻断观测面） */
-function forwardRawEvent(sessionId, raw) {
-  if (!sessionId || typeof raw !== "string") return;
-  fetch(`${BASE}/api/events/${encodeURIComponent(sessionId)}`, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
-    body: raw,
-  }).catch(() => { /* 记录端失败静默——观测面不受影响 */ });
-}
-
 // ---- WS 直连壳（浏览器 WebSocket 不受 CORS 限制，壳无 Origin 校验）----
+// 记录端 C 已由 brain-dashboard-server 服务端直连落盘（plan 32，不依赖观测页）——
+// 浏览器不再转发原始事件（🟡-B1 防双写：同一事件浏览器 + 服务端各写一份）
 // 🟡-4 处置（对抗式审查 agent-98）：仅会话变化或 WS 断开（非 OPEN）才重建——30s tick 不打断实时流；断开天然重连
 function connect() {
   const connectOne = (sessionId, kind) => {
@@ -343,8 +333,6 @@ function connect() {
     ws.sessionId = sessionId;
     ws.onopen = () => refreshConn();
     ws.onmessage = (ev) => {
-      // 记录端 C（plan 30）：原始事件原样转发托管服务落盘（浏览器不能写文件；失败静默不影响观测）
-      forwardRawEvent(ws.sessionId, ev.data);
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       handleEvent(kind, msg.event ?? msg);

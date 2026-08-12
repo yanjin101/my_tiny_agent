@@ -48,6 +48,11 @@ agent-server WS 事件 ──→ brain-dashboard ──→ .mypi/traces/events/<
 - **记录端 C（原始事件，2026-08-11 新增）**：`src/openhands-client/brain-dashboard/` 实时消费 agent-server WS 事件时**顺手原样落盘**（不加工、不删除字段），落盘 `events/`——忠实记录，供审计/重放/重投影
 - **消费端**：`built-in-cli/trace/`（CLI Harness 标准），读取 JSONL 重建树
 
+**记录端接线（生产挂载，2026-08-12 plan 32——e2e 验证实证未接线）**：记录端需**生产挂载**才有数据（e2e 实证：goal 真实壳会话跑完，conversations/ 无新 trace、events/ 不存在）：
+
+- **记录端 B 挂载（openhands-mcp）**：openhands-mcp http-server（长驻）goal 会话**持有 client**（call 级 → goal 会话级：goal loop 期间保持连接，不随命令 close）→ 挂 `TraceRecorder({client, dir: .mypi/traces/conversations/})` → 落盘 conversations/；goal stop/cleanup 时 dispose recorder + close client。CLI 模式（一次命令进程退出）无法记录后台 loop——trace 记录仅 HTTP 长驻模式有效
+- **记录端 C 挂载（brain-dashboard-server 服务端）**：brain-dashboard-server（built-in-cli/service/ 独立包，module-boundaries 不 import src）用 **Node 24 全局 WebSocket** 连壳 `/sockets/events/{sessionId}`（零外部依赖）→ 原始事件 append 落盘 events/——**不依赖浏览器观测页**（原方案 app.js 转发，观测页没开即无数据）
+
 ## 核心概念
 
 ```

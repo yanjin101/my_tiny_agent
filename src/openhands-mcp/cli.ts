@@ -53,8 +53,9 @@ function parseArgs(args: string[]): { positionals: string[]; flags: Record<strin
   return { positionals, flags };
 }
 
-/** 组装 client（可插拔 transport：OPENHANDS_BASE_URL → OpenHandsTransport 真实壳，否则 InMemory 骨架/测试） */
-function makeClient(options: CliOptions): OpenHandsClient {
+/** 组装 client（可插拔 transport：OPENHANDS_BASE_URL → OpenHandsTransport 真实壳，否则 InMemory 骨架/测试）。
+ *  export：http-server 的 goal 会话级 client 特判复用（plan 32，goal-session.ts）——CLI 模式仍是内部调用。 */
+export function makeClient(options: CliOptions): OpenHandsClient {
   if (options.clientFactory !== undefined) {
     return options.clientFactory({ dir: options.stateDir, workflowRef: null });
   }

@@ -54,6 +54,6 @@ whenToUse: 测试失败（判据红）/ 集成测试熔断 / 运行报错 / 审�
 
 ## 与相邻机制的关系
 
-- `integration-test-workflow`：测试判据红/熔断（≥10 次或 ≥5min 退出测试）→ **紧接本 workflow**（Step 5 防复发 → 落盘）——"开发→测试→修复"闭环。**测试会熔断，bug fix 不停**（除非 Step 2 升级判定大改）
+- `integration-test-workflow`：测试判据红/熔断（≥10 次或 ≥5min 退出测试）→ **紧接本 workflow**（Step 5 防复发 → 落盘）——"开发→测试→修复"闭环。**测试会熔断，bug fix 不停**（除非 Step 2 升级判定大改）。测试模板 Step 4 已显式分流：**测试中发现被测代码 bug / 环境异常 → 退出测试流程 → 走本 workflow**（测试内只允许修测试脚本自身问题），主 agent 不得在测试流程里顺手修被测代码
 - `develop-workflow`：feature 开发流程；本模板是 bug 子集（Step 2/3 升级判定：**需要大范围代码修改 → 回 develop-workflow**，小修复持续）
 - **不实例化**（见顶部）：修 bug 动态性强，bug 信息进 pit 落盘，不写 instance_workflow 实例文件——区别于 develop/integration-test-workflow（有明确判据需实例化）

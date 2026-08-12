@@ -13,6 +13,8 @@ import { InMemoryTransport } from "./transport.ts";
 export { OpenHandsClient, CommandError } from "./commands.ts";
 export { InMemoryTransport } from "./transport.ts";
 export { OpenHandsTransport, type OpenHandsTransportOptions } from "./transport-openhands.ts";
+export { TraceRecorder } from "./trace-recorder.ts";
+export type { TraceRecorderOptions, TraceSpan } from "./trace-recorder.ts";
 export { StateStore } from "./state.ts";
 export { FactLog } from "./fact-log.ts";
 export { PhaseGuard, PhaseError, type Phase } from "./phase.ts";

@@ -5,10 +5,13 @@
 //   - GET /api/sessions           薄转发壳 /api/conversations/search（投影观测页字段）
 //   - GET /api/sessions/{id}/events  薄转发壳 /api/conversations/{id}/events/search
 //   - POST /api/events/{sessionId}   记录端 C（plan 30）：原始事件原样落盘 .mypi/traces/events/（浏览器转发）
+//   - 记录端 C 服务端直连（plan 32）：轮询壳 REST /api/sessions → 对 active 会话
+//     Node 24 全局 WebSocket 直连壳 /sockets/events/{id} → onmessage 原始事件 append 落盘
+//     .mypi/traces/events/{id}.jsonl（不依赖浏览器观测页；幂等不重连 + 断开自动重连）
 //   - 壳不可达/非 2xx → 结构化错误 JSON（5xx + error 字段，可查，不崩）
 // 边界：built-in-cli 独立包，严禁 import src/openhands-client（module-boundaries 红线）——
-//   薄转发壳 REST 即可（浏览器经本服务同源访问，无 CORS）。
-// 零外部依赖：node:http + 全局 fetch。测试友好：port 0 + fetchImpl 注入。
+//   薄转发壳 REST + 全局 WebSocket 即可（零外部依赖，node:http + undici 同源）。
+// 零外部依赖：node:http + 全局 fetch/WebSocket。测试友好：port 0 + fetchImpl/WebSocketImpl 注入。
 // 用法：node tsx <本文件> --port 8124（service manager 拉起）
 // =============================================================================
 
@@ -51,8 +54,14 @@ export interface BrainDashboardOptions {
   shellApiBase?: string;
   /** 壳地址（SHELL_BASE_URL；注入页面 window.SHELL_BASE_URL，观测页 WS 直连目标） */
   shellBaseUrl?: string;
+  /** 壳 WS 基址（记录端 C 服务端直连；默认 ws://127.0.0.1:8000） */
+  shellWsBase?: string;
   /** 测试注入：fetch（默认全局） */
   fetchImpl?: typeof fetch;
+  /** 测试注入：WebSocket（默认全局 undici） */
+  WebSocketImpl?: typeof WebSocket;
+  /** 记录端 C 轮询间隔 ms（测试注入；默认 10000） */
+  pollIntervalMs?: number;
 }
 
 export interface BrainDashboardServer {
@@ -96,12 +105,185 @@ function safeSessionId(id: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 }
 
+// ---------------------------------------------------------------------------
+// 记录端 C 服务端直连（plan 32）：轮询壳 REST 取 active 会话 → WS 直连 → 原始事件落盘
+// 不依赖浏览器观测页（观测页没开即无数据——e2e 实证）；Node 24 全局 WebSocket（undici 内置，
+// 零外部依赖，module-boundaries 合规——不 import src/openhands-client，参考 transport-openhands.ts
+// connectEventsWs 思路：URL 拼法 + 首消息 auth（可选）+ onclose 按引用清理）。
+// ---------------------------------------------------------------------------
+
+export interface EventCollectorOptions {
+  /** 壳 REST 基址（http://127.0.0.1:8000） */
+  shellApiBase: string;
+  /** 壳 WS 基址（ws://127.0.0.1:8000） */
+  shellWsBase: string;
+  /** 原始事件落盘目录（.mypi/traces/events） */
+  eventsDir: string;
+  fetchImpl: typeof fetch;
+  WebSocketImpl: typeof WebSocket;
+  /** 轮询间隔 ms（默认 10000） */
+  pollIntervalMs?: number;
+  /** 日志（默认 console.warn） */
+  log?: (msg: string) => void;
+}
+
+export interface EventCollector {
+  /** 启动轮询（首轮立即执行，之后按 interval；幂等） */
+  start(): void;
+  /** 停止轮询 + 关闭全部 WS 连接（server close 时调用） */
+  stop(): void;
+}
+
+export function createEventCollector(options: EventCollectorOptions): EventCollector {
+  const log = options.log ?? ((msg: string) => console.warn(msg));
+  const intervalMs = options.pollIntervalMs ?? 10_000;
+  /** sessionId → WS（幂等：已连同一会话不重连；onclose 按引用清理） */
+  const connections = new Map<string, WebSocket>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let stopped = false;
+  let polling = false;
+
+  const wsUrl = (sessionId: string): string => `${options.shellWsBase}/sockets/events/${sessionId}`;
+
+  const appendEvent = (sessionId: string, text: string): void => {
+    mkdirSync(options.eventsDir, { recursive: true });
+    // 原样 append（不加工、不删除字段——event 语义忠实记录）；每行一个原始事件（JSONL，幂等追加）
+    appendFileSync(join(options.eventsDir, `${sessionId}.jsonl`), text + "\n", "utf-8");
+  };
+
+  function connectSession(sessionId: string): void {
+    let ws: WebSocket;
+    try {
+      ws = new options.WebSocketImpl(wsUrl(sessionId));
+    } catch (e) {
+      log(`[brain-dashboard] WS 连接失败（记录端 C）: ${String(e)}`);
+      return;
+    }
+    connections.set(sessionId, ws);
+    ws.onopen = () => {
+      // 首消息 auth（对齐 transport-openhands connectEventsWs）：本地 agent-server 可能不需要，
+      // 留 env 注入（SHELL_WS_API_KEY）——有 key 才发，无 key 不发
+      const apiKey = process.env.SHELL_WS_API_KEY;
+      if (apiKey !== undefined && apiKey.length > 0) {
+        try {
+          ws.send(JSON.stringify({ type: "auth", session_api_key: apiKey }));
+        } catch {
+          // 发送失败不掩盖（onerror/onclose 清理 → 下轮重连）
+        }
+      }
+    };
+    ws.onmessage = (ev: MessageEvent) => {
+      // 壳事件为文本 JSON（sockets.py model_dump → 每事件一条 WS 消息）；非文本/空不落（JSONL 只收文本行）
+      if (typeof ev.data !== "string") return;
+      if (ev.data.length === 0) return;
+      const text = ev.data; // 原样（不 trim——与 POST 路由 body 原样契约一致；空消息已跳过）
+      try {
+        // 🟡-B3：append 前 JSON 校验——壳 WS 消息若含内嵌换行/非 JSON，一行拆多行破坏 JSONL
+        // （JSON 合法值不含字面换行，JSON.parse 失败即丢弃 + log，保证一行一事件）
+        JSON.parse(text);
+      } catch (e) {
+        log(`[brain-dashboard] WS 消息非 JSON 丢弃: ${String(e)}`);
+        return;
+      }
+      try {
+        appendEvent(sessionId, text);
+      } catch (e) {
+        log(`[brain-dashboard] 原始事件落盘失败: ${String(e)}`);
+      }
+    };
+    ws.onclose = () => {
+      // 按引用判断——旧 WS 被 close() 时不得清掉新连接引用（防重连竞态丢事件流）
+      if (connections.get(sessionId) === ws) connections.delete(sessionId);
+    };
+    ws.onerror = () => {
+      // 观察侧：错误不崩；undici WS 错误后自行 close（onclose 清理 → 下轮轮询自动重连）
+    };
+  }
+
+  /** 一轮轮询：取 active 会话 → 未连接则 WS 直连；轮询成功且会话不再 active → 断开清理 */
+  async function poll(): Promise<void> {
+    if (stopped || polling) return;
+    polling = true;
+    let data: unknown = null;
+    try {
+      const r = await options.fetchImpl(`${options.shellApiBase}/api/conversations/search?limit=100`, {
+        // 壳响应超时 10s 兜底（对齐 shellFetch 🟡-7）：防轮询永久挂起
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!r.ok) return; // 壳错误：保留现有连接（防误断），下轮重试
+      const text = await r.text();
+      if (text.length > 0) data = JSON.parse(text);
+    } catch (e) {
+      log(`[brain-dashboard] 轮询壳会话失败: ${String(e)}`);
+      return; // 壳不可达：保留现有连接（防重连风暴/误断）
+    } finally {
+      polling = false;
+    }
+    // 🔴-B1：stop()（server close）发生在 poll await fetch 期间时，stop 已清 timer/connections——
+    // 此处单点守卫：poll 完成 fetch 后不再 connectSession 重建连接（否则新 WS 永不被关 → 挂住进程）
+    if (stopped) return;
+    const items = (data as { items?: unknown } | null)?.items;
+    // 🟡-B2：响应缺 items 数组（壳异常返回）→ 视为壳错误，保留连接下轮重试（与 :205/:210 语义统一）
+    if (!Array.isArray(items)) return;
+    const active: string[] = [];
+    for (const c of items) {
+      const rec = c as Record<string, unknown>;
+      const id = rec?.id ?? rec?.conversation_id;
+      const status = String(rec?.execution_status ?? "idle");
+      if (id === undefined || id === null) continue;
+      // active（running/paused——goal loop 运行中 / 刚停可 resume）会话才记录；finished/idle 不连
+      if (status !== "running" && status !== "paused") continue;
+      const sid = String(id);
+      if (!safeSessionId(sid)) continue; // 防路径穿越（events/<id>.jsonl 落盘）
+      active.push(sid);
+      if (!connections.has(sid)) connectSession(sid); // 幂等：已连同一会话不重连
+    }
+    // 清理：轮询成功且会话不再 active → 断开（会话结束/非活动）。轮询失败不清理（防误断）。
+    for (const [sid, ws] of connections) {
+      if (!active.includes(sid)) {
+        try {
+          ws.close();
+        } catch {
+          // 关闭失败不掩盖
+        }
+        if (connections.get(sid) === ws) connections.delete(sid);
+      }
+    }
+  }
+
+  return {
+    start: () => {
+      if (timer !== null) return; // 幂等
+      void poll(); // 首轮立即（start 后不等第一个 interval）
+      timer = setInterval(() => void poll(), intervalMs);
+    },
+    stop: () => {
+      stopped = true;
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+      for (const ws of connections.values()) {
+        try {
+          ws.close();
+        } catch {
+          // 关闭失败不掩盖
+        }
+      }
+      connections.clear();
+    },
+  };
+}
+
 export async function startBrainDashboardServer(options: BrainDashboardOptions = {}): Promise<BrainDashboardServer> {
   const staticDir = normalize(options.staticDir ?? STATIC_DIR);
   const eventsDir = normalize(options.eventsDir ?? EVENTS_DIR);
   const shellApiBase = (options.shellApiBase ?? process.env.SHELL_API_BASE ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
   const shellBaseUrl = (options.shellBaseUrl ?? process.env.SHELL_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+  const shellWsBase = (options.shellWsBase ?? process.env.SHELL_WS_BASE ?? "ws://127.0.0.1:8000").replace(/\/+$/, "");
   const fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
+  const WebSocketImpl = options.WebSocketImpl ?? WebSocket;
+  const pollIntervalMs = options.pollIntervalMs ?? 10_000;
 
   /**
    * 壳转发：fetch 壳端点 → JSON。失败/非 2xx/非 JSON → 结构化错误响应（5xx，可查，不崩），
@@ -269,13 +451,28 @@ export async function startBrainDashboardServer(options: BrainDashboardOptions =
   const port = typeof addr === "object" && addr !== null ? addr.port : options.port ?? 8124;
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  // 记录端 C 服务端直连（plan 32）：轮询壳 REST → WS 直连 → 原始事件落盘（不依赖浏览器观测页）
+  const collector = createEventCollector({
+    shellApiBase,
+    shellWsBase,
+    eventsDir,
+    fetchImpl,
+    WebSocketImpl,
+    pollIntervalMs,
+    log: (msg) => console.warn(msg),
+  });
+  collector.start();
+
   return {
     baseUrl,
     port,
-    close: () =>
-      new Promise<void>((done) => {
+    close: async () => {
+      // 停止轮询 + 关闭全部 WS 连接（否则 undici WS 是活跃 handle 挂住进程）
+      collector.stop();
+      await new Promise<void>((done) => {
         server.close(() => done());
-      }),
+      });
+    },
   };
 }
 

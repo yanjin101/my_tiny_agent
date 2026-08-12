@@ -229,6 +229,50 @@ export function analyzeTrace(spans: Span[]): ReviewResult;  // 纯函数，span 
 
 **行为规范（软约束，文档级）**：大脑修改 workflow 前必须 `mytiny-trace review <traceId> --json` 拿指标作证据；workflow 版本块（§8.7 闭环记忆）修订时记录"基于哪次 review 证据"——无证据不得修改（有理有据）。
 
+## 记录端接线（生产挂载，2026-08-12 plan 32）
+
+**背景**：e2e 验证实证记录端未接线——goal 真实壳会话（90616976）跑完，conversations/ 无新 trace（TraceRecorder 无生产实例）、events/ 不存在（落盘靠浏览器观测页转发，观测页没开）。plan 30 落地了记录端实现但**无生产挂载**。
+
+### 记录端 B 挂载（openhands-mcp，conversations/ span 树）
+
+**问题**：openhands-mcp client 是 **call 级**（runCommand 每次创建 → handler → close——04 三审 🔴-2 防 WS keep-alive 挂住进程）。goal 是后台自治 loop（agent-server 侧跑），goal start 命令完成 client.close() → TraceRecorder 事件源消失。
+
+**改造**：goal 会话 client 从 call 级 → **goal 会话级**（仅 HTTP 长驻模式）：
+
+```
+http-server（长驻 8130）
+  goal start → makeClient（transport 连壳）→ new TraceRecorder({client, dir: conversations/})
+              → 保持 client 不 close（goal loop 期间壳事件持续流入 → recorder 落盘）
+  goal stop / cleanup / finish → recorder.dispose() → client.close()
+```
+
+- TraceRecorder 订阅 `client.onEngine/onSignal`（事件投影）——goal loop 期间事件流持续 → run/tool span 落盘 `conversations/conversation-{sessionId}.jsonl`
+- **CLI 模式（一次命令进程退出）无法记录后台 loop**——trace 记录仅 HTTP 长驻模式有效（http-server 是 service 托管常驻，goal 场景天然走它）
+- 职责：openhands-mcp 持有 recorder 生命周期（goal 会话级，scope 原语：随会话销毁）
+
+### 记录端 C 挂载（brain-dashboard-server 服务端，events/ 原始事件）
+
+**问题**：原方案 app.js（浏览器）转发事件到服务端落盘——**观测页没开即无数据**（e2e 实证）。
+
+**改造**：brain-dashboard-server（8124 长驻，built-in-cli/service/ 独立包）**服务端直连壳 WS**：
+
+```
+brain-dashboard-server（长驻 8124）
+  轮询壳 REST /api/sessions（复用现有转发）→ 取 active/running 会话
+  → Node 24 全局 WebSocket 连壳 ws://127.0.0.1:8000/sockets/events/{sessionId}
+  → onmessage 原始事件 append 落盘 .mypi/traces/events/{sessionId}.jsonl
+  会话结束/壳不可达 → 断开清理（重连兜底）
+```
+
+- **Node 24 全局 WebSocket**（undici 内置）——零外部依赖（node:http 同源，module-boundaries 合规——不 import src）
+- **不依赖浏览器观测页**（服务端独立落盘）
+- 幂等：已连同一会话不重连；断开自动重连（防壳重启丢事件）
+
+### 边界
+
+- openhands-mcp 只管 conversations/（span 树，TraceRecorder）；brain-dashboard-server 只管 events/（原始事件）——两记录端独立落盘，消费端（CLI/review）按目录读
+- 不新增服务：复用现有 http-server（8130）+ brain-dashboard-server（8124）常驻进程
+
 ## 关键设计决策
 
 ### 决策 1: hook 记录 + CLI 消费（记录端/消费端分离）

@@ -46,6 +46,32 @@ async function waitFor(cond: () => boolean, ms: number, what: string): Promise<v
   throw new Error(`waitFor 超时（${ms}ms）: ${what}`);
 }
 
+/** mock WebSocket（记录端 C 服务端直连测试；对齐 transport-openhands.test.ts 的 MockWebSocket 范式） */
+class MockWebSocket {
+  url: string;
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  sent: string[] = [];
+  closed = false;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.closed = true;
+    this.onclose?.();
+  }
+  /** 测试辅助：模拟壳推送一条原始事件（文本 JSON） */
+  emit(raw: unknown): void {
+    this.onmessage?.({ data: typeof raw === "string" ? raw : JSON.stringify(raw) });
+  }
+}
+
 export async function run() {
   let passed = 0;
   let failed = 0;
@@ -691,6 +717,9 @@ function writePidWithAgentServer(tmp: string): string {
         port: 0,
         staticDir,
         eventsDir: join(tmp, "events"),
+        // 记录端 C 轮询：大间隔防测试期间真实轮询连壳（仅首轮——shellUp=false 失败无害）+ mock WS 防真实连接
+        pollIntervalMs: 60_000,
+        WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
         fetchImpl: async (url) => {
           if (!shellUp) throw new Error("ECONNREFUSED 壳未启动");
           const u = String(url);
@@ -784,6 +813,371 @@ function writePidWithAgentServer(tmp: string): string {
         assert.ok(!existsSync(join(evDir, "..", "evil.jsonl")), "穿越目标不落盘");
         const emptyRes = await fetch(`${s.baseUrl}/api/events/`, { method: "POST", body: rawEventBody });
         assert.equal(emptyRes.status, 400, "空 sessionId → 400");
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 记录端 C 服务端直连（plan 32：轮询壳 REST → WS 直连 → 原始事件落盘，不依赖浏览器观测页）----
+  test("记录端 C：轮询 active 会话 → WS 直连 → onmessage 原始事件落盘（JSONL 原样 + 幂等不重连）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>观测页</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      let searchCalls = 0;
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async (url) => {
+          if (String(url).includes("/api/conversations/search")) {
+            searchCalls++;
+            return new Response(
+              JSON.stringify({
+                items: [
+                  { id: "goal-1", execution_status: "running" },
+                  { id: "done-1", execution_status: "finished" },
+                ],
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response("{}", { status: 200 });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        // 轮询连接 running 会话（finished 不连——只记录 active loop）
+        await waitFor(() => wsInstances.length >= 1, 3000, "轮询建立 WS 连接");
+        const ws = wsInstances[0]!;
+        assert.ok(ws.url.includes("/sockets/events/goal-1"), `WS 路径含 active 会话 id（实测 ${ws.url}）`);
+        assert.equal(wsInstances.length, 1, "仅 active（running）会话连接");
+
+        // 壳推送原始事件 → 原样落盘 events/goal-1.jsonl（每行一个原始事件，不加工）
+        const raw1 = JSON.stringify({ kind: "ACPToolCallEvent", tool_call_id: "tc-1", status: "success" });
+        ws.emit(raw1);
+        const file = join(tmp, "events", "goal-1.jsonl");
+        await waitFor(() => existsSync(file), 1000, "原始事件落盘 events/goal-1.jsonl");
+        assert.equal(readFileSync(file, "utf-8"), raw1 + "\n", "原始事件原样 append");
+
+        // 幂等：多轮轮询不重连同一会话（search ≥3 轮后实例数不变）
+        await waitFor(() => searchCalls >= 3, 3000, "轮询持续（≥3 轮）");
+        assert.equal(wsInstances.length, 1, "已连同一会话不重连（幂等）");
+
+        // 第二条消息追加（JSONL 多行，忠实记录）
+        const raw2 = JSON.stringify({ kind: "ConversationStateUpdateEvent", status: "running" });
+        ws.emit(raw2);
+        await waitFor(() => readFileSync(file, "utf-8").trim().split("\n").length === 2, 1000, "第二行追加");
+        assert.equal(readFileSync(file, "utf-8").trim().split("\n")[1], raw2);
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("记录端 C：会话结束（不再 active）→ 断开清理；壳不可达 → 保留现有连接不误断", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>x</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      let mode: "running" | "finished" | "down" = "running";
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async (url) => {
+          if (String(url).includes("/api/conversations/search")) {
+            if (mode === "down") throw new Error("ECONNREFUSED 壳未启动");
+            return new Response(
+              JSON.stringify({ items: [{ id: "goal-1", execution_status: mode }] }),
+              { status: 200 },
+            );
+          }
+          return new Response("{}", { status: 200 });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        await waitFor(() => wsInstances.length >= 1, 3000, "连接 running 会话");
+        const ws = wsInstances[0]!;
+
+        // 会话结束（finished）→ 下轮轮询断开清理
+        mode = "finished";
+        await waitFor(() => ws.closed, 3000, "非 active 会话断开清理");
+        assert.ok(ws.closed, "会话结束 → WS 断开");
+
+        // 会话重新 active → 重连（断线/壳重启后自动重连）
+        mode = "running";
+        await waitFor(() => wsInstances.length >= 2, 3000, "重连");
+        assert.equal(wsInstances.length, 2, "重连新建 WS（旧连接已清理）");
+
+        // 壳不可达 → 保留现有连接不误断（轮询失败不清空连接）
+        mode = "down";
+        await new Promise((r) => setTimeout(r, 150)); // 等 ≥7 轮轮询（20ms interval）
+        assert.ok(!wsInstances[1]!.closed, "壳不可达 → 保留现有连接（防重连风暴/误断）");
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("记录端 C：server close() → 关闭全部 WS + 停止轮询（生命周期）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>x</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      let searchCalls = 0;
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async (url) => {
+          if (String(url).includes("/api/conversations/search")) {
+            searchCalls++;
+            return new Response(JSON.stringify({ items: [{ id: "goal-1", execution_status: "running" }] }), { status: 200 });
+          }
+          return new Response("{}", { status: 200 });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        await waitFor(() => wsInstances.length >= 1, 3000, "连接");
+        await s.close();
+        assert.ok(wsInstances[0]!.closed, "close 关闭全部 WS 连接（防 undici WS 挂住进程）");
+        // 轮询停止：close 后 fetch 不再增长
+        const after = searchCalls;
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(searchCalls, after, "close 后停止轮询（不再请求壳）");
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 对抗式审查回归（🔴-B1 竞态 / 🟡-B2 / 🟡-B3 / 安全校验）----
+  test("记录端 C：close 期间 poll 在途 → 不重建连接（🔴-B1 回归）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>x</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      let fetchCalled = false;
+      let resolveFetch!: (r: Response) => void;
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async () => {
+          fetchCalled = true;
+          return new Promise<Response>((r) => {
+            resolveFetch = r; // 挂起：模拟 poll 正在 await fetch（在途）
+          });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        await waitFor(() => fetchCalled, 3000, "poll 已发起 fetch（在途）");
+        await s.close(); // stop 清 timer/connections + 置 stopped
+        // poll 完成（resolve）→ stopped 单点守卫 → 不 connectSession 重建连接
+        resolveFetch(new Response(JSON.stringify({ items: [{ id: "goal-1", execution_status: "running" }] }), { status: 200 }));
+        await new Promise((r) => setTimeout(r, 100)); // 等 poll 续体执行
+        assert.equal(wsInstances.length, 0, "close 后 poll 在途完成 → 不重建连接（防 undici handle 泄漏挂进程）");
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("记录端 C：onmessage 非文本/空消息/坏 JSON/含换行消息过滤，合法事件原样落盘（🟡-B3 回归）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>x</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async (url) => {
+          if (String(url).includes("/api/conversations/search")) {
+            return new Response(JSON.stringify({ items: [{ id: "goal-1", execution_status: "running" }] }), { status: 200 });
+          }
+          return new Response("{}", { status: 200 });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        await waitFor(() => wsInstances.length >= 1, 3000, "连接");
+        const ws = wsInstances[0]!;
+        const file = join(tmp, "events", "goal-1.jsonl");
+
+        // 非文本（非 string）→ 跳过
+        (ws.onmessage as unknown as (ev: { data: unknown }) => void)({ data: 42 });
+        // 空消息 → 跳过
+        ws.onmessage?.({ data: "" });
+        // 坏 JSON → 丢弃（log，不落盘）
+        ws.emit('{"broken json"}');
+        // 含字面换行的 JSON（JSON 非法——合法 JSON 值不含字面换行）→ 丢弃
+        ws.emit('{"a":"b\nc"}');
+        await new Promise((r) => setTimeout(r, 50)); // 等过滤路径执行
+        assert.ok(!existsSync(file), "非文本/空/坏 JSON/含换行 → 全部过滤不落盘");
+
+        // 合法事件 → 原样落盘（一行一事件，不 trim）
+        const raw = JSON.stringify({ kind: "ACPToolCallEvent", tool_call_id: "tc-1", status: "success" });
+        ws.emit(raw);
+        await waitFor(() => existsSync(file), 1000, "合法事件落盘");
+        assert.equal(readFileSync(file, "utf-8"), raw + "\n", "仅合法 JSON 落盘（原样，非 trim 后）");
+        assert.equal(readFileSync(file, "utf-8").trim().split("\n").length, 1, "过滤后只有 1 行");
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("记录端 C：safeSessionId 拒绝不安全 id（collector 路径防路径穿越）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>x</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async (url) => {
+          if (String(url).includes("/api/conversations/search")) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  { id: "../evil", execution_status: "running" }, // 路径穿越 id → 拒绝
+                  { id: "ok-1", execution_status: "running" }, // 安全 id → 连接
+                ],
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response("{}", { status: 200 });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        await waitFor(() => wsInstances.length >= 1, 3000, "安全 id 连接");
+        assert.equal(wsInstances.length, 1, "不安全 id（../evil）被拒绝，仅安全 id 连接");
+        assert.ok(wsInstances[0]!.url.includes("/sockets/events/ok-1"), `连接的是安全会话（实测 ${wsInstances[0]!.url}）`);
+      } finally {
+        await s.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("记录端 C：壳响应缺 items 数组 → 视为壳错误，保留现有连接下轮重试（🟡-B2 回归）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const staticDir = join(tmp, "static");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "brain-dashboard.html"), "<html><head></head><body>x</body></html>", "utf-8");
+      const wsInstances: MockWebSocket[] = [];
+      class LocalMockWebSocket extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+        }
+      }
+      let mode: "ok" | "no-items" = "ok";
+      const s = await startBrainDashboardServer({
+        port: 0,
+        staticDir,
+        eventsDir: join(tmp, "events"),
+        shellWsBase: "ws://mock:8000",
+        pollIntervalMs: 20,
+        fetchImpl: async (url) => {
+          if (String(url).includes("/api/conversations/search")) {
+            if (mode === "no-items") return new Response(JSON.stringify({ something: 1 }), { status: 200 });
+            return new Response(JSON.stringify({ items: [{ id: "goal-1", execution_status: "running" }] }), { status: 200 });
+          }
+          return new Response("{}", { status: 200 });
+        },
+        WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
+      });
+      try {
+        await waitFor(() => wsInstances.length >= 1, 3000, "正常连接");
+        const ws = wsInstances[0]!;
+        // 壳异常返回（缺 items）→ 不清理现有连接（否则全部误断）
+        mode = "no-items";
+        await new Promise((r) => setTimeout(r, 150)); // 等 ≥7 轮轮询
+        assert.ok(!ws.closed, "缺 items 视为壳错误 → 保留现有连接（防误断全部）");
       } finally {
         await s.close();
       }

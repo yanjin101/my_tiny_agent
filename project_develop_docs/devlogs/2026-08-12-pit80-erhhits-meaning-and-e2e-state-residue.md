@@ -45,5 +45,5 @@
 
 ### 预防（分流）
 
-- 📖 e2e 测试前置：起 e2e-mcp 前检查 `e2e-mcp-brain/engine.state` 非 idle → 重置（测试环境准备清单，登记模板前置条件）
+- 📖 e2e 测试前置：起 e2e-mcp 前检查 `e2e-mcp-brain/engine.state` 非 idle → 重置（测试环境准备清单，**2026-08-12 已登记 e2e-function-acceptance 模板 Step 2 前置 + plan 34 Step 3 前置**——兑现落点；plan 34 集成验证曾原坑复发，处置见 audits/2026-08-12-brain-link-service-postmortem.md）
 - 🔒 候选：e2e-mcp 的 e2e_spawn 失败时给更明确错误（提示 state 残留）+ 提供 cleanup 语义（待评估）

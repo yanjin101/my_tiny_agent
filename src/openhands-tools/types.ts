@@ -43,9 +43,9 @@ export const ENV = {
   goalMemoryRoot: process.env.GOAL_MEMORY_ROOT ?? joinDefault(process.env.OH_PROJECT_ROOT ?? process.cwd(), ".mypi", "goal_memory"),
   /** e2e_result 复盘确认 audits 目录（默认 <goalMemoryRoot>/audits——env 覆盖） */
   auditsDir: process.env.AUDITS_DIR ?? joinDefault(process.env.OH_PROJECT_ROOT ?? process.cwd(), ".mypi", "goal_memory", "audits"),
-  /** 小脑会话 mcp_config JSON（screen-tools 挂载——本项目 screen 未移植，默认不设） */
+  /** 小脑会话 mcp_config JSON（screen-tools 挂载——service 托管注入（plan 34），screen-tools 8123，screen_* 白名单禁 bash；cu_run 建小脑会话用） */
   cerebellumMcpConfig: process.env.OH_CEREBELLUM_MCP_CONFIG,
-  /** 大脑会话 mcp_config JSON（brain-link 挂载，e2e_spawn 用） */
+  /** 大脑会话 mcp_config JSON（brain-link 挂载，e2e_spawn 用；service 托管注入（plan 34）） */
   brainMcpConfig: process.env.OH_BRAIN_MCP_CONFIG,
 } as const;
 

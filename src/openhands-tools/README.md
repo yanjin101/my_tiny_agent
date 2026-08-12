@@ -72,7 +72,7 @@ src/openhands-tools/
 - `setClientFactory(factory)` + `handleCall(name, args)` —— e2e-mcp 工具分发（factory 注入测试 mock；注入时清 per-session Map）
 - `startHttpMcpServer({port, name, tools, callTool})` —— streamable-http 长驻 server（每请求新建 McpServer，防连接复用）
 - `withTimeout(p, ms, label)` —— 超时包装（TimeoutError）
-- 环境变量：`OH_BASE_URL` / `OH_PROJECT_ROOT` / `OH_WORKDIR`（brain-link 工作目录，默认项目根）/ `OH_STATE_DIR`（默认 `{root}/.mypi/openhands`）/ `GOAL_MEMORY_ROOT`（默认 `{root}/.mypi/goal_memory`）/ `AUDITS_DIR` / `OH_CEREBELLUM_MCP_CONFIG`（screen 未移植默认不设）/ `OH_BRAIN_MCP_CONFIG` / `OPENHANDS_TOOLS_LOG_DIR`
+- 环境变量：`OH_BASE_URL` / `OH_PROJECT_ROOT` / `OH_WORKDIR`（brain-link 工作目录，默认项目根）/ `OH_STATE_DIR`（默认 `{root}/.mypi/openhands`）/ `GOAL_MEMORY_ROOT`（默认 `{root}/.mypi/goal_memory`）/ `AUDITS_DIR` / `OH_CEREBELLUM_MCP_CONFIG`（service 托管注入 plan 34：小脑会话挂 screen-tools screen_* 白名单禁 bash）/ `OH_BRAIN_MCP_CONFIG`（service 托管注入 plan 34：大脑会话挂 brain-link cu_* 工具面）/ `OPENHANDS_TOOLS_LOG_DIR`
 
 ## Scope 归属（06 移植）
 

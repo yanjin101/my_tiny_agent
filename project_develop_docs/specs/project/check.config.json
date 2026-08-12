@@ -137,7 +137,9 @@
         "npm run verify",
         "ERR_XXX",
         "MYPI_REF",
-        "MYPI_CONFIG"
+        "MYPI_CONFIG",
+        "OH_BRAIN_MCP_CONFIG",
+        "OH_CEREBELLUM_MCP_CONFIG"
       ],
       "severity": "error",
       "codeRefs": {

@@ -1,7 +1,7 @@
 # service — App 级进程管理 CLI
 
 > 创建日期: 2026-08-09
-> 场景: 长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页托管 8124 + e2e-mcp 观测工具面 8126 + agent-server 外部引用 8000）需要统一生命周期——start 拉起 + pid 文件 + 就绪探测、stop 杀整树 + 孤儿兜底、status 活性查询。移植自参考源 `infra/service-manager.mts`（参考源 = MYPI_REF，344 行）的 App 级进程管理（参考源 design §3.2：所有长驻进程由 service 统一管理，唯一停止路径 = service stop）。
+> 场景: 长驻工具服务（screen-tools http 8123 + openhands-mcp http 8130 + brain-dashboard 观测页托管 8124 + e2e-mcp 观测工具面 8126 + brain-link 大脑工具面 8125 + agent-server 外部引用 8000）需要统一生命周期——start 拉起 + pid 文件 + 就绪探测、stop 杀整树 + 孤儿兜底、status 活性查询。移植自参考源 `infra/service-manager.mts`（参考源 = MYPI_REF，344 行）的 App 级进程管理（参考源 design §3.2：所有长驻进程由 service 统一管理，唯一停止路径 = service stop）。
 
 ## 用法
 
@@ -40,7 +40,8 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 | screen-tools | node + tsx 跑 `src/screen-tools/http-entry-screen.ts` | 8123 | POST `/mcp` ping → 200 |
 | openhands-mcp | node + tsx 跑 `src/openhands-mcp/main.ts --http` | 8130 | POST `/api/command {name:"goal"}` → 200 |
 | brain-dashboard | node + tsx 跑 `built-in-cli/service/brain-dashboard-server.ts` | 8124 | GET `/brain-dashboard.html` → 200 |
-| e2e-mcp | node + tsx 跑 `src/openhands-tools/e2e-mcp.ts --http`（plan 33：主 agent 观测工具面，env 注入 `OH_BASE_URL` 连壳 + `OH_PROJECT_ROOT` 工作目录；不注入 `OH_BRAIN_MCP_CONFIG`——约束 1 大脑挂 brain-link 的事） | 8126 | POST `/mcp` ping → 200 |
+| e2e-mcp | node + tsx 跑 `src/openhands-tools/e2e-mcp.ts --http`（plan 33：主 agent 观测工具面，env 注入 `OH_BASE_URL` 连壳 + `OH_PROJECT_ROOT` 工作目录 + `OH_BRAIN_MCP_CONFIG`（plan 34 补：e2e_spawn 建大脑会话挂 brain-link cu_* 工具面）） | 8126 | POST `/mcp` ping → 200 |
+| brain-link | node + tsx 跑 `src/openhands-tools/brain-link.ts --http`（plan 34：大脑 cu_* 工具面服务，env 注入 `OH_BASE_URL` 连壳 + `OH_PROJECT_ROOT` + `OH_CEREBELLUM_MCP_CONFIG` 指向 screen-tools——cu_run 建小脑会话挂 screen_* 白名单禁 bash） | 8125 | POST `/mcp` ping → 200 |
 | agent-server | `SERVICE_AGENT_SERVER_PY` + `python -m openhands.agent_server` | 8000 | GET `/api/conversations/search?limit=1` → ok |
 | idle-watchdog | node + tsx 跑 `built-in-cli/service/idle-watchdog.ts`（agent-server 配置时附带拉起） | —（无端口） | —（进程存活即可） |
 
@@ -52,7 +53,7 @@ node built-in-cli/service/bin.js help --json    # 命令表（CLI Harness 契约
 
 - **含义**：孤儿进程识别指纹——`service stop` 按 pid 文件 taskkill /T 杀正常服务后，再枚举**命令行匹配**的残留进程 taskkill /T 兜底（坑 51：TaskStop/异常退出只杀顶层 → 孤儿；pid 文件缺失/进程脱离管理时靠指纹兜底，防残留占端口）。
 - **匹配机制**：PowerShell `Get-CimInstance Win32_Process` 枚举 + `-cmatch`（大小写敏感）匹配 `CommandLine`；每个 pattern 是命令行子串，**精确化防误伤**——如 `openhands\.agent_server`（匹配 `python -m openhands.agent_server`，防 env 变量名 `AGENT_SERVER` 误伤自身进程）、`idle-watchdog\.ts` / `e2e-mcp\.ts`（匹配实际命令行含 `.ts` 后缀，防 `rg e2e-mcp` / `git diff idle-watchdog` 等含裸词的无关进程）。
-- **新增服务必做**：服务注册表新增服务必须同步 ORPHAN_PATTERNS（service-manager.ts 注释 + 数组两处）——如 e2e-mcp（plan 33），漏加则 `service stop` 不杀该服务残留，残留占 8126 端口导致下次 start 报 `ERR_SERVICE_PORT_BUSY`（坑 15/57 同源）。
+- **新增服务必做**：服务注册表新增服务必须同步 ORPHAN_PATTERNS（service-manager.ts 注释 + 数组两处）——如 e2e-mcp（plan 33）、brain-link（plan 34），漏加则 `service stop` 不杀该服务残留，残留占端口导致下次 start 报 `ERR_SERVICE_PORT_BUSY`（坑 15/57 同源）。
 
 ## 为什么（技术根因）
 

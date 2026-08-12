@@ -116,7 +116,28 @@ sequenceDiagram
   ```
 - **效果**：主 agent（kimi code）会话可见 e2e_* 4 工具，cu_*/screen_* 仍不可见（挂载层消灭越权形态——spec「主 agent 只挂 e2e MCP」落地）
 
-serve / brain-link：服务定义预留（brain-link 为约束 1——大脑挂载 cu_* 工具面，需 http 化后按同一 ServiceProc 模式追加）
+### brain-link 服务定义（2026-08-12 约束 1 落地，plan 34）
+
+> 背景：brain-link.ts **已有 http 入口**（`--http --port 8125`，`startHttpMcpServer`，brain-link.ts:410-437）但 service 不托管；e2e-mcp.ts `createBrainClient` / brain-link.ts `createTarget` 均已读 `OH_BRAIN_MCP_CONFIG` / `OH_CEREBELLUM_MCP_CONFIG`——缺的只是 service 托管 + 两条 env 接线。
+
+| key | 端口 | 命令 | 形态 |
+|-----|------|------|------|
+| brain-link | 8125 | node tsx src/openhands-tools/brain-link.ts --http --port 8125 | http 常驻 MCP（大脑 cu_* 工具面服务） |
+
+- **env 注入**（brain-link 进程读，注入小脑会话）：
+  - `OH_BASE_URL` = `http://127.0.0.1:8000`（cu_run 连壳建小脑会话必需）
+  - `OH_PROJECT_ROOT` = 项目根（工作目录基准）
+  - `OH_CEREBELLUM_MCP_CONFIG` = `{"mcpServers":{"screen_tools":{"transport":"http","url":"http://127.0.0.1:8123/mcp"}}}`——cu_run 建小脑会话挂 screen_* 白名单（坑 2/34：小脑必须屏幕操作，禁 bash 脚本作弊）
+- **readyCheck**：POST `http://127.0.0.1:8125/mcp` ping → 200（对齐 screen-tools readyCheck 模式）
+- **接线关系**：
+  - e2e-mcp 服务定义 env **加** `OH_BRAIN_MCP_CONFIG` = `{"mcpServers":{"brain_link":{"transport":"http","url":"http://127.0.0.1:8125/mcp"}}}`——e2e_spawn 建大脑会话挂 cu_* 工具面（e2e-mcp.ts `createBrainClient` 读该 env，plan 33 登记"本阶段不注入"——本轮补上）
+  - 双 env 语义：`OH_BRAIN_MCP_CONFIG`（e2e-mcp 进程读，注入大脑会话）/ `OH_CEREBELLUM_MCP_CONFIG`（brain-link 进程读，注入小脑会话）——都是"下一级会话挂 MCP"
+- **效果**：大脑（e2e_spawn 会话）可 cu_run/cu_abort/cu_get_events 驱动小脑；小脑（cu_run 会话）只见 screen_* 工具（屏幕操作，无 bash）——双会话 MCP 接线闭合，约束 1 落地
+- **已知限制（对抗式审查登记）**：
+  - **单活跃大脑共享 brain-link 单例**：service 托管 = 进程级单例 8125，所有 e2e_spawn 会话挂同一实例（参考源是每大脑一进程）。brain-link 进程内 `targets` 只有固定 key `cerebellum`（创建后缓存），事件环形缓冲（200 条）跨会话保留——连续两个大脑会话时，后一个 `cu_get_events(after=0)` 会看到前一个的残留事件；并发双大脑会互相覆盖。当前 e2e-mcp 是单活跃会话语义（e2e-mcp.ts BRAIN_STATE_DIR 目录共享 + spawn 覆盖最近），顺序场景可用；**并发/多大脑隔离留待后续**（需 per-session 重 key 或 cu_run 时清事件缓冲）。
+  - **readyCheck 浅检查**：POST /mcp ping → 200 只验传输层活性（MCP streamable-http 对未 initialize 的请求也返 200），不验工具面就绪（tools/list 含 cu_run）。与 e2e-mcp/screen-tools readyCheck 同款，属统一浅检查模式；工具面完整性靠 service.test 断言 + 集成验证兜底。
+
+serve：已归档移除（2026-08-10 用户拍板，archive/serve-removed-2026-08-10/）——大脑介入通道职责回归 agent-server 消费层。
 
 ## 类型定义（先于实现）
 

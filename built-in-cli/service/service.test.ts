@@ -157,7 +157,7 @@ export async function run() {
         { projectRoot: tmp },
         makeIo({ execSync: (cmd) => (cmd.includes("Get-Process") ? "1\r\n" : "9999\r\n") }),
       );
-      // 全部 defs 条目存活（agent-server 未配置 → defs = screen-tools/openhands-mcp/brain-dashboard/e2e-mcp）
+      // 全部 defs 条目存活（agent-server 未配置 → defs = screen-tools/openhands-mcp/brain-dashboard/e2e-mcp/brain-link）
       mgr.writePidFile({
         started_at: "2026-01-01T00:00:00.000Z",
         procs: {
@@ -165,6 +165,7 @@ export async function run() {
           "openhands-mcp": { pid: 12346, port: 8130 },
           "brain-dashboard": { pid: 12347, port: 8124 },
           "e2e-mcp": { pid: 12348, port: 8126 },
+          "brain-link": { pid: 12349, port: 8125 },
         },
       });
       await assert.rejects(mgr.serviceStart(), /ERR_SERVICE_RUNNING/);
@@ -182,7 +183,7 @@ export async function run() {
         execSync: (cmd) => {
           calls.push(cmd);
           if (cmd.includes("Get-Process")) {
-            // 常驻 4 服务存活（12345/12346/12347/12348）；idle-watchdog 死条目（7777，回收后 watchdog 已退出）
+            // 常驻 5 服务存活（12345/12346/12347/12348/12349）；idle-watchdog 死条目（7777，回收后 watchdog 已退出）
             const m = cmd.match(/Process -Id (\d+)/);
             const pid = Number(m?.[1]);
             return pid === 7777 ? "0\r\n" : "1\r\n";
@@ -199,7 +200,7 @@ export async function run() {
         fetch: async () => new Response("", { status: 200 }),
       });
       const mgr = createServiceManager({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp }, io);
-      // 场景（watchdog 回收后）：agent-server 条目已移除（回收）+ idle-watchdog 条目在但进程已退出 + 常驻 4 服务存活
+      // 场景（watchdog 回收后）：agent-server 条目已移除（回收）+ idle-watchdog 条目在但进程已退出 + 常驻 5 服务存活（含 brain-link，plan 34 托管）
       mgr.writePidFile({
         started_at: "2026-08-11T00:00:00.000Z",
         procs: {
@@ -207,6 +208,7 @@ export async function run() {
           "openhands-mcp": { pid: 12346, port: 8130 },
           "brain-dashboard": { pid: 12347, port: 8124 },
           "e2e-mcp": { pid: 12348, port: 8126 },
+          "brain-link": { pid: 12349, port: 8125 },
           "idle-watchdog": { pid: 7777 },
         },
       });
@@ -225,6 +227,7 @@ export async function run() {
       assert.equal(pf?.procs["openhands-mcp"]?.pid, 12346, "存活条目保留原 PID");
       assert.equal(pf?.procs["brain-dashboard"]?.pid, 12347, "存活条目保留原 PID");
       assert.equal(pf?.procs["e2e-mcp"]?.pid, 12348, "存活条目保留原 PID");
+      assert.equal(pf?.procs["brain-link"]?.pid, 12349, "存活条目保留原 PID（brain-link，plan 34 托管）");
       assert.equal(pf?.procs["agent-server"]?.pid, 8888, "补拉 agent-server 条目写入");
       assert.equal(pf?.procs["idle-watchdog"]?.pid, 8888, "补拉 idle-watchdog 条目写入");
     } finally {
@@ -276,8 +279,8 @@ export async function run() {
           calls.push(cmd);
           if (cmd.includes("Get-NetTCPConnection")) {
             netConnCalls++;
-            // 前 4 次 = 端口预检（8123 + 8130 + 8124 + 8126，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
-            return netConnCalls <= 4 ? "" : "12345\r\n";
+            // 前 5 次 = 端口预检（8123 + 8130 + 8124 + 8126 + 8125，每服务 1 次）→ 空闲；后续 = PID 校验（每服务 1 次）→ 本次启动 PID 监听
+            return netConnCalls <= 5 ? "" : "12345\r\n";
           }
           if (cmd.includes("Start-Process")) return "12345\r\n";
           if (cmd.includes("ParentProcessId")) return "9999\r\n";
@@ -288,11 +291,12 @@ export async function run() {
       const mgr = createServiceManager({ projectRoot: tmp }, io);
       const r = await mgr.serviceStart();
       assert.equal(r.status, "ok");
-      assert.deepEqual(r.procs, ["screen-tools", "openhands-mcp", "brain-dashboard", "e2e-mcp"], "agent-server 未配置 → 拉起 screen-tools + openhands-mcp + brain-dashboard + e2e-mcp");
+      assert.deepEqual(r.procs, ["screen-tools", "openhands-mcp", "brain-dashboard", "e2e-mcp", "brain-link"], "agent-server 未配置 → 拉起 screen-tools + openhands-mcp + brain-dashboard + e2e-mcp + brain-link");
       assert.equal(r.ports.screenTools, 8123);
       assert.equal(r.ports.openhandsMcp, 8130);
       assert.equal(r.ports.brainDashboard, 8124);
       assert.equal(r.ports.e2eMcp, 8126);
+      assert.equal(r.ports.brainLink, 8125, "brain-link 端口 8125（plan 34 托管）");
       // Start-Process 命令带 tsx cli.mjs 与 http-entry-screen 入口
       const startCmd = calls.find((c) => c.includes("Start-Process"));
       assert.ok(startCmd?.includes("http-entry-screen.ts"), "screen-tools 入口正确");
@@ -308,7 +312,7 @@ export async function run() {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
       const defs = serviceDefs({ projectRoot: tmp });
-      assert.equal(defs.length, 4, "agentServerPy 未设 → 排除 agent-server（B1 决策）；含 e2e-mcp（plan 33）");
+      assert.equal(defs.length, 5, "agentServerPy 未设 → 排除 agent-server（B1 决策）；含 e2e-mcp（plan 33）+ brain-link（plan 34）");
       assert.equal(defs[0]?.key, "screen-tools");
       assert.equal(defs[0]?.port, 8123);
       assert.equal(defs[0]?.command, process.execPath, "node 解释器");
@@ -328,7 +332,7 @@ export async function run() {
       assert.equal(mcp.env?.OPENHANDS_BASE_URL, undefined, "agent-server 未配置 → 不注入（InMemory 兜底，B1）");
 
       const defs2 = serviceDefs({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp });
-      assert.equal(defs2.length, 6, "agent-server 配置 → 6 个定义（agent-server + idle-watchdog 附带拉起）");
+      assert.equal(defs2.length, 7, "agent-server 配置 → 7 个定义（agent-server + idle-watchdog 附带拉起）");
       const agent = defs2.find((d) => d.key === "agent-server");
       assert.equal(agent?.command, "python");
       assert.equal(agent?.cwd, tmp);
@@ -441,10 +445,20 @@ function writePidWithAgentServer(tmp: string): string {
       assert.ok(e2e.args.some((a) => a.includes("openhands-tools") && a.includes("e2e-mcp.ts")), "入口脚本 = src/openhands-tools/e2e-mcp.ts");
       assert.ok(e2e.args.some((a) => a === "--http"), "--http 参数（service 形态）");
       assert.equal(e2e.args[e2e.args.indexOf("--port") + 1], "8126", "端口参数 8126");
-      // env：e2e_spawn 连壳必需（e2e-mcp.ts ENV.baseUrl / ENV.projectRoot）
+      // env：e2e_spawn 连壳必需（e2e-mcp.ts ENV.baseUrl / ENV.projectRoot）+ 大脑会话挂 brain-link（plan 34：OH_BRAIN_MCP_CONFIG）
       assert.equal(e2e.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 连壳（PORTS.agentServer 派生，非硬编码）");
       assert.equal(e2e.env?.OH_PROJECT_ROOT, tmp, "OH_PROJECT_ROOT = projectRoot");
-      assert.equal(e2e.env?.OH_BRAIN_MCP_CONFIG, undefined, "不注入 OH_BRAIN_MCP_CONFIG（约束 1 大脑挂 brain-link 的事，本阶段只托管观测通道）");
+      assert.ok(typeof e2e.env?.OH_BRAIN_MCP_CONFIG === "string", "OH_BRAIN_MCP_CONFIG 注入（plan 34：大脑会话挂 brain-link cu_* 工具面，约束 1 落地）");
+      const brainCfg = JSON.parse(e2e.env!.OH_BRAIN_MCP_CONFIG!);
+      assert.ok(brainCfg.mcpServers?.brain_link, "OH_BRAIN_MCP_CONFIG 含 brain_link mcp server");
+      assert.equal(brainCfg.mcpServers.brain_link.transport, "http", "brain_link transport http");
+      assert.ok(
+        String(brainCfg.mcpServers.brain_link.url).includes(`:${PORTS.brainLink}/mcp`),
+        `brain_link url 指向 brain-link ${PORTS.brainLink}（实测 ${brainCfg.mcpServers.brain_link.url}）`,
+      );
+      // 双 env 互斥（对抗式审查 🟡-3）：e2e-mcp 只注入 OH_BRAIN_MCP_CONFIG（大脑会话挂 brain-link），
+      // 不注入 OH_CEREBELLUM_MCP_CONFIG（小脑 env 归 brain-link 进程）——防双注入混淆
+      assert.equal(e2e.env?.OH_CEREBELLUM_MCP_CONFIG, undefined, "e2e-mcp 不注入 OH_CEREBELLUM_MCP_CONFIG（双 env 互斥）");
       // readyCheck：mock io.fetch——200 → true；500 → false
       assert.ok(typeof e2e.readyCheck === "function", "就绪探测存在（POST /mcp ping）");
       let status = 200;
@@ -455,6 +469,54 @@ function writePidWithAgentServer(tmp: string): string {
       assert.equal(await e2eIo?.readyCheck?.(), false, "ping → 500 → false");
       status = 200;
       assert.equal(await e2eIo?.readyCheck?.(), true, "恢复 200 → true（fetch mock 响应状态可变）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6c-3 brain-link 服务定义（plan 34：约束 1 落地——大脑会话挂 brain-link cu_* 工具面驱动小脑，service 托管 8125）----
+  test("PORTS.brainLink === 8125（brain-link http 端口，e2e-mcp OH_BRAIN_MCP_CONFIG url 引用）", () => {
+    assert.equal(PORTS.brainLink, 8125);
+  });
+
+  test("serviceDefs：brain-link 定义完整（8125 / --http / env OH_BASE_URL+OH_PROJECT_ROOT+OH_CEREBELLUM_MCP_CONFIG 指向 screen-tools 8123 / 就绪探测 ping→200）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const bl = serviceDefs({ projectRoot: tmp }).find((d) => d.key === "brain-link");
+      assert.ok(bl !== undefined, "含 brain-link（约束 1：大脑挂 brain-link 驱动小脑，plan 34 托管）");
+      assert.equal(bl.port, 8125, "端口 8125");
+      assert.equal(bl.command, process.execPath, "node 解释器");
+      assert.ok(bl.args.some((a) => a.includes("openhands-tools") && a.includes("brain-link.ts")), "入口脚本 = src/openhands-tools/brain-link.ts");
+      assert.ok(bl.args.some((a) => a === "--http"), "--http 参数（service 形态）");
+      assert.equal(bl.args[bl.args.indexOf("--port") + 1], "8125", "端口参数 8125");
+      // env：cu_run 连壳必需（brain-link.ts ENV.baseUrl / ENV.projectRoot）+ 小脑会话挂 screen-tools（screen_* 白名单，无 bash——约束 1 禁作弊）
+      assert.equal(bl.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 连壳（PORTS.agentServer 派生，非硬编码）");
+      assert.equal(bl.env?.OH_PROJECT_ROOT, tmp, "OH_PROJECT_ROOT = projectRoot");
+      assert.ok(typeof bl.env?.OH_CEREBELLUM_MCP_CONFIG === "string", "OH_CEREBELLUM_MCP_CONFIG 注入（plan 34：小脑会话挂 screen-tools 8123）");
+      const cbmCfg = JSON.parse(bl.env!.OH_CEREBELLUM_MCP_CONFIG!);
+      assert.ok(cbmCfg.mcpServers?.screen_tools, "OH_CEREBELLUM_MCP_CONFIG 含 screen_tools mcp server");
+      assert.equal(cbmCfg.mcpServers.screen_tools.transport, "http", "screen_tools transport http");
+      assert.ok(
+        String(cbmCfg.mcpServers.screen_tools.url).includes(`:${PORTS.screenTools}/mcp`),
+        `screen_tools url 指向 screen-tools ${PORTS.screenTools}（实测 ${cbmCfg.mcpServers.screen_tools.url}）`,
+      );
+      // 双 env 互斥（对抗式审查 🟡-3）：brain-link 只注入 OH_CEREBELLUM_MCP_CONFIG（小脑会话挂
+      // screen-tools），不注入 OH_BRAIN_MCP_CONFIG（大脑 env 归 e2e-mcp 进程）——防双注入混淆
+      assert.equal(bl.env?.OH_BRAIN_MCP_CONFIG, undefined, "brain-link 不注入 OH_BRAIN_MCP_CONFIG（双 env 互斥）");
+      // readyCheck：mock io.fetch——200 → true；500 → false
+      assert.ok(typeof bl.readyCheck === "function", "就绪探测存在（POST /mcp ping）");
+      let status = 200;
+      const io = makeIo({ fetch: async () => new Response("", { status }) });
+      const blIo = serviceDefs({ projectRoot: tmp }, io).find((d) => d.key === "brain-link");
+      assert.equal(await blIo?.readyCheck?.(), true, "ping → 200 → true");
+      status = 500;
+      assert.equal(await blIo?.readyCheck?.(), false, "ping → 500 → false");
+      // no-user-path 硬规则：args 无硬编码盘符字面量（派生自 projectRoot）
+      for (const a of [...(bl.args ?? [])]) {
+        if (/[A-Za-z]:[\\/]/.test(a)) {
+          assert.ok(a.startsWith(tmp), `含盘符路径必须派生自 projectRoot（实测 ${a}）`);
+        }
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -764,6 +826,19 @@ function writePidWithAgentServer(tmp: string): string {
     await killOrphans(io);
     assert.ok(psCmd.includes("e2e-mcp\\.ts"), `ORPHAN_PATTERNS 含 e2e-mcp\\.ts（实测片段: ${psCmd.slice(0, 300)}）`);
     assert.ok(psCmd.includes("idle-watchdog\\.ts"), "既有模式不丢（idle-watchdog）");
+    assert.ok(psCmd.includes("-cmatch"), "枚举 -cmatch 大小写敏感（pit 79）");
+  });
+
+  // ---- 6h-2 孤儿兜底覆盖 brain-link（plan 34：新增服务必须同步 ORPHAN_PATTERNS，stop 按命令行匹配杀残留，防占 8125 端口）----
+  test("killOrphans：commandline 枚举模式含 brain-link\\.ts（孤儿兜底覆盖 brain-link，精确化防误伤）", async () => {
+    let psCmd = "";
+    const io = makeIo({
+      execFileP: async (_cmd, args) => { psCmd = args.join(" "); return "9999\r\n"; },
+      execSync: () => "",
+    });
+    await killOrphans(io);
+    assert.ok(psCmd.includes("brain-link\\.ts"), `ORPHAN_PATTERNS 含 brain-link\\.ts（实测片段: ${psCmd.slice(0, 300)}）`);
+    assert.ok(psCmd.includes("e2e-mcp\\.ts"), "既有模式不丢（e2e-mcp）");
     assert.ok(psCmd.includes("-cmatch"), "枚举 -cmatch 大小写敏感（pit 79）");
   });
 

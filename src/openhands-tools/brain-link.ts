@@ -7,7 +7,7 @@
 //   - 删残留 ApprovalPolicy import（未使用，无死代码）
 //   - 硬编码路径全 env 注入（ENV.stateDir / ENV.goalMemoryRoot，弃参考源 mcp_service 布局）
 //   - cu_run 注入 header 泛化（去 screen 工具限定——本项目 computer-use 未注册，小脑通用）
-//   - OH_CEREBELLUM_MCP_CONFIG 可配但默认不设（screen 工具服务未移植）
+//   - OH_CEREBELLUM_MCP_CONFIG service 托管注入（plan 34：小脑会话挂 screen-tools screen_* 白名单禁 bash）
 // 协议：手写 stdio JSON-RPC 2.0（零 SDK 依赖）；stdout 只走协议，日志走 stderr。
 // 多会话：每 target 独立 OpenHandsClient 实例（独立 StateStore/EventBus），状态由壳统一管理。
 // =============================================================================

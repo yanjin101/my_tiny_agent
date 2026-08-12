@@ -49,6 +49,19 @@
 
 > **术语对齐**：原项目 env 注入 `brain-control`（旧命名）；本项目术语表禁用 `brain-control`，统一 **brain-link / cu_***（约束 1 落地时注入 `OH_BRAIN_MCP_CONFIG` 指向 brain-link）。
 
+## 落地登记（2026-08-12 约束 1：大脑挂 brain-link + 小脑 screen_* 白名单——双会话 MCP 接线）
+
+> 背景：约束 2（e2e-mcp 托管）落地后，大脑闭环仍缺两段接线：① 大脑会话（e2e_spawn 建）应挂 brain-link（cu_* 工具面）才能驱动小脑——`OH_BRAIN_MCP_CONFIG` 可配但 service 未注入；② 小脑会话（cu_run 建）应挂 screen-tools（screen_* 白名单）禁 bash 作弊——`OH_CEREBELLUM_MCP_CONFIG` 可配但默认空（types.ts 注释"screen 未移植"已过时，screen-tools 已托管 8123）。用户拍板先做约束 2 严格对齐原项目，本轮做约束 1。
+
+| 项 | 落地内容 | 状态 |
+|----|---------|------|
+| brain-link 服务托管 | `service-manager.ts` 加 brain-link 服务定义（:8125 + `OH_BASE_URL`/`OH_PROJECT_ROOT`/`OH_CEREBELLUM_MCP_CONFIG` env——brain-link.ts **已有 http 入口** `--http`（默认 8125），只缺 service 托管 + env 接线） | 已完成（plan 34） |
+| 大脑挂 brain-link | e2e-mcp 服务定义 env 加 `OH_BRAIN_MCP_CONFIG` = `{"mcpServers":{"brain_link":{"transport":"http","url":"http://127.0.0.1:8125/mcp"}}}`——e2e_spawn 建大脑会话经 `agent_settings.mcp_config` 挂 cu_* 工具面（e2e-mcp.ts `createBrainClient` 已读该 env，只缺注入） | 已完成（plan 34） |
+| 小脑 screen_* 白名单 | brain-link 服务定义 env 加 `OH_CEREBELLUM_MCP_CONFIG` = `{"mcpServers":{"screen_tools":{"transport":"http","url":"http://127.0.0.1:8123/mcp"}}}`——cu_run 建小脑会话只挂 screen_* 工具（屏幕操作），无 bash（坑 2/34：小脑必须屏幕操作，禁脚本作弊） | 已完成（plan 34） |
+| 类型注释同步 | `src/openhands-tools/types.ts` 注释"screen 未移植默认不设"过时——screen-tools 已托管 8123，env 由 service 注入 | 已完成（plan 34） |
+
+> **env 语义**：`OH_BRAIN_MCP_CONFIG`（e2e-mcp 进程读，注入**大脑**会话）/ `OH_CEREBELLUM_MCP_CONFIG`（brain-link 进程读，注入**小脑**会话）——都是"下一级会话挂 MCP"的注入。
+
 ## 核心决策（用户拍板记录）
 
 | 决策 | 内容 | 理由（用户原话/讨论结论） | 落点 |

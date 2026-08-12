@@ -151,6 +151,34 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 4. **AGENTS.md 专属节通用化**：hook 写入的节对**所有加载项目根 AGENTS.md 的 kimi 会话生效**（主 agent / 大脑 / 小脑——AGENTS.md 按 workDir git root→leaf 收集注入）。三分屏义务对主 agent 观测者同样有意义（主 agent 不碰屏幕 = 观测者纪律），节内容设计成通用观测纪律。**节模板必须过 check**（doc-flow-diagram 若含流程描述会要求 mermaid 图——节内容写"指示/义务"不写"步骤"；doc-reference-freshness 不引用路径/诊断码）。
 5. **e2e-mcp.ts GOAL_INSTRUCTION_TEMPLATE**：加回「环境准备（三分屏）」段（e2e-mcp.ts:60-85 内联模板裁剪了三分屏——约束 3 补回：大脑闭环第一义务 = 确认 env.md 已注入 + 三分屏就位（小脑 screen_* 布局，主 agent 不碰屏幕坑 34））。
 
+### 4.4.2 Bash 门控（agent-server 层，2026-08-12 源码取证——约束 3 前置）
+
+> 背景：用户指出"大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"——大脑/小脑必须物理禁 bash，三分屏操作面只能走小脑 screen_* 点图标（用户路径）。**门控位置 = agent-server 层**（用户："门控不是在 agent-server 里面做好的吗"）——不依赖改 kimi config。
+
+**机制（源码实证，agent-core-v2）**：
+
+```
+agent_settings.acp_session_mode = "manual"（agent-server 配置——transport-openhands.ts:103 已支持传 sessionMode）
+  → kimi permissionPolicyService policy 链（:46-59）：无用户规则 → 非 yolo → Bash 不在
+    DEFAULT_APPROVE_TOOLS（default-tool-approve.ts:7-28：Read/Grep/Glob/WebSearch/Agent/Goal 系列——不含 Bash）
+    → 兜底 FallbackAsk（fallback-ask.ts:10）→ kind: 'ask'
+  → kimi 发 request_permission 给壳（agent-server）
+  → 壳 ACPAgent.request_permission 回调（acp_agent.py——当前 auto-approve）→ **acp-hook 门控**：
+    Bash → DeniedOutcome(cancelled) reject（kimi 不执行，物理拦截）；白名单（screen_* MCP 工具等）→ approve（程序化秒批）
+```
+
+**关键取证**：
+- ACP `session/new` 参数只有 `_meta`/`additionalDirectories`/`cwd`/`mcpServers`（schema types.gen.d.ts:3335）——**无 agent/工具面参数**（排除 agent 文件 disallowedTools 路线）
+- kimi manual 兜底 = ask（FallbackAsk 是 policy 链最后）——不需要配任何 kimi 规则
+- **主 agent 零影响**：主 agent 不经 agent-server，kimi 用户级 config 不动
+
+**落地**：
+1. **session_mode 传参**：brain-link `cu_run`（建小脑会话）+ e2e-mcp `e2e_spawn`（建大脑会话）补传 `sessionMode: "manual"`（transport 已支持；openhands-mcp goal/lifecycle 已有 `--mode` flag 先例）
+2. **acp-hook 注入落地**：agent-server 启动处 exec `acpHookPatchCode()` 生成的 Python monkey-patch（`ACPAgent.request_permission` 门控）——**接线死代码审查确认的孤立底座**（定义完成注入零落地）；注入点 = service-manager 的 agent-server def 包装（wrapper 脚本先 exec patch 再 runpy 起模块）或 `PYTHONSTARTUP`/sitecustomize 注入
+3. **门控规则**：`_LAYOUT_GUARD_PATTERNS` 扩展/替换为「Bash → reject + 白名单 approve」——白名单 = screen_* MCP 工具 + kimi 默认 approve 工具（Read/Grep 等本就不 ask）；`ACP_HOOK_ENABLED` 开关保留
+
+**注意（manual 模式副作用）**：manual 下所有非默认工具都 ask——白名单工具（screen_*）也走壳审批（程序化秒批，多一次 ACP 往返，延迟可接受）；kimi 默认 approve 工具（Read/Grep/WebSearch 等）不触发（policy 第 10 条命中）——正常闭环不受影响。
+
 ## 5. 主 agent 挂载（约束工具面）
 
 `.kimi-code/mcp.json`：

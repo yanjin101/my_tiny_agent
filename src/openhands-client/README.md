@@ -84,6 +84,27 @@ const decision = await policy.decide("screen_window_move", {
 
 **定位**：约束大脑（kimi ACP 子进程）的 built-in 工具（bash/read）。shell-guardrail（已归档）对 ACP 形态零效果（built-in 在子进程内执行，壳确认链拦不住）——正确的 hook 注入点 = **壳 `ACPAgent.request_permission` 回调（acp_agent.py:1410，决策端，当前 auto-approve）**。本模块把它替换为 guardrail 判定：**布局保护命中 → reject；正常 → 调原方法放行**。hook 语义 = **每次工具执行前程序化判定**（确定性规则，非主 agent/LLM 自觉，参考源 = MYPI_REF）。
 
+**ACP 消息流（实现原理——门控裁决在 agent-server 进程内，不经 ACP 传递规则）**：
+
+```
+被管会话（kimi acp 子进程）                  agent-server 进程（壳）
+  ① 想调 Bash → 内部权限门（manual → FallbackAsk）判定需审批
+  ② 发 request_permission ──ACP 消息（stdio JSON-RPC）──▶ ③ ACP client 收到
+                                                         ④ 调 ACPAgent.request_permission()
+                                                            ▲ 被 acp-hook monkey-patch 替换
+                                                            └─ 进程内直接裁决（正则匹配 tool_call）：
+                                                               Bash → DeniedOutcome(cancelled) 拒绝
+                                                               白名单 → 调原方法放行
+  ⑥ 收到拒绝，Bash 不执行 ◀──ACP 响应──────────────────── ⑤ 返回裁决结果
+```
+
+**三层拆解（关键）**：
+- **触发上报 = ACP**：kimi 权限门判定需审批 → 经 ACP 协议发 `request_permission` 消息给 agent-server（这是审批协议的天然通道，kimi 的工具上报必须走）
+- **门控裁决 = agent-server 进程内（不经过 ACP）**：`ACPAgent.request_permission` 回调被 acp-hook **运行时替换**（monkey-patch），进程内直接正则裁决——门控规则硬编码在注入的 patch 代码里，**不经协议传递、无第三个服务参与**
+- **结果回传 = ACP**：裁决结果（`DeniedOutcome(cancelled)` / 放行）作为 ACP 响应传回 kimi → kimi 执行/不执行
+
+**结论**：门控对 kimi 是**透明的、不可绕过的**（kimi 只发请求收响应，不知道门控规则存在）；门控逻辑 100% 在 agent-server 进程内（acp-hook patch 的回调），ACP 仅承担"触发上报 + 结果回传"。
+
 **机制**：
 - `guardrailDecision(toolCall, layoutPatterns?)` —— 纯函数：tool 名 + args 拼接后逐一匹配布局保护正则，命中返回 `${desc}（${id}）`（reject 理由），未命中返回 `null`（放行）；正则编译失败跳过（不抛）；大小写敏感（对齐归档——`SetWindowPos`/`MoveWindow` 是精确 API 名）
 - `LAYOUT_GUARD_PATTERNS` —— 布局保护模式 4 条（复用归档 shell-guardrail：`screen_window_move` / `screen_layout_windows` / `SetWindowPos|MoveWindow` / `brain-dashboard`）

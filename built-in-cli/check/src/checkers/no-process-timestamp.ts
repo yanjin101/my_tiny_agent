@@ -124,6 +124,9 @@ export const noProcessTimestampChecker: Checker = {
       if (isIgnoredFile(file)) continue;
       // 介绍文件硬豁免：README.md（其日期是版本/历史说明，属于"项目介绍"语义）
       if (basename(file).toLowerCase() === "readme.md") continue;
+      // 过程记忆文件硬豁免：devlog.md（模块过程记忆——决策/坑/演进记录，日期是必要信息，
+      // 四种 md 定位：agent.md/README.md/devlog.md/SKILL）
+      if (basename(file).toLowerCase() === "devlog.md") continue;
       diagnostics.push(...checkFile(file, rootDir, cfg));
     }
 

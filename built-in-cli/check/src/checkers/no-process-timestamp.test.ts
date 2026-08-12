@@ -92,6 +92,21 @@ export async function run() {
     }
   });
 
+  test("devlog.md 硬豁免（过程记忆文件——日期是必要信息，2026-08-12 四种 md 定位）", async () => {
+    const { dir, config, cleanup } = makeProject({
+      "devlog.md": "## 决策记录\n- 2026-08-12：审批链上移消费方（决策）\n",
+      "sub/devlog.md": "## 坑记录\n- 2026-08-12：acp-hook 注入零落地（坑）\n",
+      "a.ts": "// 2026-08-09 修正\n",
+    });
+    try {
+      const r = await noProcessTimestampChecker.check(dir, config);
+      assert.equal(r.diagnostics.length, 1, "仅 a.ts 报，两个 devlog 均豁免");
+      assert.ok(r.diagnostics.every((d) => !d.sourcePath.includes("devlog")));
+    } finally {
+      cleanup();
+    }
+  });
+
   test("测试文件跳过（fixture 时间戳是构造数据）", async () => {
     const { dir, config, cleanup } = makeProject({
       "a.test.ts": "const t = { updated_at: \"2026-08-08T00:00:00.000Z\" };\n",

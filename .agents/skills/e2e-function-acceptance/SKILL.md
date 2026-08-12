@@ -55,7 +55,7 @@ whenToUse: 用户要求端到端测试 / 验收功能结果 / 验证"给个 goal
 
 ### Step 2：执行（系统自主闭环）
 
-- **前置准备（pit80 同源预防，2026-08-12 兑现落点）**：`e2e_spawn` 前检查 `.mypi/openhands/e2e-mcp-brain/engine.state` 的 `execution_status`——非 `idle` → 重置为 idle（上次实验状态残留会导致 e2e_spawn 报"goal 要求状态 ∈ [idle]，当前 finished/running"；pit80：机制自证误当验收判据 + e2e-mcp 状态残留）
+- **前置准备（pit80 同源预防，已兑现落点）**：`e2e_spawn` 前检查 `.mypi/openhands/e2e-mcp-brain/engine.state` 的 `execution_status`——非 `idle` → 重置为 idle（上次实验状态残留会导致 e2e_spawn 报"goal 要求状态 ∈ [idle]，当前 finished/running"；pit80：机制自证误当验收判据 + e2e-mcp 状态残留）
 - `e2e_spawn {goal, acceptance}` → 建大脑会话给 goal（唯一动手步骤）
 - 后台 `e2e_observe` 轮询（run_in_background，不前台 sleep——坑 11/51/56）→ 等完成通知
 - `e2e_result` → 拿 final_response + errHits（机制证据，仅作参考不作验收）

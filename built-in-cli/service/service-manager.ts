@@ -135,14 +135,16 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
       // e2e-mcp 主 agent 观测工具面（plan 33：service 托管——e2e-mcp.ts 已有完整实现
       // + http 入口，接线成托管服务；spec「主 agent 只挂 e2e MCP」越权形态程序化消灭）。
       // env 注入（e2e-mcp.ts ENV.baseUrl / ENV.projectRoot / ENV.brainMcpConfig）：
-      // OH_BASE_URL 连壳（e2e_spawn 建大脑会话必需）+ OH_PROJECT_ROOT 工作目录基准 +
+      // OH_BASE_URL 连壳（e2e_spawn 建大脑会话必需——agent-server 外部引用，可 env 覆盖
+      // OH_BASE_URL 指向自定义/远程壳，默认 8000，对齐 brain-dashboard SHELL_BASE_URL 模式）+
+      // OH_PROJECT_ROOT 工作目录基准 +
       // OH_BRAIN_MCP_CONFIG（plan 34 注入——大脑会话挂 brain-link cu_* 工具面，约束 1
       // 落地；plan 33 时"不注入"的登记已过时，本轮补上）。
       key: "e2e-mcp",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
       args: [tsxCli, join(env.projectRoot, "src", "openhands-tools", "e2e-mcp.ts"), "--http", "--port", String(PORTS.e2eMcp)],
       env: {
-        OH_BASE_URL: `http://127.0.0.1:${PORTS.agentServer}`,
+        OH_BASE_URL: process.env.OH_BASE_URL ?? `http://127.0.0.1:${PORTS.agentServer}`,
         OH_PROJECT_ROOT: env.projectRoot,
         OH_BRAIN_MCP_CONFIG: JSON.stringify({
           mcpServers: {
@@ -173,13 +175,15 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
       // cu_* 工具面驱动小脑；brain-link.ts 已有 --http --port 入口 + env 读
       // OH_CEREBELLUM_MCP_CONFIG（cu_run 建小脑会话挂 screen-tools，screen_* 白名单禁 bash）。
       // env 注入（brain-link.ts ENV.baseUrl / ENV.projectRoot / ENV.cerebellumMcpConfig）：
-      // OH_BASE_URL 连壳（cu_run 建小脑会话必需）+ OH_PROJECT_ROOT 工作目录基准 +
+      // OH_BASE_URL 连壳（cu_run 建小脑会话必需——agent-server 外部引用，可 env 覆盖
+      // OH_BASE_URL 指向自定义/远程壳，默认 8000，对齐 brain-dashboard SHELL_BASE_URL 模式）+
+      // OH_PROJECT_ROOT 工作目录基准 +
       // OH_CEREBELLUM_MCP_CONFIG 指向 screen-tools（8123，screen_* 白名单，无 bash 工具）。
       key: "brain-link",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
       args: [tsxCli, join(env.projectRoot, "src", "openhands-tools", "brain-link.ts"), "--http", "--port", String(PORTS.brainLink)],
       env: {
-        OH_BASE_URL: `http://127.0.0.1:${PORTS.agentServer}`,
+        OH_BASE_URL: process.env.OH_BASE_URL ?? `http://127.0.0.1:${PORTS.agentServer}`,
         OH_PROJECT_ROOT: env.projectRoot,
         OH_CEREBELLUM_MCP_CONFIG: JSON.stringify({
           mcpServers: {

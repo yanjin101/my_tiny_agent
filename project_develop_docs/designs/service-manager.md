@@ -106,7 +106,7 @@ sequenceDiagram
 | e2e-mcp | 8126 | node tsx src/openhands-tools/e2e-mcp.ts --http --port 8126 | http 常驻 MCP（主 agent 观测通道） |
 
 - **env 注入**（对齐原项目，本阶段裁剪）：
-  - `OH_BASE_URL` = `http://127.0.0.1:8000`（e2e_spawn 连壳必需）
+  - `OH_BASE_URL` = `http://127.0.0.1:8000`（e2e_spawn 连壳必需——**默认 8000，可 env 覆盖 `OH_BASE_URL`** 指向自定义/远程壳，agent-server 是外部引用，对齐 brain-dashboard `SHELL_BASE_URL` 模式）
   - `OH_PROJECT_ROOT` = 项目根（状态/复盘落盘定位）
   - **不注入 `OH_BRAIN_MCP_CONFIG`**（本阶段——那是约束 1「大脑挂 brain-link」的事；约束 2 只保证 e2e-mcp 作为观测通道被托管。术语对齐：原项目注入 `brain-control`（旧命名），本项目统一 brain-link / cu_*）
 - **readyCheck**：POST `http://127.0.0.1:8126/mcp` ping → 200（对齐 screen-tools readyCheck 模式）
@@ -125,7 +125,7 @@ sequenceDiagram
 | brain-link | 8125 | node tsx src/openhands-tools/brain-link.ts --http --port 8125 | http 常驻 MCP（大脑 cu_* 工具面服务） |
 
 - **env 注入**（brain-link 进程读，注入小脑会话）：
-  - `OH_BASE_URL` = `http://127.0.0.1:8000`（cu_run 连壳建小脑会话必需）
+  - `OH_BASE_URL` = `http://127.0.0.1:8000`（cu_run 连壳建小脑会话必需——**默认 8000，可 env 覆盖 `OH_BASE_URL`**，同 e2e-mcp）
   - `OH_PROJECT_ROOT` = 项目根（工作目录基准）
   - `OH_CEREBELLUM_MCP_CONFIG` = `{"mcpServers":{"screen_tools":{"transport":"http","url":"http://127.0.0.1:8123/mcp"}}}`——cu_run 建小脑会话挂 screen_* 白名单（坑 2/34：小脑必须屏幕操作，禁 bash 脚本作弊）
 - **readyCheck**：POST `http://127.0.0.1:8125/mcp` ping → 200（对齐 screen-tools readyCheck 模式）

@@ -446,7 +446,22 @@ function writePidWithAgentServer(tmp: string): string {
       assert.ok(e2e.args.some((a) => a === "--http"), "--http 参数（service 形态）");
       assert.equal(e2e.args[e2e.args.indexOf("--port") + 1], "8126", "端口参数 8126");
       // env：e2e_spawn 连壳必需（e2e-mcp.ts ENV.baseUrl / ENV.projectRoot）+ 大脑会话挂 brain-link（plan 34：OH_BRAIN_MCP_CONFIG）
-      assert.equal(e2e.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 连壳（PORTS.agentServer 派生，非硬编码）");
+      // OH_BASE_URL 默认 8000（PORTS.agentServer 派生），可 env 覆盖（agent-server 外部引用——对齐 brain-dashboard SHELL_BASE_URL 模式）
+      {
+        const prevBase = process.env.OH_BASE_URL;
+        delete process.env.OH_BASE_URL; // 防宿主 env 污染默认断言
+        try {
+          const dflt = serviceDefs({ projectRoot: tmp }).find((d) => d.key === "e2e-mcp");
+          assert.equal(dflt?.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 默认连壳（PORTS.agentServer 派生）");
+          process.env.OH_BASE_URL = "http://192.168.1.100:8000";
+          const ovr = serviceDefs({ projectRoot: tmp }).find((d) => d.key === "e2e-mcp");
+          assert.equal(ovr?.env?.OH_BASE_URL, "http://192.168.1.100:8000", "OH_BASE_URL 可 env 覆盖（自定义/远程壳）");
+        } finally {
+          if (prevBase === undefined) delete process.env.OH_BASE_URL;
+          else process.env.OH_BASE_URL = prevBase;
+        }
+      }
+      assert.equal(e2e.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 默认连壳（PORTS.agentServer 派生，非硬编码）");
       assert.equal(e2e.env?.OH_PROJECT_ROOT, tmp, "OH_PROJECT_ROOT = projectRoot");
       assert.ok(typeof e2e.env?.OH_BRAIN_MCP_CONFIG === "string", "OH_BRAIN_MCP_CONFIG 注入（plan 34：大脑会话挂 brain-link cu_* 工具面，约束 1 落地）");
       const brainCfg = JSON.parse(e2e.env!.OH_BRAIN_MCP_CONFIG!);
@@ -490,7 +505,22 @@ function writePidWithAgentServer(tmp: string): string {
       assert.ok(bl.args.some((a) => a === "--http"), "--http 参数（service 形态）");
       assert.equal(bl.args[bl.args.indexOf("--port") + 1], "8125", "端口参数 8125");
       // env：cu_run 连壳必需（brain-link.ts ENV.baseUrl / ENV.projectRoot）+ 小脑会话挂 screen-tools（screen_* 白名单，无 bash——约束 1 禁作弊）
-      assert.equal(bl.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 连壳（PORTS.agentServer 派生，非硬编码）");
+      // OH_BASE_URL 默认 8000，可 env 覆盖（agent-server 外部引用，同 e2e-mcp）
+      {
+        const prevBase = process.env.OH_BASE_URL;
+        delete process.env.OH_BASE_URL; // 防宿主 env 污染默认断言
+        try {
+          const dflt = serviceDefs({ projectRoot: tmp }).find((d) => d.key === "brain-link");
+          assert.equal(dflt?.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 默认连壳（PORTS.agentServer 派生）");
+          process.env.OH_BASE_URL = "http://10.0.0.5:8000";
+          const ovr = serviceDefs({ projectRoot: tmp }).find((d) => d.key === "brain-link");
+          assert.equal(ovr?.env?.OH_BASE_URL, "http://10.0.0.5:8000", "OH_BASE_URL 可 env 覆盖（自定义/远程壳）");
+        } finally {
+          if (prevBase === undefined) delete process.env.OH_BASE_URL;
+          else process.env.OH_BASE_URL = prevBase;
+        }
+      }
+      assert.equal(bl.env?.OH_BASE_URL, "http://127.0.0.1:8000", "OH_BASE_URL 默认连壳（PORTS.agentServer 派生，非硬编码）");
       assert.equal(bl.env?.OH_PROJECT_ROOT, tmp, "OH_PROJECT_ROOT = projectRoot");
       assert.ok(typeof bl.env?.OH_CEREBELLUM_MCP_CONFIG === "string", "OH_CEREBELLUM_MCP_CONFIG 注入（plan 34：小脑会话挂 screen-tools 8123）");
       const cbmCfg = JSON.parse(bl.env!.OH_CEREBELLUM_MCP_CONFIG!);

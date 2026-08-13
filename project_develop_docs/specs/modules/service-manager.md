@@ -56,6 +56,7 @@
 | 服务范围 | B1：先管 screen-tools + agent-server；serve/brain/e2e 预留 | 用户选 B1（先管有真实消费方的）——不做无消费方的服务定义 | §功能范围 |
 | 进程管控 | 程序强制（service start/stop/status + taskkill 进程树），不靠 agent 自觉 | AGENTS.md 确定性工程×Agent 混合驱动：进程生命周期 = 确定性工程 | §约束 |
 | 空闲回收（2026-08-11 用户拍板） | **watchdog 常驻进程**：`service start` 附带拉起独立 watchdog 子进程，轮询 agent-server `/server_info` 的 `idle_time` → 超时自动 stop agent-server | 用户拍板三选：① **watchdog 常驻**（对齐官方 runtime-api 轮询 idle_time 杀 pod 模式——取证 openhands-sdk `server_details_router.py:117` idle_time = now - last_event_time，轮询自身不刷新空闲钟）；② **仅回收 agent-server**（screen-tools/openhands-mcp/brain-dashboard 常驻，复用价值实测 40 倍差）；③ **默认阈值 10min**（可配 env，官方 runtime-api 惯例 20min 的一半） | §功能范围（新增 watchdog）+ designs/service-manager.md |
+| 级联回收（2026-08-13 用户拍板，plan 39） | watchdog 回收 agent-server 时**级联回收所有依赖壳的服务**（e2e-mcp 8126 / brain-link 8125 / openhands-mcp 8130）——taskkill + 移除 pid 条目；brain-dashboard 8124 保留（静态页托管，壳回来自动恢复转发） | 用户质疑"service 关了 e2e-mcp 还常驻 = 生命周期不规范"（依赖壳的工具面壳回收后挂着不可用）→ 拍板随壳级联回收；范围拍板=所有依赖壳的服务（生命周期与依赖一致） | §功能范围 + designs/service-manager.md §空闲回收 |
 
 ## 测试接缝（Seam）
 

@@ -91,10 +91,11 @@ export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 
 【闭环协议（引用——按既有闭环协议执行，不重复展开）】
 - 本 goal 闭环流程 = 通用大脑闭环协议：start（收集任务前置知识 + 读坑记录/审计 + 读 workflow
   版本块确认版本）→ observe（cu_get_events 长轮询）→ conclude（以壳事件为准）→ review
-  （cu_review 复盘沉淀）→ iterate（修订 workflow 版本递增）→ 达成验收或确证无法达成才停
+  （cu_save_* 复盘三写点：cu_save_pitfall 坑记录 / cu_save_audit 复盘审计 / cu_save_workflow
+  修订，goalKey = 本 goal 主题）→ iterate（修订 workflow 版本递增）→ 达成验收或确证无法达成才停
 - 纪律对齐：禁 sleep 阻塞轮询（用 cu_get_events）、介入用 cu_abort + cu_run（带修订指令）、
   判状态以壳为准、防假阴性靠感知质量（小脑侧）
-- 收尾：目标达成 → cu_review 复盘 + 结论 JSON（errHits 非空）；被叫停（e2e_intervene
+- 收尾：目标达成 → cu_save_* 复盘 + 结论 JSON（errHits 非空）；被叫停（e2e_intervene
   stop_goal 注入「停止收尾」指令）→ **先停小脑**（cu_abort/cu_cleanup 停小脑，running 可中断，
   确认小脑 paused）→ 复盘 → finish
 `;

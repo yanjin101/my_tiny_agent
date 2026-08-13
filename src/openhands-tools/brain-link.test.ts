@@ -2,8 +2,8 @@
 // 测试：brain-link MCP server（协议分发 + 工具面 + target 路由）
 // 覆盖（plan 验收标准）：
 //   1 MCP 协议：initialize / tools/list / tools/call / ping
-//   2 工具面：cu_*（cerebellum）+ cu_review（复盘）全套暴露（无 brain_*——监督入口统一 e2e）
-//   3 cu_review 写白名单（goalMemoryRoot 注入临时目录）+ ../ 越界拒绝
+//   2 工具面：cu_*（cerebellum）全套暴露（无 brain_*——监督入口统一 e2e；无 cu_review——
+//     大脑文件写改 cu_save_* 独立 stdio MCP（brain-save-mcp.test.ts），复盘方法论封装为 review skill，plan 40）
 // 真实壳集成（REST/WS）不在单测覆盖——由 e2e 阶段验证。
 // 移植自参考源 openhand_service/tools/ 下原测试（参考源 = MYPI_REF），
 //   测试执行改串行（{name, fn} 注册 + 末尾逐测试 await——沿用 computer-use 修复判定，防全局状态竞态）。
@@ -68,7 +68,7 @@ export async function run() {
     server.close();
   });
 
-  test("tools/list 暴露 cu_* + cu_review 全套（无 brain_*）", async () => {
+  test("tools/list 暴露 cu_* 全套（无 brain_*，无 cu_review）", async () => {
     const io = new PairIO();
     const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 1000 });
     io.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
@@ -78,7 +78,6 @@ export async function run() {
     for (const expected of [
       "cu_run", "cu_abort", "cu_resume", "cu_pause", "cu_interrupt",
       "cu_confirm", "cu_finish", "cu_cleanup", "cu_status", "cu_get_events",
-      "cu_review",
     ]) {
       assert.ok(names.includes(expected), `缺少工具 ${expected}`);
     }
@@ -86,6 +85,8 @@ export async function run() {
     for (const gone of ["brain_spawn", "brain_observe", "brain_intervene", "brain_get_events"]) {
       assert.ok(!names.includes(gone), `不应再暴露 ${gone}`);
     }
+    // cu_review 已移除（plan 40 收尾：大脑文件写 → cu_save_* 独立 stdio MCP，复盘 → review skill）
+    assert.ok(!names.includes("cu_review"), "cu_review 应已从 brain-link 移除");
     server.close();
   });
 
@@ -105,41 +106,6 @@ export async function run() {
     const resp = await io.waitResponse((l) => l.includes('"isError":true'));
     const parsed = JSON.parse(resp);
     assert.ok(String(parsed.result.content[0].text).includes("unknown tool"));
-    server.close();
-  });
-
-  test("cu_review 写文件（复盘沉淀工具面，白名单内）", async () => {
-    const io = new PairIO();
-    const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
-    const dir = mkdtempSync(join(tmpdir(), "brain-link-review-"));
-    const target = join(dir, "audit.md");
-    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 2000, goalMemoryRoot: dir });
-    io.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "cu_review", arguments: { path: target, content: "# 复盘\n- 结论 ok" } } });
-    const resp = await io.waitResponse((l) => l.includes('"id":5'));
-    const parsed = JSON.parse(resp);
-    assert.equal(parsed.result.content[0].text.includes("ok"), true);
-    assert.equal(readFileSync(target, "utf-8"), "# 复盘\n- 结论 ok");
-    rmSync(dir, { recursive: true, force: true });
-    server.close();
-  });
-
-  test("cu_review 越界路径（白名单外）→ 拒绝", async () => {
-    const io = new PairIO();
-    const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
-    const dir = mkdtempSync(join(tmpdir(), "brain-link-review-"));
-    const outside = join(dir, "..", "escape.md"); // ../ 逃逸
-    const server = startBrainLinkServer({ input: io.input, output: io.output, toolTimeoutMs: 2000, goalMemoryRoot: join(dir, "goal_memory") });
-    io.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "cu_review", arguments: { path: outside, content: "x" } } });
-    const resp = await io.waitResponse((l) => l.includes('"id":5'));
-    const parsed = JSON.parse(resp);
-    assert.ok(parsed.result.isError === true, "越界应 isError");
-    assert.ok(String(parsed.result.content[0].text).includes("goal_memory 白名单"), "错误消息含白名单提示");
-    assert.equal(existsSync(outside), false, "越界文件不应被写");
-    rmSync(dir, { recursive: true, force: true });
     server.close();
   });
 

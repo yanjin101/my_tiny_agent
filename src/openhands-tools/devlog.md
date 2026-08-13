@@ -14,7 +14,7 @@
 - **SKILL.md 模板内联**：闭环指令模板 GOAL_INSTRUCTION_TEMPLATE 常量内联（参考源读 computer-use 外部资产，本项目无）——不读外部资产，测试断言"闭环流程"。
 - **screen 链路裁剪 13 文件**：dispatch/digest/layout/screen-bridge/throttle 零 import（computer-use 链路核心，依赖未移植外设）。
 - **硬编码路径全 env 注入**：OH_BASE_URL/OH_PROJECT_ROOT/OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR——no-user-path。
-- **cu_review 写路径白名单**：resolve 校验防 `../` 逃逸（path 必须落在 goalMemoryRoot 内）。
+- **cu_review 移除（plan 40 收尾）**：brain-link 通用 path 写入口（resolve 白名单防 `../` 逃逸）已删除——复盘能力提升为方法论 skill（`.agents/skills/review/SKILL.md`），大脑文件写唯一通道 = cu_save_* 三命令（命令内写死路径，零逃逸面）。
 
 ## 坑记录
 
@@ -23,6 +23,9 @@
 - **坑 66：用户叫停未停彻底**（stop_goal 只停 goal 层）：goal 层 paused 后大脑 agent loop 可能继续、小脑独立会话无人停——e2e_intervene 叫停要覆盖壳多层会话（abort 不针对 goal 循环终止语义）。
 
 ## 演进里程碑
+
+- **2026-08-13（plan 40 收尾）**：cu_review 从 brain-link 移除（工具面 11→10）——复盘方法论封装为 review skill（`.agents/skills/review/`），大脑文件写唯一通道 = cu_save_* 独立 stdio MCP（brain-save-mcp）
+- **2026-08-13（plan 40）**：新增 brain-save-mcp（cu_save_workflow/pitfall/audit 三命令，独立 stdio MCP——命令内写死路径，wrap-before-exposing；不进 brain-link，职责域分离）
 
 - **2026-08-12（plan 34）**：brain-link service 托管（8125）+ env 注入 OH_BRAIN_MCP_CONFIG（大脑挂 cu_*）/ OH_CEREBELLUM_MCP_CONFIG（小脑挂 screen_* 白名单）——双会话 MCP 接线闭合（审查 agent-118/119 处置）
 - **2026-08-12（plan 33）**：e2e-mcp service 托管（8126）+ 项目级 mcp.json 挂载主 agent（约束 2 落地；审查 agent-115/116 处置）

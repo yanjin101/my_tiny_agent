@@ -18,7 +18,8 @@
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）
 
-- 新增 **cu_\* 工具** → `brain-link.ts` TOOLS 数组 + `call()`/`callCerebellum()` case 分发（11 工具固定；手写 stdio JSON-RPC 2024-11-05）
+- 新增 **cu_\* 工具** → `brain-link.ts` TOOLS 数组 + `call()`/`callCerebellum()` case 分发（10 工具固定；手写 stdio JSON-RPC 2024-11-05）——**注意：cu_save_\* 复盘写点例外，不进 brain-link**（职责域分离，见下）
+- 新增 **cu_save_\* 复盘写点工具** → `brain-save-mcp.ts`（独立 stdio MCP，plan 40：cu_save_workflow/cu_save_pitfall/cu_save_audit——命令内写死目标路径，大脑不传 path 零逃逸；官方 SDK McpServer + StdioServerTransport；随大脑会话 spawn，不进 brain-link——brain-link = 控制小脑跨会话，cu_save = 写自己 workspace 文件本地操作）
 - 新增 **e2e_\* 工具** → `e2e-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（官方 SDK McpServer；goals 端点薄封装）；**stop_goal = 命令链**（goal stop + 注入「停止收尾」指令 → 大脑自主停小脑 + 收尾 → 状态核对大脑+小脑全 paused/finished 才返回 ok，`StopGoalCascadeResult{action, brain, cerebellum, ok}`）
 - 新增 **computer_use 类 goal 注入** → `computer-use-user-interact.ts`（COMPUTER_USE_USER_INTERACT_TEMPLATE 注入模板 + buildComputerUseGoalInstruction 占位符替换 + buildThreeScreenWorkflow 搭屏 workflow + resolveThreeScreenNorm 归一化解析；e2e_spawn 按 goal 含 computer_use 正则分流注入，非 computer_use 回退通用模板）
 - 新增 **传输/共享层** → `http-mcp.ts` startHttpMcpServer（streamable-http；jsonSchemaToZodShape 参数透传）
@@ -31,12 +32,12 @@
 
 1. e2e-mcp 客户端状态必须 per-session keyed Map（keyed by session_id）——禁止模块级 `let brainClient` 反模式；setClientFactory 注入时清 Map（测试隔离）
 2. cu_run 必须读 workflow 文件注入 instruction（坑 59——不靠小脑自觉读文件；传全文内容会读文件失败）
-3. cu_review 写路径必须 resolve 白名单校验防 `../` 逃逸（path 必须落在 goalMemoryRoot 内）
+3. 复盘沉淀（review skill，`.agents/skills/review/SKILL.md`）——cu_review 已移除（plan 40 收尾）：大脑文件写唯一通道 = cu_save_* 三命令（命令内写死路径，不暴露 path 参数）
 4. 本模块无 resetTaskState 调用（03 删角色级固定会话；run 内部处理，勿补）
 5. 路径全 env 注入（OH_BASE_URL/OH_PROJECT_ROOT/OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR）——不硬编码盘符
 6. 闭环指令模板内联 GOAL_INSTRUCTION_TEMPLATE 常量（不读外部资产；测试断言"闭环流程"）
 7. cu_run 注入 header 泛化——无 screen 工具限定（computer-use 未注册，小脑通用被管会话）
-8. 错误码 `ERR_OPENHANDS_TOOLS_*` 前缀（UNKNOWN_TOOL / REVIEW_PATH）
+8. 错误码 `ERR_OPENHANDS_TOOLS_*` 前缀（UNKNOWN_TOOL / SAVE_GOALKEY / SAVE_CONTENT / SAVE_UNKNOWN_TOOL——brain-save 三命令）
 9. tools/call 抛错 → isError + 消息返回（不崩溃，协议边界）
 10. http-mcp 每请求新建 McpServer 实例（connect 只能连一次）；http 长驻 brain-link 必须单例（cu_get_events 长轮询跨请求共享事件缓冲）
 11. 只 import `src/openhands-client/index.ts` 门面（门面不反向 import——ESM 环消除）

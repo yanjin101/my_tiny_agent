@@ -24,8 +24,6 @@ export interface BrainLinkServerOptions {
   output: Writable;
   /** 单工具调用超时（默认 30s，长轮询除外） */
   toolTimeoutMs?: number;
-  /** cu_review 白名单根（resolve 防 ../ 逃逸；测试注入临时目录） */
-  goalMemoryRoot?: string;
 }
 
 /** e2e-mcp：客户端工厂（测试注入 mock；null = 用默认 createOpenHandsClient） */
@@ -39,7 +37,7 @@ export const ENV = {
   projectRoot: process.env.OH_PROJECT_ROOT ?? process.cwd(),
   /** 状态/Fact 落盘目录（默认 <projectRoot>/.mypi/openhands——本项目约定，弃参考源 mcp_service 布局） */
   stateDir: process.env.OH_STATE_DIR ?? joinDefault(process.env.OH_PROJECT_ROOT ?? process.cwd(), ".mypi", "openhands"),
-  /** cu_review 复盘根（默认 <projectRoot>/.mypi/goal_memory——env 覆盖） */
+  /** 复盘写点根（默认 <projectRoot>/.mypi/goal_memory——brain-save/cu_save_* 用，env 覆盖） */
   goalMemoryRoot: process.env.GOAL_MEMORY_ROOT ?? joinDefault(process.env.OH_PROJECT_ROOT ?? process.cwd(), ".mypi", "goal_memory"),
   /** e2e_result 复盘确认 audits 目录（默认 <goalMemoryRoot>/audits——env 覆盖） */
   auditsDir: process.env.AUDITS_DIR ?? joinDefault(process.env.OH_PROJECT_ROOT ?? process.cwd(), ".mypi", "goal_memory", "audits"),

@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 
 import type { ServiceIo } from "./types.ts";
 import { startBrainDashboardServer } from "./brain-dashboard-server.ts";
-import { createWatchdog, parsePositiveNumber, watchdogTick } from "./idle-watchdog.ts";
+import { CASCADE_WITH_AGENT_SERVER, createWatchdog, parsePositiveNumber, watchdogTick } from "./idle-watchdog.ts";
 import { createServiceManager, killOrphans, pidDescendsFrom, portListenPids, PORTS, ROOT, serviceDefs } from "./service-manager.ts";
 
 /** mock io：未覆盖的副作用一律抛错（防静默绕过），测试显式注入需要的部分 */
@@ -235,6 +235,58 @@ export async function run() {
     }
   });
 
+  test("serviceStart：级联回收后（plan 39——agent-server + e2e-mcp/brain-link/openhands-mcp 条目全移除）→ 增量补拉全部 4 项", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const calls: string[] = [];
+      let netConnCalls = 0;
+      const io = makeIo({
+        execSync: (cmd) => {
+          calls.push(cmd);
+          if (cmd.includes("Get-Process")) {
+            // 存活：screen-tools/brain-dashboard；死：idle-watchdog（回收后 watchdog 已退出）
+            const m = cmd.match(/Process -Id (\d+)/);
+            const pid = Number(m?.[1]);
+            return pid === 7777 ? "0\r\n" : "1\r\n";
+          }
+          if (cmd.includes("Get-NetTCPConnection")) {
+            netConnCalls++;
+            // 预检轮：4 个补拉项端口预检全部空闲；PID 校验轮：返回监听 PID（每次都是 8888 则全过）
+            return netConnCalls <= 4 ? "" : "8888\r\n";
+          }
+          if (cmd.includes("Start-Process")) return "8888\r\n";
+          if (cmd.includes("ParentProcessId")) return "9999\r\n";
+          return "";
+        },
+        fetch: async () => new Response("", { status: 200 }),
+      });
+      const mgr = createServiceManager({ projectRoot: tmp, agentServerPy: "python", agentServerCwd: tmp }, io);
+      // 场景（级联回收后）：依赖壳的 4 项（agent-server + e2e-mcp + brain-link + openhands-mcp）条目已移除，
+      // 仅保留 screen-tools/brain-dashboard（不依赖壳，静态页保留）+ idle-watchdog 死条目
+      mgr.writePidFile({
+        started_at: "2026-08-13T00:00:00.000Z",
+        procs: {
+          "screen-tools": { pid: 12345, port: 8123 },
+          "brain-dashboard": { pid: 12347, port: 8124 },
+          "idle-watchdog": { pid: 7777 },
+        },
+      });
+      const r = await mgr.serviceStart();
+      assert.equal(r.status, "ok");
+      assert.equal(r.mode, "incremental", "部分存活 → 增量模式");
+      assert.deepEqual(r.procs, ["openhands-mcp", "e2e-mcp", "brain-link", "agent-server", "idle-watchdog"], "级联回收后补拉全部依赖壳服务 + 壳 + watchdog（serviceDefs 定义序）");
+      const pf = mgr.readPidFile();
+      assert.equal(pf?.procs["screen-tools"]?.pid, 12345, "screen-tools 条目保留（存活不动）");
+      assert.equal(pf?.procs["brain-dashboard"]?.pid, 12347, "brain-dashboard 条目保留（存活不动）");
+      assert.equal(pf?.procs["agent-server"]?.pid, 8888, "补拉 agent-server");
+      assert.equal(pf?.procs["e2e-mcp"]?.pid, 8888, "补拉 e2e-mcp（随壳同生共死）");
+      assert.equal(pf?.procs["brain-link"]?.pid, 8888, "补拉 brain-link");
+      assert.equal(pf?.procs["openhands-mcp"]?.pid, 8888, "补拉 openhands-mcp");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("serviceStart：stale pid 文件（进程已死）→ 清理后重拉，不报 RUNNING", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
@@ -351,11 +403,11 @@ export async function run() {
       assert.ok(wrapper.includes("exec(compile(_f.read(), _patch_file, \"exec\"))"), "wrapper exec patch");
       assert.ok(wrapper.includes("APPROVAL_GATE_PATCH_FILE"), "wrapper 读 env patch 路径");
       const patch = readFileSync(patchPath, "utf-8");
-      assert.ok(patch.includes("bash-sandbox"), "patch 含 Bash 沙箱门控规则（plan 38——workspace 内文件读写放行）");
-      assert.ok(patch.includes("def _bash_sandbox_decide"), "patch 含沙箱判定函数（TS 生成内嵌）");
+      assert.ok(patch.includes("Bash 被拒绝（大脑文件读写用 cu_save_* 工具面，plan 40）"), "patch 含 Bash 全拒文案（plan 38 沙箱废弃，plan 40 工具面承接）");
+      assert.ok(!patch.includes("_bash_sandbox_decide(cmd, _WORKSPACE_ROOT)"), "patch 不再沙箱判定（沙箱机制废弃）");
       assert.ok(patch.includes(tmp.replace(/\\/g, "\\\\")), "patch 内嵌 workspaceRoot = projectRoot（pyStr 转义）");
       assert.ok(patch.includes('"screen_"'), "patch 含白名单前缀");
-      assert.ok(patch.includes("SelectedOutcome(outcome=\"selected\")"), "patch 含 approve 响应");
+      assert.ok(patch.includes("AllowedOutcome(outcome=\"selected\", option_id=option_id)"), "patch 含 approve 响应（AllowedOutcome + option_id）");
       // 门控规则 = 单一事实源（approvalGatePatchCode 生成，非 service 内嵌复制）
       assert.ok(patch.includes("由 my_tiny_agent src/openhands-client/approval-gate.ts 生成"), "patch 来自 approval-gate.ts（单一事实源）");
       // pit 78 预防：agent-server 配置 → openhands-mcp 注入 OPENHANDS_BASE_URL（连真实壳，防 InMemory 假会话）
@@ -399,6 +451,28 @@ function writePidWithAgentServer(tmp: string): string {
     JSON.stringify({
       started_at: "2026-08-11T00:00:00.000Z",
       procs: { "agent-server": { pid: 4242, port: 8000 }, "screen-tools": { pid: 123, port: 8123 } },
+    }),
+    "utf-8",
+  );
+  return pidFile;
+}
+
+/** 生成带 agent-server + 级联服务 + brain-dashboard + screen-tools 的 pid 文件（级联回收单测夹具，plan 39） */
+function writePidWithCascade(tmp: string): string {
+  const pidFile = join(tmp, ".mypi", "service", "service.pid.json");
+  mkdirSync(dirname(pidFile), { recursive: true });
+  writeFileSync(
+    pidFile,
+    JSON.stringify({
+      started_at: "2026-08-13T00:00:00.000Z",
+      procs: {
+        "agent-server": { pid: 4242, port: 8000 },
+        "e2e-mcp": { pid: 4243, port: 8126 },
+        "brain-link": { pid: 4244, port: 8125 },
+        "openhands-mcp": { pid: 4245, port: 8130 },
+        "brain-dashboard": { pid: 4246, port: 8124 },
+        "screen-tools": { pid: 123, port: 8123 },
+      },
     }),
     "utf-8",
   );
@@ -512,6 +586,15 @@ function writePidWithAgentServer(tmp: string): string {
         String(brainCfg.mcpServers.brain_link.url).includes(`:${PORTS.brainLink}/mcp`),
         `brain_link url 指向 brain-link ${PORTS.brainLink}（实测 ${brainCfg.mcpServers.brain_link.url}）`,
       );
+      // plan 40：cu_save stdio 条目（大脑写自己 workspace 文件工具面——独立 stdio MCP，随会话 spawn）
+      assert.ok(brainCfg.mcpServers?.cu_save, "OH_BRAIN_MCP_CONFIG 含 cu_save mcp server（plan 40）");
+      assert.ok(
+        String(brainCfg.mcpServers.cu_save.args?.[0] ?? "").includes("tsx") &&
+          String(brainCfg.mcpServers.cu_save.args ?? "").includes("brain-save-mcp.ts"),
+        `cu_save args 指向 brain-save-mcp.ts（实测 ${JSON.stringify(brainCfg.mcpServers.cu_save.args)}）`,
+      );
+      assert.equal(brainCfg.mcpServers.cu_save.cwd, tmp, "cu_save cwd = projectRoot");
+      assert.equal(brainCfg.mcpServers.cu_save.env?.OH_PROJECT_ROOT, tmp, "cu_save env OH_PROJECT_ROOT = projectRoot（双保险）");
       // 双 env 互斥（对抗式审查 🟡-3）：e2e-mcp 只注入 OH_BRAIN_MCP_CONFIG（大脑会话挂 brain-link），
       // 不注入 OH_CEREBELLUM_MCP_CONFIG（小脑 env 归 brain-link 进程）——防双注入混淆
       assert.equal(e2e.env?.OH_CEREBELLUM_MCP_CONFIG, undefined, "e2e-mcp 不注入 OH_CEREBELLUM_MCP_CONFIG（双 env 互斥）");
@@ -787,6 +870,146 @@ function writePidWithAgentServer(tmp: string): string {
         io: { fetch: async () => { throw new Error("ECONNREFUSED"); }, execSync: () => "" },
       });
       assert.equal(r.action, "exit", "条目不在 → watchdog 使命结束退出");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  // ---- 6e-2 级联回收（plan 39：agent-server 回收时级联回收依赖壳的工具面服务）----
+  test("CASCADE_WITH_AGENT_SERVER：级联清单 = e2e-mcp/brain-link/openhands-mcp（依赖壳），brain-dashboard/screen-tools 不在", () => {
+    const list = CASCADE_WITH_AGENT_SERVER as readonly string[];
+    assert.deepEqual([...CASCADE_WITH_AGENT_SERVER], ["e2e-mcp", "brain-link", "openhands-mcp"], "依赖壳的工具面服务");
+    assert.ok(!list.includes("brain-dashboard"), "brain-dashboard 保留（静态页自包含托管，壳回来自动恢复转发）");
+    assert.ok(!list.includes("screen-tools"), "screen-tools 不依赖壳（本地 screen-mcp 引擎）");
+  });
+
+  test("watchdogTick：idle_time 超阈值 → 级联回收 e2e-mcp/brain-link/openhands-mcp（taskkill + 条目移除），brain-dashboard/screen-tools 条目保留", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithCascade(tmp);
+      const kills: string[] = [];
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => { kills.push(cmd); return ""; },
+        },
+      });
+      assert.equal(r.action, "recycled");
+      if (r.action === "recycled") {
+        assert.equal(r.pid, 4242, "回收的是 agent-server PID");
+        assert.deepEqual(r.cascade, ["e2e-mcp", "brain-link", "openhands-mcp"], "级联回收成功清单");
+        assert.deepEqual(r.cascadeFailed, [], "无失败");
+      }
+      // taskkill 调用：agent-server + 3 个级联服务（screen-tools/brain-dashboard 不杀）
+      assert.deepEqual(kills, [
+        "taskkill /F /T /PID 4242",
+        "taskkill /F /T /PID 4243",
+        "taskkill /F /T /PID 4244",
+        "taskkill /F /T /PID 4245",
+      ], "taskkill 整树杀 agent-server + 3 个级联服务");
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid: number }> };
+      assert.equal(after.procs["agent-server"], undefined, "agent-server 条目已移除（下次 start 重拉）");
+      assert.equal(after.procs["e2e-mcp"], undefined, "e2e-mcp 条目已移除（随壳补拉）");
+      assert.equal(after.procs["brain-link"], undefined, "brain-link 条目已移除");
+      assert.equal(after.procs["openhands-mcp"], undefined, "openhands-mcp 条目已移除");
+      assert.equal(after.procs["brain-dashboard"].pid, 4246, "brain-dashboard 条目保留（静态页，壳回来自动恢复转发）");
+      assert.equal(after.procs["screen-tools"].pid, 123, "screen-tools 条目保留（不依赖壳）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：级联服务 taskkill 失败但进程存活（Get-Process '1'）→ 保留条目 + cascadeFailed，agent-server 仍回收", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithCascade(tmp);
+      const calls: string[] = [];
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => {
+            calls.push(cmd);
+            // e2e-mcp（4243）taskkill 失败 → Get-Process 确认存活 '1'
+            if (cmd.includes("/PID 4243") && cmd.includes("taskkill")) throw new Error("taskkill 失败（e2e-mcp 被锁）");
+            if (cmd.includes("4243") && cmd.includes("Get-Process")) return "1\r\n";
+            return "";
+          },
+        },
+      });
+      assert.equal(r.action, "recycled", "agent-server 仍回收（级联失败不阻塞主回收）");
+      if (r.action === "recycled") {
+        assert.deepEqual(r.cascade, ["brain-link", "openhands-mcp"], "成功的级联服务");
+        assert.deepEqual(r.cascadeFailed, ["e2e-mcp"], "失败且存活的级联服务");
+      }
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid: number }> };
+      assert.equal(after.procs["e2e-mcp"].pid, 4243, "e2e-mcp 条目保留（进程仍存活——下次 service stop/start 处理）");
+      assert.equal(after.procs["brain-link"], undefined, "brain-link 条目移除（成功回收）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：级联服务 taskkill 失败但进程已死（Get-Process '0'）→ 移除条目 + 计入 cascade", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithCascade(tmp);
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => {
+            // openhands-mcp（4245）taskkill 失败 → Get-Process 确认已死 '0'
+            if (cmd.includes("/PID 4245") && cmd.includes("taskkill")) throw new Error("taskkill 失败（进程已不存在）");
+            if (cmd.includes("4245") && cmd.includes("Get-Process")) return "0\r\n";
+            return "";
+          },
+        },
+      });
+      assert.equal(r.action, "recycled");
+      if (r.action === "recycled") {
+        assert.deepEqual(r.cascade, ["e2e-mcp", "brain-link", "openhands-mcp"], "进程确认已死 → 仍计入成功回收");
+        assert.deepEqual(r.cascadeFailed, [], "无失败");
+      }
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid: number }> };
+      assert.equal(after.procs["openhands-mcp"], undefined, "openhands-mcp 条目移除（进程确认已死）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("watchdogTick：级联 taskkill 失败且 Get-Process 确认也抛错 → 保守保留条目 + cascadeFailed（默认存活判定）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "wd-test-"));
+    try {
+      const pidFile = writePidWithCascade(tmp);
+      const r = await watchdogTick({
+        shellApiBase: "http://127.0.0.1:8000",
+        timeoutSeconds: 600,
+        pidFilePath: pidFile,
+        io: {
+          fetch: async () => new Response(JSON.stringify({ idle_time: 700 }), { status: 200 }),
+          execSync: (cmd) => {
+            // brain-link（4244）taskkill 失败 + Get-Process 确认也抛错（确认失败 → 保守视为存活）
+            if (cmd.includes("/PID 4244") && cmd.includes("taskkill")) throw new Error("taskkill 失败");
+            if (cmd.includes("4244") && cmd.includes("Get-Process")) throw new Error("确认也失败");
+            return "";
+          },
+        },
+      });
+      assert.equal(r.action, "recycled", "agent-server 仍回收（确认失败不阻塞主回收）");
+      if (r.action === "recycled") {
+        assert.deepEqual(r.cascadeFailed, ["brain-link"], "确认失败 → 保守进 cascadeFailed");
+        assert.ok(!r.cascade?.includes("brain-link"), "brain-link 不计入成功回收");
+      }
+      const after = JSON.parse(readFileSync(pidFile, "utf-8")) as { procs: Record<string, { pid: number }> };
+      assert.equal(after.procs["brain-link"].pid, 4244, "brain-link 条目保留（保守：进程视为存活）");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

@@ -23,18 +23,18 @@ tools:
 - **cu_run header 泛化**：无 screen 工具限定（computer-use 未注册，小脑通用被管会话）
 - **门面单向**：只 import src/openhands-client/index.ts（门面）；门面无反向 import
 - **零新依赖**：@modelcontextprotocol/sdk + zod 已装；package.json 不新增
-- **错误码**：ERR_OPENHANDS_TOOLS_* 前缀（unknown tool / cu_review 越界）
+- **错误码**：ERR_OPENHANDS_TOOLS_* 前缀（unknown tool / SAVE_GOALKEY / SAVE_CONTENT / SAVE_UNKNOWN_TOOL——brain-save 三命令）
 
 ## 审查清单（对照 spec 决策表）
 
 1. **MCP 协议边界**：brain-link 手写 stdio（initialize/tools/list/tools/call/ping + 通知无响应 + method not found）；e2e-mcp SDK（tool() 旧签名 + jsonSchemaToZodShape——raw shape 参数透传）
-2. **工具面完整性**：cu_* 11 全在（无 brain_*——监督统一 e2e）；e2e_* 4 全在（无 cu_/screen_ 外露）
-3. **cu_review 白名单**：resolve 防 ../ 逃逸，path 必须在 goalMemoryRoot 内（默认 ENV.goalMemoryRoot，测试注入临时目录）
+2. **工具面完整性**：cu_* 10 全在（无 brain_*——监督统一 e2e；**无 cu_review**——plan 40 移除：复盘走 review skill + cu_save_* 独立 stdio MCP）；e2e_* 4 全在（无 cu_/screen_ 外露）
+3. **cu_save_* 命令白名单**（brain-save-mcp，plan 40）：命令内写死路径（{goalMemoryRoot}/{goalKey}/workflow-{v}.md / pitfalls.md / audits/postmortem-{日期}-{goalKey}.md）——无 path 参数；goalKey 仅路由 key（含分隔符/../绝对路径拒绝）；resolve 拼接防逃逸
 4. **per-session 状态**：e2e-mcp 无模块级 `let brainClient`；Map keyed by session_id；setClientFactory 清 Map；无状态泄漏（Map 无人清理？——observe/intervene/result 复用最近，spawn 覆盖）
 5. **env 注入**：grep 无 `mcp_service\|computer_use_goal_runtime\|盘符`（注释除外）；ENV 默认值合理（.mypi/openhands 本项目约定）
 6. **resetTaskState 无调用**：`grep -rn "resetTaskState" src/openhands-tools/` 无命中
 7. **SKILL.md 内联**：无外部文件读取（loadGoalInstruction 只用常量替换占位符）；模板含"闭环流程"
-8. **错误处理**：tools/call 抛错 → isError + 消息（不崩溃）；cu_review 越界 → isError + 白名单提示
+8. **错误处理**：tools/call 抛错 → isError + 消息（不崩溃）；cu_save_* 逃逸/非法 goalKey → isError + 错误码提示
 9. **测试**：brain-link 虚拟 stdio PairIO（零外部依赖）；e2e-mcp mock client 注入；测试串行（{name, fn} + for await，无立即入队竞态）；workDir 断言无硬编码项目名
 
 ## 已知坑（历史审查发现，勿重复报）

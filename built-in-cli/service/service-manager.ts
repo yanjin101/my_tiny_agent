@@ -200,7 +200,9 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
       // OH_BASE_URL 指向自定义/远程壳，默认 8000，对齐 brain-dashboard SHELL_BASE_URL 模式）+
       // OH_PROJECT_ROOT 工作目录基准 +
       // OH_BRAIN_MCP_CONFIG（plan 34 注入——大脑会话挂 brain-link cu_* 工具面，约束 1
-      // 落地；plan 33 时"不注入"的登记已过时，本轮补上）。
+      // 落地；plan 33 时"不注入"的登记已过时，本轮补上；plan 40 追加 cu_save stdio 条目——
+      // 大脑写自己 workspace 文件工具面，独立 stdio MCP 随会话 spawn，职责域与 brain-link
+      // 分离）。
       key: "e2e-mcp",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
       args: [tsxCli, join(env.projectRoot, "src", "openhands-tools", "e2e-mcp.ts"), "--http", "--port", String(PORTS.e2eMcp)],
@@ -212,6 +214,17 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
             brain_link: {
               transport: "http",
               url: `http://127.0.0.1:${PORTS.brainLink}/mcp`,
+            },
+            // cu_save 复盘写点工具面（plan 40）：独立 stdio MCP（command → openhands-sdk
+            // `_mcp_config_to_acp_servers` 映射 McpServerStdio，kimi acp 会话自行 spawn，
+            // 进程随会话生灭）——大脑经 cu_save_* 写复盘三写点（无 Bash + 无 path 参数，
+            // 命令内写死路径）；cwd + env 双保险（OH_PROJECT_ROOT 显式注入——GOAL_MEMORY_ROOT
+            // 默认派生自 OH_PROJECT_ROOT ?? cwd，防 cwd 被外部实现忽略导致落盘错位）。
+            cu_save: {
+              command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
+              args: [tsxCli, join(env.projectRoot, "src", "openhands-tools", "brain-save-mcp.ts")],
+              cwd: env.projectRoot,
+              env: { OH_PROJECT_ROOT: env.projectRoot },
             },
           },
         }),

@@ -70,6 +70,25 @@ sequenceDiagram
 
 **回收后**：agent-server 从 pid 文件移除 → 下次 `service start` 重新拉起（按需自动拉起涉及消费方触发，复杂度高，不做——2026-08-11 用户确认方向）。
 
+### 级联回收（2026-08-13 用户拍板，plan 39）
+
+**动机**：用户质疑"service（壳）被回收了，e2e-mcp 还常驻 = 生命周期不规范"——e2e-mcp/brain-link/openhands-mcp 都是依赖壳的工具面（e2e_spawn/cu_run/goal 建会话全走壳 API），壳被 watchdog 回收后它们挂着但全部不可用。拍板：**随壳级联回收**，范围 = 所有依赖壳的服务。
+
+**级联清单**（依赖壳的工具面服务）：
+
+| key | 端口 | 依赖壳的方式 | 回收理由 |
+|-----|------|-------------|---------|
+| e2e-mcp | 8126 | e2e_spawn/observe/events/intervene/result 连壳 | 壳回收后全不可用 |
+| brain-link | 8125 | cu_run 建小脑会话连壳 | 同上 |
+| openhands-mcp | 8130 | goal/run 走壳 API | 同上 |
+| brain-dashboard | 8124 | **保留** | 静态页自包含托管（node:http），壳不可达只影响薄转发（结构化错误），壳回来自动恢复 |
+
+**机制**（复用现有增量补拉闭环，零新状态）：
+1. watchdog 回收 agent-server 时，**级联 taskkill 清单内服务**（按 pid 文件 PID 杀整树）+ 从 pid 文件**移除对应条目**（含 agent-server 自身）
+2. 下次 `service start` 增量补拉：pid 文件缺失条目（agent-server + 级联服务）→ 全部重新拉起（serviceStart 缺失判定 `service-manager.ts:483` 已有，测试 `service.test.ts:177` 覆盖"回收后补拉"模式）——**壳与工具面同生共死闭环**
+3. 级联 taskkill 失败处理对齐 F2 语义的判定原则：Get-Process 确认——死 → 仍移除条目（计入 cascade）；活 → 保留条目 + 记 stderr + 计入 cascadeFailed（**watchdog 一次性使命：agent-server 已回收、下轮 tick 必 exit，不留重试**——条目保留使残留进程仍在 service 管理下：service status 可查 / stop 可杀 / 下次 start 存活复用或补拉）
+4. watchdog 自身生命周期不变：回收完成即退出（pid 文件记录 + stop 杀整树 + ORPHAN_PATTERNS）
+
 ## 关键机制（移植保留，坑预防不丢）
 
 1. **Start-Process 脱离父进程**（坑 51/55）：PowerShell Start-Process 启动独立进程（无 Job 继承），父进程退出子进程存活；taskkill /T 杀整树仍有效——不随父进程死而变孤儿

@@ -67,7 +67,7 @@ export interface BrainLinkServerOptions {
   input: Readable;
   output: Writable;
   toolTimeoutMs?: number;       // 默认 30s
-  goalMemoryRoot?: string;      // cu_review 白名单根（测试注入临时目录）
+  // cu_review 已移除（plan 40 收尾——复盘走 review skill + cu_save_*，不再有 goalMemoryRoot 注入）
 }
 export function startBrainLinkServer(opts: BrainLinkServerOptions): void;
 

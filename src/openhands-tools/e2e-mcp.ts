@@ -70,12 +70,14 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
 
 【上下文】
 - 小脑会话：壳（agent-server），workflow 引用 <路径>（当前 vN）
-- 你的工具面：brain-link MCP（cu_run/cu_abort/cu_status/cu_get_events 控制小脑；
-  cu_review 复盘沉淀写 goal_memory）
+- 你的工具面：brain-link MCP（cu_run/cu_abort/cu_status/cu_get_events 控制小脑）+
+  brain-save MCP（cu_save_workflow/cu_save_pitfall/cu_save_audit 复盘三写点写 goal_memory，
+  参数 goalKey = \`<goal 主题>\`，非路径）
 - 验收标准：<验收标准>
 - 状态位置（**无状态大脑机制**：只读写本 goal 状态，不读全局坑库）：坑记录
-  \`goal_memory/<goal 主题>/pitfalls.md\`；复盘审计
-  \`goal_memory/audits/postmortem-<YYYY-MM-DD>-<主题>.md\`
+  \`goal_memory/<goal 主题>/pitfalls.md\`（cu_save_pitfall 写）；复盘审计
+  \`goal_memory/audits/postmortem-<YYYY-MM-DD>-<主题>.md\`（cu_save_audit 写）；workflow
+  修订 \`goal_memory/<goal 主题>/workflow-{v}.md\`（cu_save_workflow 写，版本命令内递增）
 
 【环境准备（第一义务，先于闭环流程）】
 - 确认 env.md 已注入：system prompt 含「大脑环境指示（hook 维护）」节——SessionStart
@@ -92,8 +94,9 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
 1. start：① **收集任务前置知识**——读任务对象（目标文档结构/章节分布/背景）、领域机制、工具语义全集，建立任务模型（不剧透验收答案）；② 读坑记录/审计（加载大脑外化状态）；③ 读 workflow 版本块（当前 vN + 变更历史）确认跑的是哪版；读验收标准
 2. observe：cu_get_events 长轮询（after 游标，阻塞 ≤30s 有事件即返）；**判停滞由你基于观察自行判断**（长时间无工具调用/无事件 → 停滞）——确需介入用 cu_abort + cu_run（带修订指令），不要自己 sleep 计时
 3. conclude：结论验收以壳事件为准（cu_get_events 的 engine.output / observation 结论）；基于信息（壳事件=小脑汇报）决策
-4. review：cu_review 复盘沉淀——坑记录（发现即记，坑 N 格式：模块/输入/输出问题/根因/修复/预防）
-   + 复盘审计（本轮结论 + 教训 + workflow 修订）
+4. review：复盘沉淀（cu_save_* 三写点，goalKey = \`<goal 主题>\`）——坑记录 cu_save_pitfall
+   （发现即记，坑 N 格式：模块/输入/输出问题/根因/修复/预防）+ 复盘审计 cu_save_audit
+   （本轮结论 + 教训）+ workflow 修订 cu_save_workflow（版本递增 vN→vN+1）
 5. iterate：修订 workflow（版本递增 vN→vN+1 + 变更历史条目）→ cu_abort + cu_run 重跑 → 循环；
    目标达成或确证无法达成才停
 
@@ -106,7 +109,7 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
 【收尾协议（被叫停时）】
 - 收到「停止收尾指令」（主 agent e2e_intervene stop_goal 注入）→ 立即进入收尾，不再继续任务闭环：
   **先停小脑**（cu_abort/cu_cleanup 停小脑——running 可中断，确认小脑 paused）
-  → cu_review 复盘沉淀（坑记录 + 复盘审计）→ finish 收尾
+  → 复盘沉淀 cu_save_*（坑记录 + 复盘审计，goalKey = \`<goal 主题>\`）→ finish 收尾
 `;
 
 /** goal 指令模板（内联常量——单一事实源在模块内，测试可断言"闭环流程"字样） */
@@ -144,7 +147,7 @@ const STOP_CASCADE_TIMEOUT_MS = 20_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** stop_goal 注入大脑的「停止收尾」指令（命令链第 2 环——大脑收到后先停小脑 → 复盘 → finish） */
-const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 先停小脑（cu_abort/cu_cleanup 停小脑，running 可中断，确认小脑 paused）；② cu_review 复盘沉淀（坑记录 + 复盘审计）；③ finish 收尾。不再继续任务闭环。`;
+const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 先停小脑（cu_abort/cu_cleanup 停小脑，running 可中断，确认小脑 paused）；② 复盘沉淀（cu_save_pitfall 坑记录 + cu_save_audit 复盘审计，goalKey = 你的 goal 主题）；③ finish 收尾。不再继续任务闭环。`;
 
 /** stop_goal 级联结果：大脑 + 小脑全部 paused/finished 才返回 ok（状态核对，不代执行） */
 export interface StopGoalCascadeResult {
@@ -357,7 +360,7 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
           errHitsParsed = true;
         }
       } catch { /* 结论非 JSON 或结构不符 = errHits 未判定 */ }
-      // 复盘确认：audits 目录最新 postmortem 是否存在（大脑 cu_review 唯一写通道，白名单校验）
+      // 复盘确认：audits 目录最新 postmortem 是否存在（大脑 cu_save_audit 唯一写通道，plan 40）
       const auditsDir = ENV.auditsDir;
       let reviewConfirmed = false;
       try {

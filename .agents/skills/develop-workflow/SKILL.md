@@ -47,7 +47,7 @@ Spec → Design → Plan → Implement → Review → Verify
 | 新模块 / 独立子模块（有 spec/design/plan 契约或边界清晰） | **必须委托** | agent.md 是给 subagent 的任务书；主 agent 下场 = 上下文耗散 + 无法并行 |
 | 跨模块接口变更（改多个模块的公共签名/类型） | **先设计再委托** | 接口决策属架构统筹：主 agent 定接口边界，subagent 实现各模块 |
 | 批量同构任务（多个相似模块/文档） | **AgentSwarm 委托** | 并行省上下文（实测 13 模块省 ~10x） |
-| 小修复 / 单点改动（<50 行、无接口变更） | 可自己开发 | 委托开销 > 收益（派发 + 验收 > 直接改） |
+| 小修复 / 单点改动（<50 行、无接口变更） | 可自己开发 | 委托开销 > 收益（派发 + 验收 > 直接改）；**但 bug 修复例外——委托 coder（读模块 md 改；改不好 = md 描述不规范 → 修 md 回流再重试，主 agent 不下场掩盖 md 缺口）**，见 bug-fix-workflow Step 3 |
 | 深耦合重构（需全局架构判断） | 自己开发（**须在 plan 记录理由**） | 例外路径，显式化防滥用 |
 
 **② 新模块开发顺序（强制序列——先写任务书，再委托）**：
@@ -121,6 +121,28 @@ Spec → Design → Plan → Implement → Review → Verify
   - **一次只认领一个 plan**，干完改"已完成"再拿下一个
   - **解阻判定**：Blocked by 引用的 plan 状态都=已完成
 - 细则：`plans/README.md`（模板 / 归档约定 / Plan 推进）
+
+### 模块 README — 领域设计/端点/接线必写（2026-08-13 用户拍板）
+
+> **背景（坑 86）**：只改 plan 不写 README → 集成测试反复小修小补（coder 读 README 改不对）。**模块 README 是 coder/集成测试的领域知识源**——领域设计、暴露端点、模块间接线必须写在 README，让读 README 就能改对，不靠集成测试拖。
+
+- **Do（模块 README 必含三节，参考 kimi-code agent-core-dev 三规范映射）**：
+  1. **领域设计（placement tree，design.md §7 格式）**：`domain: 名（owning scope）` + `serves（谁用我 + 接入方式 MCP/CLI/WS）` + `exposes（接口/端点按 scope）` + `depends（依赖谁 + calling style direct/event/hook）`——只列真实接口，不为对称补空
+  2. **暴露端点白名单（edge-exposure.md §1/§6 映射）**：工具面/API = 白名单——列出全部可调端点（工具名/端口/参数），未知 → 拒绝；**裸能力必须 wrap**（如大脑文件写不暴露 path 参数 → cu_save_* 命令内固定路径）
+  3. **模块间接线（谁连谁）**：文字/ascii 图描述跨模块调用链（如 大脑 → brain-link → 门面 → 壳 → 小脑）——集成测试前必读，避免"不知道谁连谁"反复试错
+- **Scope 归属表**（状态身份 keyed by + 生命周期）继续保留（既有规范）
+- **触发时机**：新增/修改模块功能（工具/端点/接线变化）→ 同步 README 对应节；**改完代码后 README 不留过时描述**（硬规则）
+- 细则：参考 `src/openhands-tools/README.md`（placement tree + 端点白名单 + 接线实例）+ `src/openhands-client/README.md`（接线实例）
+
+### 测试 — Resolve SUT（2026-08-13 对齐 kimi-code test.md）
+
+> **核心原则（test.md「Resolve SUT in tests」）**：**通过生产路径解析被测系统**——经生产入口/工厂启动，依赖经注入点提供测试替身；**不 `new` 生产服务绕过接线**。本项目无 DI 容器，等价物 = 生产入口工厂 + 构造注入点。
+
+- **通过生产入口解析 SUT**：如 brain-link 用 `startBrainLinkServer({input, output, goalMemoryRoot?})`（生产工厂）而非 `new BrainLinkServer`（见 `src/openhands-tools/brain-link.test.ts:62`）；e2e-mcp 用 `handleCall` + `setClientFactory(mock)`（生产分发 + 依赖注入点）
+- **依赖注入点 = 构造参数/env**：测试注入临时目录/替身（如 `goalMemoryRoot`），对应生产 env（`GOAL_MEMORY_ROOT`）——测"接线后的行为"，不测"孤立类"
+- **纯函数可直接调用**：无依赖的判定函数（`decideApprovalGate`/`decideBashSandbox`）可直接构造（test.md：纯函数/无 `@IService` 依赖可 new）——但**协议层/分发层必须走生产入口**（stdio PairIO / handleCall）
+- **测试面**：单元（纯函数判定）+ 协议层（生产入口 + PairIO 走完整链路）+ 双端等价（生成产物行为校验）——**单测要能抓"真实形态失效"**（坑：ACP title 形态/mcp__ 前缀/pydantic 类名，2026-08-13 集成验证教训——测试输入用真实运行时形态，不只接口形态）
+- 细则：参考 `src/openhands-tools/brain-link.test.ts`（生产入口 + PairIO 模式）
 
 ### 文档命名与放置
 

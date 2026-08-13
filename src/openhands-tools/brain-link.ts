@@ -2,10 +2,11 @@
 // src/openhands-tools/brain-link.ts — brain-link MCP server（cu_* 工具面）
 // 形态（参考源 = MYPI_REF openhand_service/tools/ 工具面模块）：消费层
 //   （openhands-client）包装成 MCP server 暴露给大脑——大脑经 cu_* 工具控制小脑。
-//   分层：cerebellum（小脑控制，10 工具）/ review（复盘沉淀，1 工具）。
+//   分层：cerebellum（小脑控制，10 工具）。
 // 移植适配：
 //   - 删残留 ApprovalPolicy import（未使用，无死代码）
-//   - 硬编码路径全 env 注入（ENV.stateDir / ENV.goalMemoryRoot，弃参考源 mcp_service 布局）
+//   - 硬编码路径全 env 注入（ENV.stateDir，弃参考源 mcp_service 布局）
+//   - cu_review 已移除（plan 40 收尾——大脑文件写改 cu_save_* 独立 stdio MCP，复盘方法论封装为 review skill）
 //   - cu_run 注入 header 泛化（去 screen 工具限定——本项目 computer-use 未注册，小脑通用）
 //   - OH_CEREBELLUM_MCP_CONFIG service 托管注入（plan 34：小脑会话挂 screen-tools screen_* 白名单禁 bash）
 // 协议：手写 stdio JSON-RPC 2.0（零 SDK 依赖）；stdout 只走协议，日志走 stderr。
@@ -98,19 +99,6 @@ const TOOLS: ToolDef[] = [
       properties: { after: { type: "number" } },
     },
   },
-  // ---- review（大脑复盘沉淀）----
-  {
-    name: "cu_review",
-    description:
-      "复盘沉淀（业务层工具面）：大脑完成闭环后写 goal_memory 的 workflow 修订 / 坑记录 / 审计。参数：path（目标文件）、content（完整内容，覆盖写）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "目标文件绝对路径（goal_memory 下）" },
-        content: { type: "string", description: "文件内容（覆盖写）" },
-      },
-    },
-  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -190,7 +178,6 @@ class BrainLinkServer {
   constructor(
     private readonly input: Readable,
     private readonly output: Writable,
-    private readonly goalMemoryRoot?: string,
   ) {}
 
   private targetFor(name: string): TargetCtx | null {
@@ -235,9 +222,6 @@ class BrainLinkServer {
         name === "cu_cleanup" || name === "cu_status" || name === "cu_get_events") {
       const ctx = await this.ensureCerebellum();
       return this.callCerebellum(ctx, name, args);
-    }
-    if (name === "cu_review") {
-      return this.callReview(args);
     }
     throw new Error(`unknown tool: ${name}`);
   }
@@ -298,25 +282,6 @@ class BrainLinkServer {
     }
   }
 
-  private async callReview(args: Record<string, unknown>): Promise<unknown> {
-    const path = String(args.path ?? "");
-    const content = String(args.content ?? "");
-    if (path.length === 0) throw new Error("cu_review: path 必填");
-    const { writeFileSync, mkdirSync } = await import("node:fs");
-    const { dirname, join, resolve, sep } = await import("node:path");
-    // 写白名单（根源控制点）：path 必须落在 goal_memory 根下（resolve 防 ../ 逃逸）
-    // 默认 = ENV.goalMemoryRoot（env 注入）；测试可注入覆盖
-    const root = this.goalMemoryRoot ?? join(ENV.goalMemoryRoot);
-    const resolvedRoot = resolve(root);
-    const resolvedPath = resolve(path);
-    if (resolvedPath !== resolvedRoot && !resolvedPath.startsWith(resolvedRoot + sep)) {
-      throw new Error(`cu_review: 拒绝——path 必须在 goal_memory 白名单内（${resolvedRoot}）: ${path}`);
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, content, "utf-8");
-    return { ok: true, path };
-  }
-
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -333,7 +298,7 @@ export function startBrainLinkServer(options: Partial<BrainLinkServerOptions> = 
   const input = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;
   const toolTimeoutMs = options.toolTimeoutMs ?? TOOL_TIMEOUT_MS;
-  const server = new BrainLinkServer(input, output, options.goalMemoryRoot);
+  const server = new BrainLinkServer(input, output);
 
   const respond = (msg: Record<string, unknown>) => {
     if (server === null) return;

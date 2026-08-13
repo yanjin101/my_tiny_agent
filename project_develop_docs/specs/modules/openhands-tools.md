@@ -12,7 +12,7 @@
 ### 什么要做
 
 - `src/openhands-tools/` 模块（消费方独立目录，与 openhands-mcp/serve 对称）+ 测试
-- **cu_* 工具面（brain-link，11 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）/ cu_review（goal_memory 复盘，resolve 白名单防 `../` 逃逸）
+- **cu_* 工具面（brain-link，10 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）——**cu_review 已移除（plan 40 收尾）**：复盘沉淀改为方法论 skill（review skill）+ cu_save_* 命令（独立 stdio MCP，见决策表）
 - **e2e_* 工具面（e2e-mcp，4 工具）**：e2e_spawn（官方 goal 循环启动——**computer_use 类 goal 走 computer-use-user-interact 封装层注入**（搭屏前置 + computer_use 执行纪律 + 闭环协议引用），非 computer_use 回退通用模板）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 - **http-mcp.ts**：MCP streamable-http 传输层（共享，brain-link/e2e-mcp 两用）
 - **timeout.ts**：withTimeout 超时包装（零依赖）
@@ -53,10 +53,11 @@
 | cu_run 注入 header | 泛化（去 screen 工具限定） | 语义依赖 computer-use 小脑形态；本项目小脑 = 通用被管会话 | §Out of Scope |
 | e2e_spawn 注入分流（2026-08-12 plan 37 登记） | computer_use 类 goal → computer-use-user-interact 封装层（搭屏前置 + computer_use 执行纪律 + 闭环协议引用）；非 computer_use 回退通用模板 | computer_use 类 goal（屏幕操作型）需三分屏搭屏前置 + 屏幕操作纪律，与通用闭环协议解耦（引用而非内联复制）；正则 `/computer_use/i` 分流 | §功能范围 |
 | stop_goal 命令链（2026-08-12 plan 37 登记） | e2e_intervene stop_goal = 命令链：① 官方 goal stop → ② 注入「停止收尾」指令（大脑先停小脑 cu_abort/cu_cleanup → 复盘 → finish）→ ③ 状态核对大脑+小脑全 paused/finished 才返回 ok；返回 `StopGoalCascadeResult{action, brain, cerebellum, ok}`（不再 `{action, result}`） | 主 agent 一次 stop = 执行单元（大脑+小脑）整体停，程序保障；命令链自上而下，e2e-mcp 只注入指令 + 核对状态，不越级 interrupt 小脑（大脑管小脑） | §功能范围 |
+| cu_save_* 复盘命令（2026-08-13 plan 40 登记） | 新增 `cu_save_workflow`（写 `.mypi/goal_memory/{goalKey}/workflow-{v}.md`）/ `cu_save_pitfall`（写 `pitfalls.md`）/ `cu_save_audit`（写 `audits/postmortem-{日期}-{goalKey}.md`）——**命令内写死目标路径，大脑只传 content**（wrap-before-exposing 规范：不暴露 path 参数，零逃逸面）；**独立 stdio MCP server**（`brain-save-mcp.ts`，壳为大脑会话 spawn，进程随会话生灭——不进 brain-link，职责域分离：brain-link = 控制小脑 http 长驻，cu_save = 写自己文件本地 stdio）；**cu_review 已移除（plan 40 收尾完成）**——复盘能力封装为 review skill（`.agents/skills/review/SKILL.md`：读上下文 → 写 workflow 修订 + 坑记录 + 审计三写点路径规范），大脑文件写唯一通道 = cu_save_* 三命令 | 用户拍板"路径是写死到命令里面 只能调有限的命令"（2026-08-13，沙箱废弃后的大脑文件写方案）：Bash 全拒（approval-gate）+ 大脑无 path 参数 → 大脑只能写三个固定文件（复盘三写点），杜绝逃逸；对齐 edge-exposure.md「wrap before exposing」（命令内固定路径 = actionMap 白名单最严格形态）；**用户指正"大脑有自己的 stdio mcp，brain-link 是控制小脑的，为什么要写在 brain-link 里面"**——cu_save_* 独立 stdio MCP 随大脑会话生灭，写本地文件零网络 | §功能范围 |
 
 ## 测试接缝（Seam）
 
-- **主接缝 1** = `src/openhands-tools/brain-link.test.ts`（参考源照搬）：虚拟 stdio PairIO 注入，测 initialize / tools-list（11 个 cu_* 全在、brain_* 全不在）/ ping / 未知工具 isError / cu_review 白名单内写入 + `../` 越界拒绝（注入临时 goalMemoryRoot）
+- **主接缝 1** = `src/openhands-tools/brain-link.test.ts`（参考源照搬）：虚拟 stdio PairIO 注入，测 initialize / tools-list（10 个 cu_* 全在、brain_* 全不在、**cu_review 不在**——plan 40 移除）/ ping / 未知工具 isError
 - **主接缝 2** = `src/openhands-tools/e2e-mcp.test.ts`（参考源照搬 + SKILL.md 内联适配）：mock client 注入（setClientFactory 记录 goalStart/goalStop/status/abort/finish/result 调用），测工具面只含 e2e_* / spawn 必填校验 / observe 快照 / intervene 三分发 + 未知拒绝 / result errHits 验收三分支
 - 真实壳调用（REST/WS 集成）不在单测覆盖（参考源同：e2e 阶段验证）
 - 全量验收 = `npm run verify`
@@ -84,10 +85,17 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
 }
 
-// brain-link：cu_* 11 工具（cu_run/cu_abort/cu_resume/cu_pause/cu_interrupt/
-//   cu_confirm/cu_finish/cu_cleanup/cu_status/cu_get_events/cu_review）
+// brain-link：cu_* 工具（cu_run/cu_abort/cu_resume/cu_pause/cu_interrupt/
+//   cu_confirm/cu_finish/cu_cleanup/cu_status/cu_get_events——10 工具；cu_review
+//   已移除（plan 40 收尾：复盘 → review skill + cu_save_* 独立 stdio MCP））
 //   - startBrainLinkServer({input, output, toolTimeoutMs?, goalMemoryRoot?}) 手写 stdio MCP
-//   - cu_review resolve 白名单防 ../ 逃逸（goalMemoryRoot 注入）
+//   - 大脑控制小脑（http 长驻 :8125，service 托管）
+
+// brain-save-mcp（plan 40）：cu_save_* 3 工具（cu_save_workflow/cu_save_pitfall/
+//   cu_save_audit——命令内写死目标路径，wrap-before-exposing：大脑不传 path，零逃逸面）
+//   - 独立 stdio MCP（不进 brain-link——职责域分离：brain-link = 控制小脑跨会话，
+//     cu_save = 写自己 workspace 文件本地操作）；壳为大脑会话 spawn，进程随会话生灭
+//   - startBrainSaveMcpServer({input, output, goalMemoryRoot?}) 官方 SDK（McpServer + StdioServerTransport）
 
 // e2e-mcp：e2e_* 4 工具（e2e_spawn/e2e_observe/e2e_intervene/e2e_result）
 //   - setClientFactory(factory) 测试注入；handleCall(tool, args) 直接调用（不经协议层）
@@ -107,13 +115,13 @@ export interface ToolDef {
 # e2e-mcp: stdio（McpServer + StdioServerTransport）/ http :8126
 
 # 错误码
-ERR_OPENHANDS_TOOLS_UNKNOWN_TOOL / ERR_OPENHANDS_TOOLS_REVIEW_PATH（cu_review 越界）
+ERR_OPENHANDS_TOOLS_UNKNOWN_TOOL / ERR_OPENHANDS_TOOLS_SAVE_GOALKEY / ERR_OPENHANDS_TOOLS_SAVE_CONTENT / ERR_OPENHANDS_TOOLS_SAVE_UNKNOWN_TOOL（brain-save 三命令，plan 40）
 ```
 
 ## 成功标准
 
 - [ ] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全过
-- [ ] brain-link.test.ts 全绿（11 cu_* 工具面 + cu_review 白名单/越界）
+- [ ] brain-link.test.ts 全绿（10 cu_* 工具面 + 无 cu_review 断言）
 - [ ] e2e-mcp.test.ts 全绿（4 e2e_* + spawn 必填 + intervene 分发 + result errHits 三分支）
 - [ ] 无 screen 链路 import：`grep -rn "dispatch\|screen-bridge\|digest\|layout\|throttle\|screen-mcp" src/openhands-tools/` 无 import 命中
 - [ ] 无硬编码路径：`grep -rn "mcp_service\|computer_use_goal_runtime" src/openhands-tools/` 无命中（注释除外）
@@ -125,4 +133,4 @@ ERR_OPENHANDS_TOOLS_UNKNOWN_TOOL / ERR_OPENHANDS_TOOLS_REVIEW_PATH（cu_review �
 
 - 注册策略后续按需：接入 ToolRegistry / MCP server 暴露给 kimi（用户拍板 computer-use 未注册，不预接）
 - screen 工具服务（dispatch/digest/layout 等 13 文件）：computer-use 链路，后续阶段随 screen-mcp 外设移植再评估
-- cu_review 的 goal_memory 目录约定：本项目用 env 注入（GOAL_MEMORY_ROOT），具体目录结构后续定
+- 复盘写点目录约定：goalKey 路由（plan 40 已定——`.mypi/goal_memory/{goalKey}/`：workflow-{v}.md / pitfalls.md；`audits/postmortem-{日期}-{goalKey}.md`）

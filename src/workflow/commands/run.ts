@@ -1,9 +1,13 @@
 // =============================================================================
 // src/workflow/commands/run.ts — 执行 workflow 命令
 // --file（workflow 名或声明路径）→ 装配 develop 服务 + capability 服务两插件（plan 46 消费链拍板）
-//   → 名字形式走 ctx.develop.run/stage（复用 executor 编排：委派 capability 服务 + 判据 + 分支路由）；
+//   → 名字形式走 ctx.develop.run（复用 executor 编排：委派 capability 服务 + 判据 + 分支路由）；
 //   路径形式保留直接 executeWorkflow 旁路（develop 服务按 design 只服务 workflow 名）
 //   → 结构化结论（ok/meta/steps/stopReason）+ 落盘 {stateDir}/{run-ts}/（result.json + 声明副本）
+// --step <阶段>（plan 49）= 单步门禁：只验证该步（self 跑 judge / delegate 委派+判据），跑完即停不连锁——
+//   名字/路径形式统一走 executeWorkflow 直连 { startStep: <阶段>, singleStep: true }（develop 服务 stage
+//   不透传 singleStep——plan 49 边界不改 develop-service，故 --step 时绕开 develop.stage；无 --step 的
+//   名字形式仍走 develop.run，连锁跑到 done）
 // 错误路径错误码（命令面不变——对外保持 ERR_WORKFLOW_*）：声明不存在（UNKNOWN_WORKFLOW）/
 //   声明解析失败（INVALID_DECLARATION）/ 起始步骤不存在（UNKNOWN_STEP）/
 //   判据引擎异常（JUDGE_FAILED，fatal 透传）；develop 服务层错误码（ERR_DEVELOP_*）经
@@ -75,7 +79,7 @@ export function runCommand(): CliCommand {
       properties: {
         file: { type: "string", description: "workflow 名（如 develop）或声明文件路径" },
         instance: { type: "string", description: "任务实例文件路径（可选）——执行器读取内容/路径，注入每步委派 task 上下文块（plan 45）" },
-        step: { type: "string", description: "起始步骤 id（默认第一个步骤；之前的步骤标 skipped）" },
+        step: { type: "string", description: "单步门禁——只验证该步判据/委派（该步之前标 skipped），跑完即停不连锁跑后续" },
         "timeout-ms": { type: "string", description: "整体超时毫秒（默认无）" },
       },
       required: ["file"],
@@ -102,10 +106,12 @@ export function runCommand(): CliCommand {
       await cordisCtx.plugin(CapabilitiesService);
       await cordisCtx.plugin(DevelopService);
 
-      // 执行：--file 路径形式 → 直接执行声明文件（旁路——develop 服务按 design 只服务 workflow 名）；
-      // 名字形式 → ctx.develop.run/stage（装配的插件通道）
+      // 执行：--step 存在 = 单步门禁（plan 49）——名字/路径形式统一直接 executeWorkflow 直连
+      //   （{ startStep, singleStep: true } 跑完即停不连锁；develop 服务 stage 不透传 singleStep——
+      //   plan 49 边界不改 develop-service，故 --step 时绕开 develop.stage）；
+      // 无 --step：路径形式 → executeWorkflow 旁路；名字形式 → ctx.develop.run（连锁跑到 done）
       let result: WorkflowResult;
-      if (isPathLike(file)) {
+      if (isPathLike(file) || startStep !== undefined) {
         // 加载声明（解析/校验失败 → 带码错误，fail-loud）
         let decl: WorkflowDeclaration;
         try {
@@ -119,7 +125,7 @@ export function runCommand(): CliCommand {
         // 执行（委派/判据/断言/注入异常 → fatal 穿透到 CLI 层）
         result = await executeWorkflow(decl, {
           cwd: process.cwd(),
-          ...(startStep !== undefined ? { startStep } : {}),
+          ...(startStep !== undefined ? { startStep, singleStep: true } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(instance !== undefined && instance.length > 0 ? { instance } : {}),
           delegate: ctx.delegate,
@@ -138,9 +144,7 @@ export function runCommand(): CliCommand {
           log: ctx.log,
         };
         try {
-          result = startStep !== undefined
-            ? await cordisCtx.develop.stage({ ...runOpts, step: startStep })
-            : await cordisCtx.develop.run(runOpts);
+          result = await cordisCtx.develop.run(runOpts);
         } catch (e) {
           // 兜底码对齐 dispatchCommand（裸 Error 无码 → ERR_WORKFLOW——委派通道异常 fatal 透传）
           const message = e instanceof Error ? e.message : String(e);

@@ -21,7 +21,7 @@
 
 | 端点 | 形态 | 参数 | 说明 |
 |------|------|------|------|
-| `workflow run` | CLI 子命令 | `--file`（必填，声明路径）/ `--instance`（可选，任务实例文件路径——plan 45）/ `--step`（可选，起始步骤）/ `--timeout-ms`（可选） | 执行 workflow；`--instance` 时每步委派 task 注入实例文件上下文；输出 `{status:"ok",data:{ok,meta,steps,stopReason}}` 或 `{status:"error",code,message}` |
+| `workflow run` | CLI 子命令 | `--file`（必填，声明路径）/ `--instance`（可选，任务实例文件路径——plan 45）/ `--step`（可选，**单步门禁**——只验证该步判据/委派，跑完即停不连锁，plan 49）/ `--timeout-ms`（可选） | 执行 workflow；`--instance` 时每步委派 task 注入实例文件上下文；`--step` 时只跑该步（之前步骤 skipped）；输出 `{status:"ok",data:{ok,meta,steps,stopReason}}` 或 `{status:"error",code,message}` |
 | `workflow list` | CLI 子命令 | 无 | 列出 workflows/ 声明的 workflow（name/description/步骤数） |
 | `workflow help` | CLI 子命令 | `--json` | CLIHelpResponse 契约（version/cli/description/commands+params） |
 
@@ -48,6 +48,7 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 - **`- type: delegate`**（或缺省）= 委派步骤：委派 capability + 判据（现状行为）。capability 必填
 - **`- judge-timeout-ms: <毫秒>`**（step 字段，可选）：cmd 判据统一超时（仅对 cmd 判据生效；优先级 步骤级 > 判据级 > 缺省 60s）——`npm test`/`npm run verify` 等长命令须配置（如 300000），否则 60s 截断
 - **缺省 = delegate**：无 type 字段的存量声明行为不变（向后兼容）
+- **`--step` 单步门禁（plan 49）**：`run --step <阶段>` 只验证该步（self 跑 judge / delegate 委派+判据），跑完即停**不连锁跑后续**（该步之前步骤标 skipped）；缺省（无 --step）从第一步连锁跑到 done——主 agent 干完一阶段跑一次轻量门禁
 - **用途**：主 agent 每阶段干完跑 `workflow run --file develop --step <阶段>`——workflow 是阶段推进强制门禁（判据不绿不前进），主 agent 不能跳过/遗忘阶段；develop-workflow skill 降级为知识源（怎么写细则），推进走 workflow
 
 ## 判据表达式（确定性 + judge）

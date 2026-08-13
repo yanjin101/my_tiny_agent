@@ -16,6 +16,10 @@
 //   对抗式审查 🟡-1 修复：judge 判据能力前提断言抽成 assertJudgePrereq（从 assertCapabilityPrereq 抽出共用）——
 //   self 分支跑 judge 前同样断言（judge.kind === "judge" 时 capability 存在 + outputContract），
 //   不存在的验证 capability → CAPABILITY_PREREQ fail-loud 不进判据（此前被当业务失败反复 retry）。
+// plan 49：单步门禁（--step）——WorkflowExecutorOptions.singleStep=true 时跑完起始步即停
+//   （不执行 currentId = step.next!，后续步骤不连锁）；起始步骤仍由 startStep 指定（之前步骤标 skipped）；
+//   缺省（无 singleStep）= 从起始步沿 next 链连锁跑到 done（向后兼容存量）。单步/连锁共用同一
+//   单步执行逻辑（self 跑 judge / delegate 委派+判据），无逻辑分叉。
 // =============================================================================
 
 import { readFileSync } from "node:fs";
@@ -35,6 +39,8 @@ export interface WorkflowExecutorOptions {
   cwd?: string;
   /** 起始步骤 id（默认声明第一个步骤；之前步骤标 skipped） */
   startStep?: string;
+  /** plan 49：单步门禁——跑完起始步即停（不执行 next 链，后续步骤不连锁）；缺省 = 从起始步连锁跑到 done */
+  singleStep?: boolean;
   /** 整体超时毫秒（默认无——每步开始前检查，超时 → stopReason: timeout） */
   timeoutMs?: number;
   /** plan 45：任务实例文件路径（--instance）——执行器读取内容/路径，注入每步委派 task 上下文块（所有步骤共享同一任务实例上下文） */
@@ -330,6 +336,11 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
 
     results.push(stepResult);
     if (step.pass === "done") {
+      return { ok: true, meta: decl.meta, steps: results, stopReason: "completed" };
+    }
+    // plan 49：单步门禁——跑完当前步即停（不执行 currentId = step.next!，后续步骤不连锁）；
+    // 单步模式 step.pass 可能 = next——返回 completed 即可（与 done 同语义：主 agent 干完一阶段跑一次轻量门禁）
+    if (opts.singleStep) {
       return { ok: true, meta: decl.meta, steps: results, stopReason: "completed" };
     }
     currentId = step.next!;

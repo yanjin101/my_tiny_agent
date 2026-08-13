@@ -13,6 +13,9 @@
 //   3.6 plan 48：step type 分流——self 纯门禁（零委派 + judge pass/fail/retry + judge 类型判据 + inputs 契约
 //       + judge 判据能力断言：声明不存在/缺 outputContract → CAPABILITY_PREREQ，存在 → 正常求值）
 //       + 缺省 delegate 向后兼容回归
+//   3.7 plan 49：单步门禁（--step）——startStep + singleStep 只执行该步（后续步骤不委派）+ 之前步骤
+//       skipped + completed；pass=next 单步也 completed；判据不绿单步 abort；缺省（无 singleStep）
+//       连锁回归（存量用例不破）+ CLI --step 接线（路径/名字形式只跑该步）
 //   5 CLI 契约（help --json CLIHelpResponse + list + run 正常/错误路径 + 落盘）
 // 全部走注入（delegate / evaluate / spawnSync），零真实 kimi 调用。
 // 测试串行模式（{name, fn} 注册 + 末尾逐 await——plan Step 6 纪律，不 Promise.all 交错）。
@@ -74,6 +77,39 @@ description: demo linear workflow
 
 - capability: coder
 - task: 步骤 b 任务
+- pass → done / fail → abort
+`;
+
+  /** 线性四步骤声明（a → b → c → d，d done——plan 49 单步门禁测试用：startStep=b 单步时 c/d 必须未委派） */
+  const QUAD_FIXTURE = `---
+name: quad
+description: four-step linear workflow
+---
+
+# workflow: quad
+
+## step: a
+
+- capability: coder
+- task: 步骤 a 任务
+- pass → next(b) / fail → abort
+
+## step: b
+
+- capability: coder
+- task: 步骤 b 任务
+- pass → next(c) / fail → abort
+
+## step: c
+
+- capability: coder
+- task: 步骤 c 任务
+- pass → next(d) / fail → abort
+
+## step: d
+
+- capability: coder
+- task: 步骤 d 任务
 - pass → done / fail → abort
 `;
 
@@ -848,6 +884,52 @@ description: loop
     assert.deepEqual(calls.map((c) => c.task), ["步骤 b 任务"]);
   });
 
+  // plan 49：单步门禁（--step）——startStep + singleStep 只执行该步，跑完即停不连锁
+
+  test("executeWorkflow 单步门禁：startStep=b + singleStep → 只委派 b（c/d 未调），a skipped，completed", async () => {
+    const decl = parseWorkflow(QUAD_FIXTURE, "quad");
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, startStep: "b", singleStep: true, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.deepEqual(r.steps.map((s) => [s.stepId, s.status]), [["a", "skipped"], ["b", "pass"]], "b 之前 skipped，只执行 b");
+    assert.equal(calls.length, 1, "仅一次委派");
+    assert.deepEqual(calls.map((c) => c.task), ["步骤 b 任务"], "只委派 b——c/d 未调（单步门禁不沿 next 链连锁）");
+  });
+
+  test("executeWorkflow 单步门禁：无 startStep 从第一步单步（pass=next 也返回 completed，不连锁）", async () => {
+    const decl = parseWorkflow(QUAD_FIXTURE, "quad");
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, singleStep: true, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed", "单步模式 step.pass=next 也返回 completed（跑完即停）");
+    assert.deepEqual(r.steps.map((s) => [s.stepId, s.status]), [["a", "pass"]]);
+    assert.equal(calls.length, 1, "只委派 a——b/c/d 未调");
+    assert.deepEqual(calls.map((c) => c.task), ["步骤 a 任务"]);
+  });
+
+  test("executeWorkflow 单步门禁：判据不绿 → fail/abort（单步同样不前进）", async () => {
+    const decl = parseWorkflow(JUDGE_FIXTURE, "judged"); // a 有 file 判据
+    const dir = mkFixtureDir({}); // 无 artifacts/out.txt → 判据不通过
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, singleStep: true });
+    assert.equal(r.ok, false);
+    assert.equal(r.stopReason, "aborted");
+    assert.equal(r.error?.code, WORKFLOW_ERROR_CODES.ABORTED);
+    assert.equal(r.steps[0]!.status, "fail");
+    assert.equal(r.steps[0]!.judge!.passed, false);
+    assert.equal(calls.length, 1, "判据不绿不重试（fail → abort），不前进");
+  });
+
+  test("executeWorkflow 单步门禁：缺省（无 singleStep）连锁跑到 done（向后兼容——存量回归）", async () => {
+    const decl = parseWorkflow(QUAD_FIXTURE, "quad");
+    const { delegate, calls } = makeDelegate([{ ok: true }, { ok: true }, { ok: true }, { ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, loadCapability: mockLoadCapability });
+    assert.equal(r.stopReason, "completed");
+    assert.deepEqual(r.steps.map((s) => [s.stepId, s.status]), [["a", "pass"], ["b", "pass"], ["c", "pass"], ["d", "pass"]]);
+    assert.equal(calls.length, 4, "无 singleStep 沿 next 链连锁委派全部步骤");
+  });
+
   test("executeWorkflow startStep 不存在 → throw UNKNOWN_STEP", async () => {
     const decl = parseWorkflow(LINEAR_FIXTURE, "demo");
     const { delegate } = makeDelegate([{ ok: true }]);
@@ -1558,6 +1640,50 @@ description: judged workflow
     const r = await runCli(["run", "--file", "demo", "--step", "ghost"], makeCliOptions());
     assert.equal(r.exitCode, 1);
     assert.equal((JSON.parse(r.out) as { code: string }).code, WORKFLOW_ERROR_CODES.UNKNOWN_STEP);
+  });
+
+  test("run --step 单步门禁（路径形式）：只执行该步（后续不委派），之前步骤 skipped", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
+    const calls: Array<{ capability: string; task: string }> = [];
+    const delegate: DelegateFn = async (capability, task) => {
+      calls.push({ capability, task });
+      return { ok: true, output: "fake ok", sessionDir: "D:/s", exitCode: 0, elapsedMs: 1 };
+    };
+    const wfDir = mkFixtureDir({ "quad.md": QUAD_FIXTURE });
+    const r = await runCli(["run", "--file", join(wfDir, "quad.md"), "--step", "c"], makeCliOptions({ delegate, stateDir, workflowDir: wfDir }));
+    assert.equal(r.exitCode, 0);
+    const d = JSON.parse(r.out) as {
+      status: string;
+      data: { ok: boolean; stopReason: string; steps: Array<{ stepId: string; status: string }>; runDir: string };
+    };
+    assert.equal(d.status, "ok");
+    assert.equal(d.data.ok, true);
+    assert.equal(d.data.stopReason, "completed");
+    assert.deepEqual(d.data.steps.map((s) => [s.stepId, s.status]), [["a", "skipped"], ["b", "skipped"], ["c", "pass"]], "c 之前 skipped，只执行 c");
+    assert.equal(calls.length, 1, "只委派 c——d 未调（单步门禁不连锁）");
+    assert.deepEqual(calls.map((c) => c.task), ["步骤 c 任务"]);
+    assert.ok(d.data.runDir.startsWith(stateDir), "落盘 runDir 在 stateDir 下");
+  });
+
+  test("run --step 单步门禁（名字形式）：同样只执行该步（绕开 develop.stage——singleStep 直连 executor）", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
+    const calls: Array<{ capability: string; task: string }> = [];
+    const delegate: DelegateFn = async (capability, task) => {
+      calls.push({ capability, task });
+      return { ok: true, output: "fake ok", sessionDir: "D:/s", exitCode: 0, elapsedMs: 1 };
+    };
+    const wfDir = mkFixtureDir({ "quad.md": QUAD_FIXTURE });
+    const r = await runCli(["run", "--file", "quad", "--step", "c"], makeCliOptions({ delegate, stateDir, workflowDir: wfDir }));
+    assert.equal(r.exitCode, 0);
+    const d = JSON.parse(r.out) as {
+      status: string;
+      data: { ok: boolean; stopReason: string; steps: Array<{ stepId: string; status: string }> };
+    };
+    assert.equal(d.status, "ok");
+    assert.equal(d.data.ok, true);
+    assert.equal(d.data.stopReason, "completed");
+    assert.deepEqual(d.data.steps.map((s) => [s.stepId, s.status]), [["a", "skipped"], ["b", "skipped"], ["c", "pass"]], "名字形式单步同样只执行 c");
+    assert.equal(calls.length, 1, "只委派 c——d 未调");
   });
 
   test("run 委派通道异常（delegate throw）→ ERR_WORKFLOW（fatal 透传）", async () => {

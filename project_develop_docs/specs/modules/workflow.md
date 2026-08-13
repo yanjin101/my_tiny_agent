@@ -5,6 +5,7 @@
 > 更新（2026-08-14, plan 44）：**委派通道决策被推翻**——原"复用 agent-gateway（plan 42 执行底座）"已被用户拍板取代：agent-gateway 迁入 capability/runtime/（见 `specs/modules/capability.md` 决策表），workflow 委派 = 同进程 `ctx.capabilities.delegate()`。本文档正文的 agent-gateway 引用均指历史决策，实际以 capability 服务为准。
 > 更新（2026-08-14, plan 45）：**委派注入任务实例上下文**——研究两个模块（develop-workflow skill + capability）+ dsh 源码取证（agent-161）后确认：协同机制 80% 就位，缺"任务实例上下文的确定性接线"（develop.md task 是通用模板文本，子 agent 不知道具体是哪个 plan/模块）。三决策拍板：① CLI `--instance` 显式传参注入 ② workflow step `inputs:` 声明业务文件路径列表 ③ workflow 层 delegate 前 capability 能力前提断言。见 §功能范围 8-10 / §核心决策 7-9 / §接口定义。
 > 更新（2026-08-14, plan 48）：**step 类型化（判据门禁混合型）**——端到端验证闭环后用户发现"插件覆盖开发流程"三缺口，选缺口 3（强制主 agent 走 workflow 链路）。对齐暴露根本矛盾：develop.md 现五步全委派 coder，但 orient/design/test/verify 实际是主 agent 职责（spec 要用户拍板）——语义错位。三决策拍板：① 显式 `- type: self|delegate` 字段（delegate 时 capability 必填，self 无）② self 纯门禁（完全跳过委派，只跑 judge 判据，不绿 → fail/abort 不前进）③ skill 降级知识源 + workflow 负责阶段推进强制。见 §功能范围 11-12 / §核心决策 10-12 / §接口定义。
+> 更新（2026-08-14, plan 49）：**`--step` 单步门禁**——plan 48 落地时发现 `--step` 现状 = 起始步骤（会沿 next 链连锁跑到 done，每阶段全跑很重）。用户拍板：`--step <阶段>` 只验证该步判据，不连锁跑后续——主 agent 干完一阶段跑一次门禁，轻量。见 §功能范围 13 / §核心决策 13 / §接口定义。
 
 ## 业务场景
 
@@ -28,6 +29,7 @@
 10. **delegate 前 capability 能力前提断言（plan 45）**：执行器每步委派前校验 capability 声明存在 + 满足 step 需要的契约（如 `judge: judge:` 判据要求 capability 有 outputContract）——不满足 → `ERR_WORKFLOW_CAPABILITY_PREREQ` 明确错误码 fail-loud（对齐 dsh tool-ralph `requireFreshProvider`：委派前断言子 agent 形态满足）
 11. **step 类型化（plan 48）**：workflow step 增加显式 `type: self|delegate` 字段——`self` = 主 agent 步骤（**纯门禁**：完全跳过委派，只跑 judge 判据 file/grep/cmd/judge，不绿 → fail/abort 不前进）；`delegate` = 委派 capability（capability 必填，委派 + 判据）。向后兼容：无 type 字段默认 delegate（存量声明不破）
 12. **develop.md 五步按真实职责标注类型（plan 48）**：orient/design/test/verify = `self`（主 agent 干：认领 plan/写 spec/验收/提交决策——judge 判据门禁），implement = `delegate`（委派 coder）——主 agent 每阶段干完跑 `workflow run --file develop --step <阶段>`，判据不绿不前进（强制流程，skill 降级知识源）
+13. **`--step` 单步门禁（plan 49）**：`run --step <阶段>` 只验证该步判据（self 纯门禁跑 judge / delegate 委派+判据），跑完即停**不沿 next 链连锁跑后续**——主 agent 干完一阶段跑一次门禁，轻量；缺省（无 --step）保持现状从第一步连锁跑到 done（向后兼容）
 
 ### 什么不做（Out of Scope，必填）
 
@@ -62,6 +64,7 @@
 | step 类型语法（plan 48） | 显式 `- type: self|delegate` 字段——delegate 时 capability 必填，self 无 capability | AskUserQuestion 拍板"显式 type 字段（推荐）"——显式、语义清晰、校验严格；排除"capability 可空隐式"（忘记写 capability 时静默变 self，歧义） | §功能范围 11 |
 | self 步骤语义（plan 48） | self 纯门禁——完全跳过委派，只跑 judge 判据，不绿 → fail/abort 不前进 | AskUserQuestion 拍板"self 纯门禁（推荐）"——职责清晰（主 agent 步骤只验证不委派）；排除"self 可带委派"（同一个活两个人干，语义重复） | §功能范围 11 |
 | skill 关系（plan 48） | skill 降级知识源（怎么写细则）+ workflow 负责阶段推进强制（每阶段跑 step 判据门禁） | AskUserQuestion 拍板"skill 知识源 + workflow 强制（推荐）"——两存并行职责分工明确；排除"skill 现状不变"（强制效果弱，主 agent 仍可绕开） | §功能范围 12 |
+| --step 单步门禁（plan 49） | `run --step <阶段>` 只验证该步判据，不连锁跑后续（跑完即停）；缺省连锁跑到 done（向后兼容） | 用户拍板"A 单步门禁（推荐）"——plan 48 落地时发现 --step 现状 = 起始步骤连锁跑到 done，每阶段全跑很重；单步门禁 = 主 agent 干完一阶段跑一次轻量门禁 | §功能范围 13 |
 
 > 铁律：后续任何改动不得与已登记决策冲突——改动需先经讨论推翻决策本身，不能悄悄改。
 
@@ -93,12 +96,13 @@
 ### workflow CLI（CLI Harness 标准，`help --json` 满足 CLIHelpResponse 契约）
 
 ```
-workflow run --file <声明路径> [--instance <实例文件路径>] [--step <起始步骤>] [--timeout-ms <ms>]
+workflow run --file <声明路径> [--instance <实例文件路径>] [--step <阶段>] [--timeout-ms <ms>]
 workflow list
 workflow help --json
 ```
 
 - `run`：加载声明 → 从起始步骤（默认第一个）逐步骤推进 → **delegate 前 capability 能力前提断言（plan 45）** → 委派 capability 服务（`ctx.capabilities.delegate`，task 注入实例文件/inputs 上下文）→ 判据检查 → 分支路由；输出结构化进度（每步状态）+ 最终结论 JSON
+- `--step <阶段>`（plan 48/49）：**单步门禁**——从该步开始执行，跑完即停（**不沿 next 链连锁跑后续**）；该步之前步骤标 skipped；判据不绿 → fail/abort 不前进。缺省（无 --step）= 从第一步连锁跑到 done（向后兼容）
 - `--instance`：任务实例文件路径（`instance_workflow/develop/{slug}.md`）——执行器读取，把任务关键信息（阶段/判据/决策/plan 引用）注入每步 task（追加上下文块）
 - `list`：列出声明的 workflow（name/description/步骤数）
 - `help --json`：CLIHelpResponse 契约
@@ -164,6 +168,7 @@ description: 开发流程（阶段化可执行）
 10. **能力前提断言（plan 45）**：step.capability 声明不存在 → `ERR_WORKFLOW_CAPABILITY_PREREQ`；`judge: judge:` 判据要求 capability 有 outputContract，缺失 → 同码 fail-loud（不进入委派）
 11. **step 类型化（plan 48）**：`type: self` 步骤完全跳过委派只跑判据（不绿 → fail/abort）；`type: delegate`（或缺省）委派 + 判据；无 type 字段的存量声明默认 delegate（回归不破）
 12. **develop.md 五步类型标注（plan 48）**：orient/design/test/verify = self（judge 保留）+ implement = delegate coder——主 agent 每阶段跑 `--step <阶段>` 判据门禁，不绿不前进
+13. **--step 单步门禁（plan 49）**：`run --step <阶段>` 只跑该步判据/委派，跑完即停不连锁后续；缺省连锁跑到 done（存量回归不破）
 
 ## 待办/开放问题
 

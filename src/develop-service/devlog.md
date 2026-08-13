@@ -31,6 +31,7 @@
 - 2026-08-14：立项——spec/design/plan 46 + 三决策拍板 + agent.md 任务书 + 术语表登记
 - 2026-08-14：实现完成（委托 coder agent-165）——DevelopService（run/stage/listWorkflows）+ CLI 装配两插件 + 11 测试全绿（develop-service）+ workflow 53 存量回归全绿；复用 executor 零重写（workflow 模块零改动）
 - 2026-08-14：主 agent 文档同步——README + devlog 落盘、design 回填（workflowDir + 错误码归一化）、术语表 + AGENTS 树 + module-boundaries 红线
+- 2026-08-14（plan 49 隐含变化）：**stage 服务级 API 保留，CLI 无消费方**——workflow CLI `--step` 语义改单步门禁（plan 49），名字形式 + --step 走 executor 直连（`{startStep, singleStep: true}`），不再经 develop.stage；stage 仍是可用服务级 API（测试直测），未来如需单步门禁给 DevelopRunOptions 加 singleStep 透传（README 接线图已同步）
 
 ## 未决与 TODO
 

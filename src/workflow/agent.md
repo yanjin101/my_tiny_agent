@@ -24,6 +24,7 @@
 - 委派统一走 capability 服务（`ctx.capabilities.delegate`——同进程 cordis ctx 装配）——**不 import capability 的 runtime/**，只 import services + types（进程内服务调用）；**能力断言同样经 `ctx.capabilities.load`（服务方法），不 import runtime/**（plan 45，模块级边界 check 强制——workflow 红线在 check.config.json；capability/runtime 子路径细分 check 拦不了，靠本纪律自觉）
 - 任务实例注入（plan 45）→ `workflow-executor.ts` 的 `buildTaskContext`（--instance + step inputs 上下文块拼接，无模板引擎）；delegate 前断言在 executor 委派循环内（capability 存在 + judge 需 outputContract）
 - step 类型分流（plan 48）→ `workflow-executor.ts` 委派循环内按 `step.type`（缺省 delegate）分流——self 纯门禁（跳过委派只跑 judge）/ delegate 委派 + 判据；shape 校验在 `workflow-loader.ts`（self 无 capability + judge 必填 / delegate capability 必填）
+- 单步门禁（plan 49）→ `workflow-executor.ts` 的 `WorkflowExecutorOptions.singleStep`（跑完起始步即停不连锁）+ `commands/run.ts` 的 `--step` 接线（`{startStep, singleStep: true}`）——名字/路径形式统一 executor 直连
 
 > 接口签名以 types.ts 为单一事实源（本文件只写"往哪挂"，不重复签名）。
 

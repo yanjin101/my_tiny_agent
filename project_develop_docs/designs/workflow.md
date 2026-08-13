@@ -6,6 +6,7 @@
 > 更新（2026-08-14, plan 44）：委派通道已改——agent-gateway 迁入 capability/runtime/，workflow 委派 = 同进程 `ctx.capabilities.delegate()`（本设计正文的 agent-gateway CLI 引用均指历史决策，实际以 capability 服务为准）。
 > 更新（2026-08-14, plan 45）：**委派注入任务实例上下文**——`--instance` 显式注入实例文件上下文 + step `inputs:` 业务文件声明 + delegate 前 capability 能力前提断言（三决策拍板，见 spec §核心决策 7-9）。正文已按终态更新（含 plan 45 增量）。
 > 更新（2026-08-14, plan 48）：**step 类型化（判据门禁混合型）**——显式 `- type: self|delegate`（self = 主 agent 步骤纯门禁：跳过委派只跑判据；delegate = 委派 capability，缺省）；develop.md 五步按真实职责标注（orient/design/test/verify = self，implement = delegate）。正文已按终态更新（含 plan 48 增量）。
+> 更新（2026-08-14, plan 49）：**`--step` 单步门禁**——`run --step <阶段>` 只验证该步判据/委派，跑完即停（不沿 next 链连锁跑后续）；缺省连锁跑到 done（向后兼容）。正文已按终态更新（含 plan 49 增量）。
 
 ## 目标终态
 
@@ -136,6 +137,8 @@ export type WorkflowErrorCode = (typeof WORKFLOW_ERROR_CODES)[keyof typeof WORKF
 
 ### workflow run 执行流程
 
+> **执行推进语义（plan 49）**：`--step <阶段>` = **单步门禁**——从该步开始执行，跑完即停（不沿 next 链连锁跑后续），该步之前步骤标 skipped；缺省（无 --step）= 从第一步连锁跑到 done（向后兼容存量）。单步模式实现 = 执行完起始步后 break 循环（不执行 `currentId = step.next!`）。
+
 ```mermaid
 sequenceDiagram
     participant MA as 主 agent
@@ -152,7 +155,7 @@ sequenceDiagram
     alt 声明不存在/校验不过
         LOAD-->>CLI: ERR_WORKFLOW_UNKNOWN_WORKFLOW / INVALID_DECLARATION
     else 存在
-        loop 每个步骤（next 引用覆盖顺序）
+        loop 每个步骤（next 引用覆盖顺序；单步模式只跑起始步即停）
             alt step.type = self（plan 48 纯门禁——主 agent 步骤）
                 EXEC->>JE: 只求值判据（file/grep/cmd/judge——不委派）
                 JE-->>EXEC: passed/failed + detail
@@ -171,7 +174,9 @@ sequenceDiagram
                 end
             end
             alt pass
-                EXEC->>EXEC: 记录 pass → next 或 done
+                alt 单步模式（--step 指定）→ 记录 pass → 停（不连锁）
+                else 连锁模式（缺省）→ 记录 pass → next 或 done
+                end
             else fail
                 alt fail.action = retry 且 retries 未耗尽
                     EXEC->>EXEC: 重试该步骤
@@ -202,3 +207,4 @@ sequenceDiagram
 9. **委派前断言（fail-loud，不进委派）**（plan 45，对齐 dsh tool-ralph requireFreshProvider）——delegate 前校验 capability 声明存在 + step 契约满足（judge 判据需 outputContract）——不满足直接报 `ERR_WORKFLOW_CAPABILITY_PREREQ`，不进入委派（防止"委派了才发现形态不对"的晚失败）
 10. **step 类型分流（plan 48）**——self = 主 agent 步骤纯门禁（跳过委派只跑判据，不绿 → fail/abort 不前进）；delegate = 委派 capability + 判据——执行器按 type 分流，两类步骤共用判据/分支路由（无逻辑分叉）
 11. **skill 知识源 + workflow 强制**（plan 48）——develop-workflow skill 降级为知识源（怎么写 spec/design 细则），workflow 负责阶段推进强制（每阶段跑 step 判据门禁）——两存并行职责分工明确
+12. **单步门禁（plan 49）**——`--step` = 单步验证模式（跑完该步即停不连锁），主 agent 每阶段干完跑一次轻量门禁；缺省连锁模式（向后兼容）——单步/连锁共用同一单步执行逻辑（无逻辑分叉）

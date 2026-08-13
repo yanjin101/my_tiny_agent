@@ -41,18 +41,20 @@
 主 agent
   └─ bash 后台拉起 → workflow CLI（bin.js → main.ts → cli.ts → commands/run.ts）
       └─ run handler：new Context() + ctx.plugin(CapabilitiesService) + ctx.plugin(DevelopService)
-          ├─ 名字形式（--file develop）→ ctx.develop.run({workflow, instance, timeoutMs}) / stage({step})
+          ├─ 名字形式（--file develop，无 --step）→ ctx.develop.run({workflow, instance, timeoutMs})
           │   └─ DevelopService.run → workflow-loader.loadWorkflow（缺省 develop）
           │       └─ workflow-executor.executeWorkflow（断言 → 注入 → 委派 → 判据 → 路由）
           │           └─ ctx.capabilities.delegate → KimiProvider → 子 agent 执行
+          ├─ 名字形式 + --step（plan 49 单步门禁）→ executor 直连（{startStep, singleStep: true}）
+          │   └─ stage 服务级 API 保留（CLI 无消费方；未来如需单步门禁给 DevelopRunOptions 加 singleStep 透传）
           └─ 路径形式（含 / .md）→ resolveDeclaration + executeWorkflow 直连旁路（行为不变）
       └─ 落盘 .mypi/workflow/ → 结论 JSON
 ```
 
 ## 与 workflow CLI 的命令面关系
 
-- workflow CLI 命令面不变（--file/--instance/--step/--timeout-ms 参数契约 + 对外错误码 ERR_WORKFLOW_* 零变化）
-- 名字形式（`--file develop`）走 develop 服务链路；路径形式（含 `/` `\` `.md`）走直连旁路
+- workflow CLI 命令面不变（--file/--instance/--step/--timeout-ms 参数契约 + 对外错误码 ERR_WORKFLOW_* 零变化）——**注意 `--step` 语义已改单步门禁**（plan 49：只验证该步不连锁，非旧"起始步骤连锁"）
+- 名字形式（`--file develop`，无 --step）走 develop 服务链路；名字形式 + --step 与路径形式走 executor 直连（`--step` 单步门禁接线在 run handler）
 - 服务层错误码（ERR_DEVELOP_*）经 run handler `normalizeDevelopCode` 归一化为 ERR_WORKFLOW_*（命令面契约保持）
 
 ## 边界（不属于本模块）

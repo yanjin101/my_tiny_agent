@@ -23,11 +23,11 @@
 
 ### 1. stop 语义程序保障（e2e_intervene stop_goal 级联）
 
-**现状缺陷**（e2e 实证 2026-08-13）：`stop_goal` 只停大脑官方 goal 循环，小脑（cu_run 建的独立会话）继续跑；且大脑 stop_goal 后壳状态仍 `running`（需壳 API interrupt 才转 paused）。
+**现状缺陷**（e2e 实证 2026-08-13）：`stop_goal` 只停大脑官方 goal 循环，小脑（cu_run 建的独立会话）继续跑；且大脑 stop_goal 后agent-server状态仍 `running`（需agent-server API interrupt 才转 paused）。
 
 **目标**：主 agent 一次 `stop_goal` = 整个执行单元停（程序保障，非文档提醒）：
 - **命令链自上而下**：官方 goal stop + 注入「停止收尾」指令 → **大脑自主**：cu_abort/cu_cleanup 停小脑 → 确认小脑 paused → 自己收尾（复盘 + finish）
-- **e2e-mcp 程序保障 = 状态核对**：返回前确认大脑 + 小脑全部 paused/finished（壳状态核对，不等残留）——不代执行、不越级 interrupt 小脑（主 agent 只管大脑，大脑管小脑）
+- **e2e-mcp 程序保障 = 状态核对**：返回前确认大脑 + 小脑全部 paused/finished（agent-server状态核对，不等残留）——不代执行、不越级 interrupt 小脑（主 agent 只管大脑，大脑管小脑）
 
 **能力需求**：① 大脑能停 running 小脑（`cu_abort` 状态限制放宽——现状要求 stuck/waiting，实测 running 被拒，control plane 改进）；② goal 指令模板收尾协议明确"被叫停时：先停小脑 → 复盘 → finish"。
 
@@ -114,7 +114,7 @@ screen_layout_windows {left_hwnd, mid_hwnd?, right_hwnd, norm_left?, norm_mid?}
 - **最高接缝 = 端到端复测**：e2e_spawn 给 computer_use goal → 大脑 cu_run 搭屏 workflow（三分屏平铺就位）→ 小脑 screen_* 执行任务 → errHits 非空——唯一验收判据
 - **approval-gate 单测**：`_layout_reject` 不再拒 `screen_layout_windows`/`screen_window_move`（保留 brain-dashboard）——门控判定在此测
 - **screen-mcp layoutWindows 单测**：归一化参数 → 绝对像素计算（mock getScreenSize）→ SetWindowPos 调用断言——坐标计算正确性在此测
-- **e2e-mcp stop 级联单测**：mock client + 壳会话列表 → stop_goal 注入停止收尾指令 + 状态核对（大脑+小脑 paused）→ 断言 ok——stop 语义在此测；cu_abort running 中断单测（control plane 改进）
+- **e2e-mcp stop 级联单测**：mock client + 被管会话列表 → stop_goal 注入停止收尾指令 + 状态核对（大脑+小脑 paused）→ 断言 ok——stop 语义在此测；cu_abort running 中断单测（control plane 改进）
 - **白名单单测**：tools/list 返回 13 个 screen_*（含 windows_list/screen_size）——工具面在此测
 
 ## 成功标准

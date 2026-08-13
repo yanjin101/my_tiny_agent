@@ -24,7 +24,7 @@ graph TD
         R[e2e_result: 结论 + errHits 验收]
     end
 
-    subgraph "壳 agent-server :8000"
+    subgraph "agent-server agent-server :8000"
         REST[会话 / ACP / 事件流]
     end
 
@@ -94,7 +94,7 @@ graph LR
 ### 4.1 进程形态
 
 - 独立入口 `openhand_service/tools/e2e-mcp.ts`（tsx 跑，`--http --port 8126`）
-- 复用 `createOpenHandsClient`（连壳 :8000）+ `http-mcp.ts`（streamable-http 传输层）+ 官方 goal 端点（conversation_router.goal start/stop/resume + agent_final_response）
+- 复用 `createOpenHandsClient`（连agent-server :8000）+ `http-mcp.ts`（streamable-http 传输层）+ 官方 goal 端点（conversation_router.goal start/stop/resume + agent_final_response）
 - **进程级单例**（坑 58：http MCP 状态跨请求——本 MCP 无状态，client 单例）
 - service-manager 加第 4 个长驻进程 `e2e-mcp`（:8126，pid 文件 + 端口就绪）
 
@@ -102,10 +102,10 @@ graph LR
 
 | 工具 | 实现 | 数据源 | v2 语义 |
 |------|------|--------|---------|
-| `e2e_spawn` | `client.goalStart({ objective: goal 指令模板 })`——goal 指令 = SKILL.md 大脑指令模板（替换 goal/验收占位符）；官方后台自治循环（非单轮 prompt） | 壳 REST POST /conversations + POST /{id}/goal | 起点不变：建大脑会话给 goal |
-| `e2e_observe` | `c.status()`（会话状态）+ 官方 GoalStatus（含 verdict）+ 阶段汇报（壳事件） | 壳 REST / 事件 | **观测**（无副作用）——不自主判停滞 |
-| `e2e_intervene` | `c.goalStop()/c.abort()/c.finish()`——按 action 分发（stop_goal / abort / finish） | 壳 REST | **仅用户叫停时终止**——无主 agent 自主介入语义 |
-| `e2e_result` | 官方 `final_response`（GET /conversations/{id}/agent_final_response）+ goal_memory 复盘落盘确认（读 `goal_memory/<goal>/audits/` 最新 postmortem mtime）+ errHits 确定性验收 | 壳 REST + 文件系统 | **程序判定**（errHits 非空=完成），主 agent 只转达 |
+| `e2e_spawn` | `client.goalStart({ objective: goal 指令模板 })`——goal 指令 = SKILL.md 大脑指令模板（替换 goal/验收占位符）；官方后台自治循环（非单轮 prompt） | agent-server REST POST /conversations + POST /{id}/goal | 起点不变：建大脑会话给 goal |
+| `e2e_observe` | `c.status()`（会话状态）+ 官方 GoalStatus（含 verdict）+ 阶段汇报（agent-server 事件） | agent-server REST / 事件 | **观测**（无副作用）——不自主判停滞 |
+| `e2e_intervene` | `c.goalStop()/c.abort()/c.finish()`——按 action 分发（stop_goal / abort / finish） | agent-server REST | **仅用户叫停时终止**——无主 agent 自主介入语义 |
+| `e2e_result` | 官方 `final_response`（GET /conversations/{id}/agent_final_response）+ goal_memory 复盘落盘确认（读 `goal_memory/<goal>/audits/` 最新 postmortem mtime）+ errHits 确定性验收 | agent-server REST + 文件系统 | **程序判定**（errHits 非空=完成），主 agent 只转达 |
 
 ### 4.3 goal 指令模板
 
@@ -116,7 +116,7 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 > **背景（实证，两轮 e2e 复现）**：大脑的"环境准备（三分屏）"约束力不足——v9/v10 两轮大脑都**读了** workflow 的阶段 0a 但零 `screen_window_move` 布局调用。根因不是"没看到"，是**注入层级错位**：身份认知（为谁干活/用户在看/观测面是义务）被放在 **objective（user 消息）** 里，大脑把它当"任务清单里可权衡的一步"而非"存在方式"。用户定：**任务开始要有程序化机制（kimi 原生，不靠 LLM 自觉），大脑每次启动/重启都重新检查环境文件（用户最新指示）**。
 
 **机制（实证 + 源码双重确认）**：
-- **SessionStart hook 对 kimi acp 会话生效（实证 2026-08-08）**：起 `kimi acp` 会话（壳 spawn 大脑同款），config.toml 配 `[[hooks]] event="SessionStart"` 写标记文件 → 会话创建后标记文件**已写入** ✓。kimi acp 是完整 app（KimiHarness → agent-core-v2），加载 `IConfigService` 的 `[[hooks]]` 并执行。
+- **SessionStart hook 对 kimi acp 会话生效（实证 2026-08-08）**：起 `kimi acp` 会话（agent-server spawnwn 大脑同款），config.toml 配 `[[hooks]] event="SessionStart"` 写标记文件 → 会话创建后标记文件**已写入** ✓。kimi acp 是完整 app（KimiHarness → agent-core-v2），加载 `IConfigService` 的 `[[hooks]]` 并执行。
 - **startup 和 resume 都触发（源码）**：`SessionCreateSource = 'startup' | 'resume' | 'fork'`（`agent-core-v2/src/session/sessionLifecycleHooks/sessionLifecycleHooks.ts:18`），`SessionExternalHooksService` 在 `onDidCreateSession`（非 fork 源）触发 `SessionStart`——**大脑重启/被打断后 resume 重触发** ✓
 - **AGENTS.md 变化自动重载注入（源码）**：`WorkspaceInstructionsService` watch AGENTS.md 文件，变化 → reload + `onDidChange` → profile 服务 re-read → 注入更新（`workspaceInstructionsService.ts` + `instructionsProvider.ts`）✓
 - **AGENTS.md = kimi 身份注入通道（源码）**：`prepareSystemPromptContext` → `loadAgentsMdForRoots(deps, brandHome, [workDir])`——按 workDir 的 git root→leaf 目录链收集，注入 system prompt（"injected in full"）
@@ -128,7 +128,7 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 3. **AGENTS.md 注入**（内容通道）：kimi 检测到 AGENTS.md 变化 → 自动重载 → 大脑 system prompt 含最新环境指示
 
 **为什么不是改 workDir / 静态 AGENTS.md（排除理由）**：
-- workDir 方案（brain-home 专属目录）：改动 e2e_spawn 默认 workDir = 影响面大、AGENTS.md 注入链依赖 workDir、壳不透传 additionalDirs 有读写风险——用户否：**"创建时不是能指定 agentProfile 吗，修改一开始创建时注入的文件就好了"**
+- workDir 方案（brain-home 专属目录）：改动 e2e_spawn 默认 workDir = 影响面大、AGENTS.md 注入链依赖 workDir、agent-server不透传 additionalDirs 有读写风险——用户否：**"创建时不是能指定 agentProfile 吗，修改一开始创建时注入的文件就好了"**
 - 静态 AGENTS.md：内容写死，用户改环境文件不生效——**环境文件必须动态**（用户最新指示）
 
 **实现改动**：
@@ -151,9 +151,9 @@ e2e_spawn 的 instruction = `goal_runtime/SKILL.md`「建大脑会话的指令�
 4. **AGENTS.md 专属节通用化**：hook 写入的节对**所有加载项目根 AGENTS.md 的 kimi 会话生效**（主 agent / 大脑 / 小脑——AGENTS.md 按 workDir git root→leaf 收集注入）。三分屏义务对主 agent 观测者同样有意义（主 agent 不碰屏幕 = 观测者纪律），节内容设计成通用观测纪律。**节模板必须过 check**（doc-flow-diagram 若含流程描述会要求 mermaid 图——节内容写"指示/义务"不写"步骤"；doc-reference-freshness 不引用路径/诊断码）。
 5. **e2e-mcp.ts GOAL_INSTRUCTION_TEMPLATE**：加回「环境准备（三分屏）」段（e2e-mcp.ts:60-85 内联模板裁剪了三分屏——约束 3 补回：大脑闭环第一义务 = 确认 env.md 已注入 + 三分屏就位（小脑 screen_* 布局，主 agent 不碰屏幕坑 34））。
 
-### 4.4.2 Bash 门控（per-run 注入 + approval-gate 壳回调，2026-08-12 终局——源码取证 + 集成验证实证）
+### 4.4.2 Bash 门控（per-run 注入 + approval-gate agent-server回调，2026-08-12 终局——源码取证 + 集成验证实证）
 
-> 背景：用户指出"大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"——大脑/小脑必须物理禁 bash，三分屏操作面只能走小脑 screen_* 点图标（用户路径）。**门控位置 = 壳 `request_permission` 回调**（approval-gate monkey-patch）。
+> 背景：用户指出"大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"——大脑/小脑必须物理禁 bash，三分屏操作面只能走小脑 screen_* 点图标（用户路径）。**门控位置 = agent-server `request_permission` 回调**（approval-gate monkey-patch）。
 
 **机制（源码实证 + 端到端铁证，2026-08-12）**：
 
@@ -164,25 +164,25 @@ openhands 建会话传 sessionMode: "default"（ACP modeId → acpModeToToggles(
     DEFAULT_APPROVE_TOOLS（default-tool-approve.ts：Read/Grep/Glob/WebSearch/Agent/Goal 系列——不含 Bash）
     → 兜底 FallbackAsk（fallback-ask.ts）→ kind: 'ask'
   → kimi 产 ask（wire interaction.request approval）→ 发 session/request_permission（ACP client SDK
-    acp/client/router.py 自动路由）→ 壳 _OpenHandsACPBridge.request_permission 回调（acp_agent.py:1410）
+    acp/client/router.py 自动路由）→ agent-server _OpenHandsACPBridge.request_permission 回调（acp_agent.py:1410）
   → approval-gate monkey-patch 三态门控：Bash → DeniedOutcome(cancelled) reject（端到端铁证
     `Tool "Bash" was not run because the approval request was cancelled.`）；白名单（screen_*）→ approve；
     其他 → 放行
 ```
 
 **关键取证**：
-- **mode 决定审批流**：manual 产 ask（壳回调被调，approval-gate 可拦截）/ **yolo/auto 直接 approve**（`yolo-mode-approve`/`auto-mode-approve` policy 在 fallback-ask 之前——壳回调零调用，门控不参与）。**yolo 实验 ≠ manual 结果**（2026-08-12 教训：曾 6 方向曲解源码）
+- **mode 决定审批流**：manual 产 ask（agent-server回调被调，approval-gate 可拦截）/ **yolo/auto 直接 approve**（`yolo-mode-approve`/`auto-mode-approve` policy 在 fallback-ask 之前——agent-server回调零调用，门控不参与）。**yolo 实验 ≠ manual 结果**（2026-08-12 教训：曾 6 方向曲解源码）
 - **kimi 的 mode 来源（双通道）**：① **per-run 注入（推荐）**：openhands `acp_session_mode` → `set_session_mode('default')`（acp_agent.py:2919——kimi unknown provider 时**显式传才生效**，之前未传导致 mode_id=None 跳过）→ kimi `setMode` → `setPermission`；② **用户 config**：`~/.kimi-code/config.toml` `default_permission_mode`（agent-core-v2 `bindBootstrap` :197 应用）——per-run 注入优先且**主 agent 不受影响**（2026-08-12 端到端铁证）
 - **ACP `session/new` 参数**只有 `_meta`/`additionalDirectories`/`cwd`/`mcpServers`（无 agent/工具面参数——排除 agent 文件 disallowedTools 路线；workspace `.agents/agents/*.md` 发现但不激活，ACP 会话无 profileName 选择）
-- **壳回调收到 ACP `ToolCallUpdate`**（字段 `title`/`raw_input`/`tool_call_id`，**无 name/tool**）——approval-gate `_tool_name`/`_layout_reject` 必须用 title/raw_input 提取（2026-08-12 修复；初版只提取 name/tool → 空 → pass → auto-approve 放行）
-- **Bash 在 kimi 进程内执行**：openhands 壳 `create_terminal` 等 `raise NotImplementedError("ACP server handles terminal operations")`（未声明 terminal 能力）——壳只能事后收事件，唯一拦截点 = request_permission 回调
+- **agent-server回调收到 ACP `ToolCallUpdate`**（字段 `title`/`raw_input`/`tool_call_id`，**无 name/tool**）——approval-gate `_tool_name`/`_layout_reject` 必须用 title/raw_input 提取（2026-08-12 修复；初版只提取 name/tool → 空 → pass → auto-approve 放行）
+- **Bash 在 kimi 进程内执行**：openhands agent-server `create_terminal` 等 `raise NotImplementedError("ACP server handles terminal operations")`（未声明 terminal 能力）——agent-server只能事后收事件，唯一拦截点 = request_permission 回调
 
 **落地**：
 1. **per-run 注入**：openhands 建大脑/小脑会话传 `sessionMode: "default"`（transport sessionMode → `acp_session_mode` → `set_session_mode('default')` → kimi `setMode('default')` → `setPermission(manual)`）——**主 agent 独立会话不传保持 yolo，无需改全局 config**（2026-08-12 端到端铁证：yolo config + sessionMode=default → Bash reject）。**备选**：全局 config `default_permission_mode = "manual"`（影响主 agent，需 /yolo 覆盖）。**状态：✅ 已验证（plan 35）**
 2. **approval-gate 注入落地**：agent-server 启动 wrapper exec `approvalGatePatchCode()` 生成的 Python monkey-patch（`_OpenHandsACPBridge.request_permission` 门控）——service-manager 选型 = wrapper 方案（`.mypi/service/agent-server-wrapper.py` 预加载 acp_agent → exec patch → `runpy.run_module("openhands.agent_server")`），patch 单一事实源 = `approvalGatePatchCode()`（service-manager import src/openhands-client/approval-gate.ts）。**已实现 + 集成验证（plan 35）**
 3. **门控规则**：三态决策 `decideApprovalGate`——布局保护（reject）→ Bash（reject）→ 白名单（approve）→ 其他（pass）；布局保护 > 白名单（screen_window_move 仍 reject）；`APPROVAL_GATE_ENABLED` 开关保留。**已实现（plan 35）**
 
-**注意（manual 模式副作用）**：manual 下所有非默认工具都 ask——白名单工具（screen_*）也走壳审批（程序化秒批，多一次 ACP 往返，延迟可接受）；kimi 默认 approve 工具（Read/Grep/WebSearch 等）不触发（policy 第 10 条命中）——正常闭环不受影响。
+**注意（manual 模式副作用）**：manual 下所有非默认工具都 ask——白名单工具（screen_*）也走agent-server审批（程序化秒批，多一次 ACP 往返，延迟可接受）；kimi 默认 approve 工具（Read/Grep/WebSearch 等）不触发（policy 第 10 条命中）——正常闭环不受影响。
 
 ## 5. 主 agent 挂载（约束工具面）
 
@@ -224,7 +224,7 @@ sequenceDiagram
     participant UA as 用户
     participant MA as 主 agent（观测者）
     participant E2E as e2e MCP
-    participant Shell as 壳 agent-server
+    participant Shell as agent-server agent-server
     participant Brain as 大脑（cu_* 闭环）
     participant Judge as 官方 goal 循环
 
@@ -269,7 +269,7 @@ sequenceDiagram
 | 风险 | 缓解 |
 |------|------|
 | 主 agent 宿主工具（bash）仍可读/操作屏幕（绕过 e2e MCP） | 宿主工具是 kimi 侧能力，mypi 无法约束——**e2e MCP 约束的是"computer-use 业务面"**，宿主 shell 属主 agent 自有能力（设计边界：skill 说明"业务面只用 e2e MCP"） |
-| e2e_observe 进度快照数据源（壳事件/GoalStatus） | 复用壳 REST c.status + 官方 GoalStatus——先确定性（状态字段），阶段汇报为增强 |
+| e2e_observe 进度快照数据源（agent-server 事件/GoalStatus） | 复用agent-server REST c.status + 官方 GoalStatus——先确定性（状态字段），阶段汇报为增强 |
 | e2e_result 的 goal_memory 落盘确认 | 读 audits 最新 postmortem mtime（复盘已写）——brain 侧 cu_review 是唯一写通道（已白名单校验） |
 | "用户叫停才介入"的触发形态 | e2e_intervene 只暴露终止类 action（stop_goal/abort/finish），无介入类 action——工具面语义即约束；skill 说明"只在用户叫停时调用" |
 | 主 agent 遗忘"不自主判停滞" | skill 观测者定位写死 + e2e_intervene 无自主介入语义（工具面收窄）——双保险 |

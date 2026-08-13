@@ -4,8 +4,8 @@
 
 | 文档 | 回答什么 | 状态 |
 |------|---------|------|
-| `openhands-shell.md` | 交互层架构：壳 + openhands-client 消费层 + brain-control MCP 工具面 + **进程生命周期管理（App 级 service）**——**v3 supervision-hardening 版**（2026-08-06 重写：MCP http 长驻 + service 统一进程管理 + 交互层功能边界；2026-08-07 代码事实核对：路径/待办状态同步；旧版归档） | 当前 |
-| `brain-dashboard.md` | 大脑观测面板：三页面布局 + 壳 API 消费 + brain-events 端点 | 当前（2026-08-06 新建，待评审） |
+| `openhands-shell.md` | 交互层架构：agent-server + openhands-client 消费层 + brain-control MCP 工具面 + **进程生命周期管理（App 级 service）**——**v3 supervision-hardening 版**（2026-08-06 重写：MCP http 长驻 + service 统一进程管理 + 交互层功能边界；2026-08-07 代码事实核对：路径/待办状态同步；旧版归档） | 当前 |
+| `brain-dashboard.md` | 大脑观测面板：三页面布局 + agent-server API 消费 + brain-events 端点 | 当前（2026-08-06 新建，待评审） |
 | `screen-mcp.md` | 自研 screen-mcp 引擎（L1 手眼，替代 nuphus）：技术栈/双通道/准确率/性能 | 当前（代码事实：`mcp_service/mcp_tools/screen-mcp/` + `openhand_service/tools/` 消费层） |
 
 **归档历史**：`designs/archive/openhands-shell-2026-08-04.md`（v1 设计稿）→ `openhands-shell-2026-08-06-code-fact.md`（v2 代码事实版）→ `openhands-shell-2026-08-06-supervision-hardening.md`（v2 + §3.4 增量，2026-08-06 归档）→ 当前 v3 重写版；`designs/archive/engine-2026-08-06-archived.md`（旧 MVP 引擎设计——nuphus adapter + engine.ts run/resume + kimi -p 反射弧 + stdio 插件，D7 换自研 screen-mcp、D8 大脑解耦后归档，仅追溯）。

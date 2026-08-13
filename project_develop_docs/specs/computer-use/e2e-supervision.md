@@ -6,7 +6,7 @@
 
 ## 业务场景
 
-大脑（壳内被管 agent）自主闭环（写 workflow → 驱动小脑 → 观察 → 复盘 → 迭代）完成 goal。主 agent **不执行、不裁判、只观测**：和用户一起看进度，仅在用户叫停时介入终止。**约束工具面 = 主 agent 会话只挂 e2e MCP**，职责隔离程序化。
+大脑（agent-server 内被管 agent）自主闭环（写 workflow → 驱动小脑 → 观察 → 复盘 → 迭代）完成 goal。主 agent **不执行、不裁判、只观测**：和用户一起看进度，仅在用户叫停时介入终止。**约束工具面 = 主 agent 会话只挂 e2e MCP**，职责隔离程序化。
 
 **v1 → v2 变更依据**（研究 `research/2026-08-07-0930-openhands-goal-api-logic.md` §9.5 + `research/2026-08-07-0952-openhands-goal-docs.md`）：
 - **裁判不能下场动手**是官方 goal 设计准则（audit vs driver 分离）——主 agent 兼任裁判 = 双重身份（开发/裁判）切换靠自觉 = 弱约束
@@ -17,7 +17,7 @@
 
 ### 什么要做
 
-- e2e MCP 4 工具（`e2e_spawn` / `e2e_observe` / `e2e_intervene` / `e2e_result`），内部封装官方 goal 端点 + 壳 REST + goal_memory 读
+- e2e MCP 4 工具（`e2e_spawn` / `e2e_observe` / `e2e_intervene` / `e2e_result`），内部封装官方 goal 端点 + agent-server REST + goal_memory 读
 - 主 agent 会话工具面**只挂 e2e MCP**（看不到 cu_*/screen_*）——越权形态程序化消灭
 - skill（computer-use-screen-operator）升级为观测者定位
 - e2e 闭环跑通：大脑 cu_* 闭环 + 官方 goal 裁判 + errHits 确定性验收 → errHits 非空
@@ -65,15 +65,15 @@
 ## 落地登记（2026-08-12 约束 3：Bash 门控 + 三分屏环境准备——agent-server 层门控 + SessionStart hook）
 
 > 背景：约束 1/2 落地后（大脑挂 brain-link + 主 agent 观测工具面），约束 3 仍缺两部分——**① Bash 门控**（大脑/小脑物理禁 bash——用户："大脑不应该自己决策点开左下角 vscode 图标打开吗 或许只有禁用才能彻底根除走捷径行为"）；**② 三分屏环境准备**（spec 决策 5 已拍板机制：SessionStart hook + 环境文件 + AGENTS 注入）。**Bash 门控方案沿革（2026-08-12 源码取证 + 集成验证实证终局）**：
-> - **初版（壳回调门控）**：`acp_session_mode=manual` → kimi policy 链兜底 `FallbackAsk` → 发 `request_permission` → 壳 `_OpenHandsACPBridge.request_permission` 回调门控（approval-gate monkey-patch：Bash reject / 白名单 approve）——**集成验证一度误判失败**（yolo 模式 kimi 不发 request_permission）。
-> - **真相（2026-08-12 小实验 + 源码取证）**：yolo 模式 `yolo-mode-approve` 直接 approve，kimi 不发 request_permission（wire 铁证）——**但 manual 模式 kimi 产 ask + 发 request_permission + 壳回调被调**（CALLED 日志实证）。初版 patch `_tool_name` 只提取 `name/tool`，而壳回调收到 ACP SDK `ToolCallUpdate`（字段 `title`/`raw_input`，无 name/tool）→ 提取空 → pass → auto-approve 放行。**修复 `_tool_name`/`_layout_reject` 支持 title/raw_input 后，Bash 被 reject**（端到端铁证：`raw_output: "Tool "Bash" was not run because the approval request was cancelled."`）。
-> - **定版 = per-run 会话级注入 + approval-gate 壳回调**：openhands 建大脑/小脑会话传 `sessionMode: "default"`（ACP modeId → `acpModeToToggles('default').permission = manual`）→ kimi 会话走审批流 + approval-gate 壳回调三态门控（Bash reject / 白名单 screen_* approve / 其他放行）。**主 agent 独立会话不传 sessionMode 保持 yolo——无需改全局 config**（2026-08-12 端到端铁证：yolo config 下 sessionMode=default 注入仍生效）。**官方文档佐证**：`session/request_permission` 标"是"（[kimi acp 参考](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)）。
+> - **初版（agent-server回调门控）**：`acp_session_mode=manual` → kimi policy 链兜底 `FallbackAsk` → 发 `request_permission` → agent-server `_OpenHandsACPBridge.request_permission` 回调门控（approval-gate monkey-patch：Bash reject / 白名单 approve）——**集成验证一度误判失败**（yolo 模式 kimi 不发 request_permission）。
+> - **真相（2026-08-12 小实验 + 源码取证）**：yolo 模式 `yolo-mode-approve` 直接 approve，kimi 不发 request_permission（wire 铁证）——**但 manual 模式 kimi 产 ask + 发 request_permission + agent-server回调被调**（CALLED 日志实证）。初版 patch `_tool_name` 只提取 `name/tool`，而agent-server回调收到 ACP SDK `ToolCallUpdate`（字段 `title`/`raw_input`，无 name/tool）→ 提取空 → pass → auto-approve 放行。**修复 `_tool_name`/`_layout_reject` 支持 title/raw_input 后，Bash 被 reject**（端到端铁证：`raw_output: "Tool "Bash" was not run because the approval request was cancelled."`）。
+> - **定版 = per-run 会话级注入 + approval-gate agent-server回调**：openhands 建大脑/小脑会话传 `sessionMode: "default"`（ACP modeId → `acpModeToToggles('default').permission = manual`）→ kimi 会话走审批流 + approval-gate agent-server回调三态门控（Bash reject / 白名单 screen_* approve / 其他放行）。**主 agent 独立会话不传 sessionMode 保持 yolo——无需改全局 config**（2026-08-12 端到端铁证：yolo config 下 sessionMode=default 注入仍生效）。**官方文档佐证**：`session/request_permission` 标"是"（[kimi acp 参考](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html)）。
 > - 三分屏部分：config.toml 只加载用户级（源码取证），hook 注册走用户级 config.toml（既有先例：PreToolUse test-guard + Stop compliance-self-check 已注册）。
 
 | 项 | 落地内容 | 状态 |
 |----|---------|------|
 | **Bash 门控（per-run 注入）** | openhands 建大脑/小脑会话传 `sessionMode: "default"`（transport sessionMode → `acp_session_mode` → `set_session_mode('default')`（acp_agent.py:2919）→ kimi `setMode('default')` → `setPermission(manual)`）——**yolo config 下仍生效**（端到端铁证：`Tool "Bash" was not run because the approval request was cancelled.`）；**主 agent 不受影响**，无需改全局 config | ✅ 已验证（plan 35：yolo config + sessionMode=default → Bash reject） |
-| **Bash 门控（壳回调，approval-gate）** | agent-server 启动 wrapper exec monkey-patch `_OpenHandsACPBridge.request_permission`——三态门控（布局保护/Bash reject + 白名单 approve）。**`_tool_name`/`_layout_reject` 支持 ACP `ToolCallUpdate`（title/raw_input 提取）**——2026-08-12 集成验证修复 | ✅ 已实现 + 集成验证（manual 会话 Bash reject，`raw_output` cancelled 铁证） |
+| **Bash 门控（agent-server回调，approval-gate）** | agent-server 启动 wrapper exec monkey-patch `_OpenHandsACPBridge.request_permission`——三态门控（布局保护/Bash reject + 白名单 approve）。**`_tool_name`/`_layout_reject` 支持 ACP `ToolCallUpdate`（title/raw_input 提取）**——2026-08-12 集成验证修复 | ✅ 已实现 + 集成验证（manual 会话 Bash reject，`raw_output` cancelled 铁证） |
 | 环境文件 | 新增 `.mypi/goal_memory/env.md`（用户最新指示模板——三分屏义务 + 环境准备要求 + 用户优先级占位；用户随时改，每次大脑启动 hook 重读） | 已完成（plan 35） |
 | SessionStart hook 脚本 | 新增 `.agents/hooks/session-start-env/handler.mjs`：workDir 项目检测（env.md 存在）→ 读 env.md → 渲染 AGENTS.md 专属节「大脑环境指示（hook 维护）」→ 幂等更新项目根 AGENTS.md（内容相同跳过写入，防 git 工作区脏） | 已完成（plan 35） |
 | hook 注册 | 用户级 `~/.kimi-code/config.toml` 加 `[[hooks]] event="SessionStart"`（kimi acp 只加载用户级 config——源码取证；脚本 workDir 项目检测防污染其他项目） | 已完成（plan 35） |
@@ -149,13 +149,13 @@
 | `e2e_intervene` | action（stop_goal / abort / finish）+ reason + instruction | 结果 | **仅用户叫停时终止**：stop_goal（官方 goal stop，可 resume）/ abort（弃会话）/ finish（收尾）。**不再有主 agent 自主介入语义** |
 | `e2e_result` | goalId（可选） | 最终结论：官方 final_response + errHits 确定性验收 + goal_memory 复盘落盘确认 | **程序判定**（errHits 非空=完成），主 agent 只转达 |
 
-**约束**：主 agent **只挂 e2e MCP**（不挂 brain-control）——cu_*/screen_* 全部不可见（越权形态消灭）。e2e MCP 内部封装官方 goal 端点（spawn/observe/stop/resume）+ 壳 REST（会话状态/结论）+ goal_memory 读（复盘确认）。
+**约束**：主 agent **只挂 e2e MCP**（不挂 brain-control）——cu_*/screen_* 全部不可见（越权形态消灭）。e2e MCP 内部封装官方 goal 端点（spawn/observe/stop/resume）+ agent-server REST（会话状态/结论）+ goal_memory 读（复盘确认）。
 
 ## 小脑形态（spec 依据，防误判"实现偏离"）
 
-**小脑 = 壳内 ACPAgent 会话（带 session 的 kimi agent runtime），不是无 session 反射弧**——依据：
+**小脑 = agent-server 内 ACPAgent 会话（带 session 的 kimi agent runtime），不是无 session 反射弧**——依据：
 - `specs/computer-use/architecture.md` §1.1：「为什么 L3 叫小脑（不叫反射弧）」——L3 的感知→判断→动作**经过 LLM 语义理解**，长时间自动执行，不属于一次性反射
-- `goal_runtime/SKILL.md`：「workflow 是给 screen-operator（小脑，壳内 ACPAgent spawn 的 kimi agent runtime）的执行指引」
+- `goal_runtime/SKILL.md`：「workflow 是给 screen-operator（小脑，agent-server 内 ACPAgent spawn 的 kimi agent runtime）的执行指引」
 
 本轮验证实证：小脑会话 = ACPAgent（kimi acp）、**有 session**（379 事件连续执行）、执行 workflow 后 finished——**与 spec 一致**。
 
@@ -166,9 +166,9 @@
 在哪个边界测试——优先已有接缝、用最高接缝、越少越好：
 
 - **最高接缝 = 端到端闭环**：大脑跑 workflow → `e2e_result` 返回 errHits 非空——唯一验收判据（对应成功标准最后一条）
-- **官方 goal 端点层**（已有接缝，薄封装）：`POST /conversations/{id}/goal` + `GET /conversations/{id}/agent_final_response`——spawn/result 工具正确性在此测（curl 直连壳验证返回结构）
+- **官方 goal 端点层**（已有接缝，薄封装）：`POST /conversations/{id}/goal` + `GET /conversations/{id}/agent_final_response`——spawn/result 工具正确性在此测（curl 直连agent-server验证返回结构）
 - **e2e MCP 工具面**（HTTP 契约）：`tools/list` 返回 4 个 e2e_* + 参数 schema——工具注册/参数校验在此测
-- **壳 REST**：会话状态/结论读取（e2e_observe / e2e_result 的信息源）
+- **agent-server REST**：会话状态/结论读取（e2e_observe / e2e_result 的信息源）
 
 理想一个接缝（端到端闭环）；中间两层用于快速定位（工具层出错先查 tools/list 与 curl goal 端点，再进闭环）。
 
@@ -193,6 +193,6 @@
 
 ## 待办/开放问题
 
-- e2e_observe 的进度快照信息源：壳 REST（会话状态）+ 官方 goal 状态事件（GoalStatus，含 verdict）+ 壳事件（阶段汇报）
+- e2e_observe 的进度快照信息源：agent-server REST（会话状态）+ 官方 goal 状态事件（GoalStatus，含 verdict）+ agent-server 事件（阶段汇报）
 - 主 agent cron 的语义变更：从"判停滞介入"改为"空闲唤醒提醒用户看进度"——cron prompt 怎么写
 - skill 升级 vs 新增：computer-use-screen-operator 升级为观测者定位（避免两份）

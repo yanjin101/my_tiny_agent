@@ -5,7 +5,7 @@
 
 ## 0. 一句话（trivial）
 
-**执行者是带记忆的有状态 agent，会话要复用（初次创建，之后 resume）**。当前每轮新建的根因是两个"删 state"动作（`cu_run` 删 engine.state + e2e 前清残留）丢掉了会话 id。修法：**StateStore 加 `resetTaskState()`——只清任务状态（execution_status/workflow/stage/checkpoint/escalation），保留 session_id**。复用会话 id 后，壳不新增会话目录（堆积根治），kimi 历史累积（执行者带记忆）。
+**执行者是带记忆的有状态 agent，会话要复用（初次创建，之后 resume）**。当前每轮新建的根因是两个"删 state"动作（`cu_run` 删 engine.state + e2e 前清残留）丢掉了会话 id。修法：**StateStore 加 `resetTaskState()`——只清任务状态（execution_status/workflow/stage/checkpoint/escalation），保留 session_id**。复用会话 id 后，agent-server不新增会话目录（堆积根治），kimi 历史累积（执行者带记忆）。
 
 ## 1. 根因分析（为什么每轮新建）
 
@@ -83,7 +83,7 @@ resetTaskState(): StateSnapshot {
 ```
 cu_run → resetTaskState()（execution_status→IDLE，session_id 保留）
   → c.run()：session_id !== null → sessionResume（复用，不新建）
-  → 壳：对既有会话 run（续跑语义）
+  → agent-server：对既有会话 run（续跑语义）
   → kimi：同会话历史累积（第二次能看到第一次的 workflow/结果）——执行者带记忆
 ```
 
@@ -101,22 +101,22 @@ e2e_spawn → goalStart()：existingSession = 保留的 session_id ≠ null
 
 ## 4. 会话堆积修复
 
-- **不再新增**：复用后壳 `conversations/` 目录数量稳定（每角色一个）
+- **不再新增**：复用后agent-server `conversations/` 目录数量稳定（每角色一个）
 - **历史 50 个**：一次性归档（`~/agent/openhands-sdk/workspace/conversations/` 下旧目录移到 `archive/`），后续不再堆积
-- **不删 kimi session**：壳 base_state.json 自动持久化 acp_session_id，恢复时 load_session（壳原生机制，零改动）
+- **不删 kimi session**：agent-server bashe_state.json 自动持久化 acp_session_id，恢复时 load_session（agent-server 原生机制，零改动）
 
 ## 5. 风险与缓解
 
 | 风险 | 缓解 |
 |------|------|
 | 复用后旧任务上下文污染新任务 | spec 明确这是架构特性（执行者带记忆）；任务边界靠 workflow 指令 + goal_memory；e2e 测试用"忽略旧任务"注入模拟无记忆态（测试体系） |
-| resetTaskState 后壳侧会话实际状态非 IDLE（如 PAUSED/STUCK） | run/goalStart 前需确认壳状态——壳才是权威（坑 50 教训）：复用前先 status() 读壳状态，非 IDLE 用 cleanup/reset 对齐 |
-| 已有 50 个会话的 kimi session 残留（磁盘占用） | 归档目录即可（壳重读 catalog 忽略 archive/）；kimi session 磁盘由 kimi 管理，不手动删 |
+| resetTaskState 后agent-server 侧会话实际状态非 IDLE（如 PAUSED/STUCK） | run/goalStart 前需确认agent-server状态——agent-server才是权威（坑 50 教训）：复用前先 status() 读agent-server状态，非 IDLE 用 cleanup/reset 对齐 |
+| 已有 50 个会话的 kimi session 残留（磁盘占用） | 归档目录即可（agent-server重读 catalog 忽略 archive/）；kimi session 磁盘由 kimi 管理，不手动删 |
 | e2e 前"清残留"习惯改 resetTaskState 后，client 复用旧 transport | 复用前提是 client/transport 存活；service 重启场景（服务停了再起）状态从磁盘恢复，session_id 仍在（state 文件不删） |
 
 ## 6. 验收（可机检）
 
-1. 连续两次 `cu_run` → 壳 `conversations/` 目录数量不增（复用同一小脑会话 id）
+1. 连续两次 `cu_run` → agent-server `conversations/` 目录数量不增（复用同一小脑会话 id）
 2. 连续两次 `e2e_spawn` → 复用同一大脑会话 id
 3. 复用后新任务不被旧 running 状态阻塞（坑 50 不复发）
 4. 全量测试 + check 通过
@@ -126,4 +126,4 @@ e2e_spawn → goalStart()：existingSession = 保留的 session_id ≠ null
 - spec：`specs/computer-use/session-reuse.md`
 - 架构决策：`specs/computer-use/architecture.md`（D8/D9）
 - 坑 50：`audits/postmortem-2026-08-06-d8-brain-acp-implementation.md`
-- 调研：子 agent 调研纪要（壳 ACPAgent load_session 语义：复用 = 历史完整累积；无"复用 id + 清空历史"原语；fork 共享 kimi 会话）
+- 调研：子 agent 调研纪要（agent-server ACPAgent load_session 语义：复用 = 历史完整累积；无"复用 id + 清空历史"原语；fork 共享 kimi 会话）

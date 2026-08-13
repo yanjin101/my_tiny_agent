@@ -26,7 +26,7 @@ graph TD
         STOP[stop_goal 级联：事件流找小脑 id → interrupt]
     end
 
-    subgraph "壳（agent-server :8000）"
+    subgraph "agent-server（agent-server :8000）"
         GOAL[官方 goal 循环<br/>judge_goal + errHits]
         CONV[会话管理<br/>sessionNew/interrupt/events]
     end
@@ -96,7 +96,7 @@ export interface StopGoalCascadeResult {
   ok: boolean; // 全部 paused/finished
 }
 // 时序：goal stop + 注入停止收尾指令 → 大脑自主停小脑（cu_abort/cleanup）→ 自收尾
-// → e2e-mcp 核对壳状态（大脑 + 小脑）——命令链自上而下，不越级 interrupt 小脑
+// → e2e-mcp 核对agent-server状态（大脑 + 小脑）——命令链自上而下，不越级 interrupt 小脑
 ```
 
 ### cu_abort 状态放宽（control plane 改进——大脑能停 running 小脑）
@@ -155,7 +155,7 @@ export const EXPOSED_TOOL_NAMES: readonly string[] = [
 | approval-gate：门控裁决 | 不做状态化门控（搭屏期/任务期分别裁决——spec 决策 5 否掉） |
 | 小脑：执行（含移窗动作） | 不做多工具整体分析（肌肉记忆 = 单工具复盘） |
 
-依赖方向：e2e-mcp → computer_use_user_interact（注入模板）；e2e-mcp → 壳 CONV（stop 级联读事件）；screen-tools → screen-mcp 引擎（工具面 schema 唯一事实源）。
+依赖方向：e2e-mcp → computer_use_user_interact（注入模板）；e2e-mcp → agent-server CONV（stop 级联读事件）；screen-tools → screen-mcp 引擎（工具面 schema 唯一事实源）。
 
 ## 关键流程
 
@@ -166,7 +166,7 @@ sequenceDiagram
     participant MA as 主 agent
     participant E2E as e2e-mcp
     participant CU as computer_use_user_interact
-    participant CONV as 壳（会话）
+    participant CONV as agent-server（会话）
     participant BRAIN as 大脑
     participant CB as 小脑
     participant ST as screen-tools
@@ -192,7 +192,7 @@ sequenceDiagram
 sequenceDiagram
     participant MA as 主 agent
     participant E2E as e2e-mcp
-    participant CONV as 壳（会话）
+    participant CONV as agent-server（会话）
     participant BRAIN as 大脑
     participant CB as 小脑
 

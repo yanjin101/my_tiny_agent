@@ -249,6 +249,12 @@
           "args": [
             "src/agent-gateway/bin.js"
           ]
+        },
+        {
+          "exe": "node",
+          "args": [
+            "src/workflow/bin.js"
+          ]
         }
       ],
       "severity": "error"
@@ -455,6 +461,8 @@
     "module-structure/MODULE_SPEC_MISSING/helpers": "存量模块无独立 spec（通用工具函数集合），2026-08-10 模块名规则上线登记",
     "module-structure/MODULE_SPEC_MISSING/memory": "存量模块无独立 spec（AgentStore/EngramStore），2026-08-10 模块名规则上线登记",
     "module-structure/MODULE_SPEC_MISSING/tools": "存量模块无独立 spec（ToolRegistry 归 tool-system-v2.md 覆盖），2026-08-10 模块名规则上线登记",
-    "module-structure/MODULE_SPEC_MISSING/tui": "存量模块无独立 spec（纯展示层 AppTUI），2026-08-10 模块名规则上线登记"
+    "module-structure/MODULE_SPEC_MISSING/tui": "存量模块无独立 spec（纯展示层 AppTUI），2026-08-10 模块名规则上线登记",
+    "doc-order/DOC_ORDER_VIOLATION/plan-before-design/workflow": "findPlan 按文件名 includes 匹配误命中历史 plan 41（41-workflow-granularity-restructure.md 属 develop-workflow-restructure 模块——skill 粒度重构，非 src/workflow/ 编排层模块），2026-08-14 登记",
+    "workflow-completeness/MODULE_WRONG_ORDER/plan-before-design/workflow": "findPlan 按文件名 includes 匹配误命中历史 plan 41（41-workflow-granularity-restructure.md 属 develop-workflow-restructure 模块——skill 粒度重构，非 src/workflow/ 编排层模块；plan 41 命名不规范以 workflow 开头），2026-08-14 登记"
   }
 }

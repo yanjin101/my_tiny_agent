@@ -13,6 +13,7 @@
 | 2026-08-13 | 命名 = `agent-gateway` | 用户指示参考 dsh 术语表（gateway = 适配进程/网络/RPC/API 边界）；不撞 agent-server/openhands-client/subagent-bridge | 术语表词条 |
 | 2026-08-13 | capability 载体 = 声明式定义 + kimi Agent 文件 frontmatter 映射（零转换） | 用户指示参考 dsh 术语表；kimi tools/disallowedTools 双重强制检查 = 确定性门控现成载体；排除自建声明层（多一层无收益） | spec 决策表 |
 | 2026-08-13 | 后端顺序 = 先 kimi 后 agent-core | 用户拍板；第一版零改动跑通验证 capability 体系，agent-core 后续可插拔（seam） | spec 决策表 |
+| 2026-08-14 | 与 agent-server 关系 = **轻量级本地化**（非"避免耦合 kimi"——agent-gateway 本就适配 kimi，耦合是本职；轻量 = 无状态机/事件流/审批/长驻，本地化 = 直连 kimi CLI 不经过服务端） | 用户纠偏：上一轮"不耦合 kimi runtime 生态"表述错误，核心定位是轻量级本地化 | spec 决策表 #4 |
 
 ## 坑记录（已踩过，勿重复）
 

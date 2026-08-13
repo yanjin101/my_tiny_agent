@@ -1,0 +1,785 @@
+// =============================================================================
+// 测试：workflow 编排层（plan 43 Step 2-5）
+// 覆盖：
+//   1 声明解析/装配（frontmatter + 步骤块 + shape 校验：缺字段/坏 next 引用/非法 retry/重复 id/无步骤）
+//   2 develop.md 真实声明加载（默认声明目录）
+//   3 判据四类型（file/grep/cmd/judge，judge 用注入假 agent-gateway spawnSync）
+//      + 异常穿透（grep 文件不可读/正则非法、cmd 命令不存在、judge 输出非 JSON/通道不可用）
+//   4 分支路由（正常线性流 / pass→next 跳转 / fail→retry→pass / retry 耗尽→abort /
+//      judge 决定 pass/fail / 整体超时 / 环检测 / startStep 起始 / UNKNOWN_STEP）
+//   5 CLI 契约（help --json CLIHelpResponse + list + run 正常/错误路径 + 落盘）
+// 全部走注入（delegate / evaluate / spawnSync / gatewayBin 假命令），零真实 agent-gateway 调用。
+// 测试串行模式（{name, fn} 注册 + 末尾逐 await——plan Step 6 纪律，不 Promise.all 交错）。
+// =============================================================================
+
+import { strict as assert } from "node:assert";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { loadWorkflow, listWorkflows, parseWorkflow, DEFAULT_WORKFLOWS_DIR } from "./workflow-loader.ts";
+import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
+import { executeWorkflow, type DelegationResult, type DelegateFn } from "./workflow-executor.ts";
+import { runCli } from "./cli.ts";
+import { WORKFLOW_ERROR_CODES, type WorkflowDeclaration } from "./types.ts";
+
+export async function run() {
+  let passed = 0;
+  let failed = 0;
+  const tests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
+  const test = (name: string, fn: () => void | Promise<void>) => {
+    tests.push({ name, fn });
+  };
+
+  console.log("\n📦 workflow (workflow 编排层)");
+
+  // ---------------------------------------------------------------------------
+  // 测试夹具
+  // ---------------------------------------------------------------------------
+
+  const mkFixtureDir = (files: Record<string, string>): string => {
+    const dir = mkdtempSync(join(tmpdir(), "workflow-"));
+    for (const [name, content] of Object.entries(files)) {
+      const p = join(dir, name);
+      mkdirSync(dirname(p), { recursive: true }); // 支持嵌套路径（artifacts/out.txt）
+      writeFileSync(p, content, "utf-8");
+    }
+    return dir;
+  };
+
+  /** 线性两步骤声明（a → b → done） */
+  const LINEAR_FIXTURE = `---
+name: demo
+description: demo linear workflow
+---
+
+# workflow: demo
+
+## step: a
+
+- capability: coder
+- task: 步骤 a 任务
+- pass → next(b) / fail → abort
+
+## step: b
+
+- capability: coder
+- task: 步骤 b 任务
+- pass → done / fail → abort
+`;
+
+  /** 跳转声明（a → c，跳过 b） */
+  const JUMP_FIXTURE = `---
+name: jump
+description: jump workflow
+---
+
+# workflow: jump
+
+## step: a
+
+- capability: coder
+- task: a 任务
+- pass → next(c) / fail → abort
+
+## step: b
+
+- capability: coder
+- task: b 任务（应被跳过）
+- pass → done / fail → abort
+
+## step: c
+
+- capability: coder
+- task: c 任务
+- pass → done / fail → abort
+`;
+
+  /** 重试声明（a fail → retry(2) → abort） */
+  const RETRY_FIXTURE = `---
+name: retry-demo
+description: retry workflow
+---
+
+# workflow: retry-demo
+
+## step: a
+
+- capability: coder
+- task: 易失败任务
+- pass → done / fail → retry(2) → abort
+`;
+
+  /** judge 声明（a 有 file 判据） */
+  const JUDGE_FIXTURE = `---
+name: judged
+description: judged workflow
+---
+
+# workflow: judged
+
+## step: a
+
+- capability: coder
+- task: 产出文件任务
+- judge: file: artifacts/out.txt
+- pass → done / fail → abort
+`;
+
+  /** 假委派：按调用序号取行为（越界用最后一个） */
+  const makeDelegate = (
+    behaviors: Array<Partial<DelegationResult>>,
+  ): { delegate: DelegateFn; calls: Array<{ capability: string; task: string }> } => {
+    const calls: Array<{ capability: string; task: string }> = [];
+    let idx = 0;
+    const delegate: DelegateFn = async (capability, task) => {
+      calls.push({ capability, task });
+      const b = behaviors[Math.min(idx++, behaviors.length - 1)] ?? {};
+      return { ok: b.ok ?? true, output: b.output ?? "结论: 完成", sessionDir: b.sessionDir ?? "", exitCode: b.exitCode ?? 0, elapsedMs: 1, ...b };
+    };
+    return { delegate, calls };
+  };
+
+  /** 假 spawnSync（judge 判据用）：固定 stdout JSON + status */
+  const fakeSpawnSync = (stdoutJson: unknown, status = 0) =>
+    ((cmd: string, _args: string[], _opts: unknown) => ({ cmd, status, stdout: JSON.stringify(stdoutJson), stderr: "", error: undefined })) as unknown as typeof import("node:child_process").spawnSync;
+
+  // ---------------------------------------------------------------------------
+  // 1. 声明解析/装配
+  // ---------------------------------------------------------------------------
+
+  test("parseWorkflow：frontmatter meta + 步骤块（capability/task/judge/pass/fail 合写行）", () => {
+    const d = parseWorkflow(LINEAR_FIXTURE, "demo");
+    assert.equal(d.meta.name, "demo");
+    assert.equal(d.meta.description, "demo linear workflow");
+    assert.deepEqual(d.steps.map((s) => s.id), ["a", "b"]);
+    const a = d.steps[0]!;
+    assert.equal(a.capability, "coder");
+    assert.equal(a.task, "步骤 a 任务");
+    assert.equal(a.judge, undefined);
+    assert.equal(a.pass, "next");
+    assert.equal(a.next, "b");
+    assert.deepEqual(a.fail, { action: "abort" });
+    const b = d.steps[1]!;
+    assert.equal(b.pass, "done");
+  });
+
+  test("parseWorkflow：judge 表达式四类型（file/grep/cmd/judge 前缀）", () => {
+    const d = parseWorkflow(
+      `---
+name: judges
+description: all judge kinds
+---
+
+## step: s1
+- capability: coder
+- task: t
+- judge: file: docs/out.md
+- pass → done / fail → abort
+
+## step: s2
+- capability: coder
+- task: t
+- judge: grep: "重要" docs/out.md
+- pass → done / fail → abort
+
+## step: s3
+- capability: coder
+- task: t
+- judge: cmd: npm run check
+- pass → done / fail → abort
+
+## step: s4
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      "judges",
+    );
+    assert.deepEqual(d.steps[0]!.judge, { kind: "file", path: "docs/out.md" });
+    assert.deepEqual(d.steps[1]!.judge, { kind: "grep", pattern: "重要", path: "docs/out.md" });
+    assert.deepEqual(d.steps[2]!.judge, { kind: "cmd", command: "npm run check" });
+    assert.deepEqual(d.steps[3]!.judge, { kind: "judge", capability: "verifier" });
+  });
+
+  test("parseWorkflow：fail 分离行 + retry(N) + retries 缺省", () => {
+    const d = parseWorkflow(
+      `---
+name: retry
+description: retry forms
+---
+
+## step: a
+- capability: coder
+- task: t
+- pass → done
+- fail → retry(5)
+`,
+      "retry",
+    );
+    assert.deepEqual(d.steps[0]!.fail, { action: "retry", retries: 5 });
+    const d2 = parseWorkflow(
+      `---
+name: retry2
+description: retry default
+---
+
+## step: a
+- capability: coder
+- task: t
+- pass → done
+- fail → retry
+`,
+      "retry2",
+    );
+    assert.deepEqual(d2.steps[0]!.fail, { action: "retry" }, "retries 缺省（执行器默认 1）");
+  });
+
+  test("parseWorkflow：shape 校验——缺 frontmatter/name/description/capability/task/pass", () => {
+    assert.throws(() => parseWorkflow("no fm", "x"), /缺少 frontmatter/);
+    assert.throws(() => parseWorkflow("---\ndescription: d\n---\n", "x"), /缺少 name/);
+    assert.throws(() => parseWorkflow("---\nname: n\n---\n", "x"), /缺少 description/);
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- task: t\n- pass → done\n", "x"),
+      /缺少 capability/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- pass → done\n", "x"),
+      /缺少 task/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n", "x"),
+      /缺少 pass 分支/,
+    );
+  });
+
+  test("parseWorkflow：shape 校验——坏 next 引用 / pass=done 带 next / 非法 retry / 重复 id / 无步骤", () => {
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- pass → next(ghost) / fail → abort\n", "x"),
+      /next 引用不存在.*ghost/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- pass → next(b)\n- pass → done\n## step: b\n- capability: coder\n- task: t2\n- pass → done\n", "x"),
+      /pass=done 不应再指定 next/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- pass → done\n- fail → retry(0)\n", "x"),
+      /retries 必须是正整数/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- pass → done\n- fail → nope\n", "x"),
+      /fail 分支格式非法/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- judge: weird: x\n- pass → done\n", "x"),
+      /judge 表达式前缀非法/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- pass → done\n## step: a\n- capability: coder\n- task: t2\n- pass → done\n", "x"),
+      /步骤 id 重复/,
+    );
+    assert.throws(() => parseWorkflow("---\nname: n\ndescription: d\n---\n", "x"), /无任何步骤/);
+  });
+
+  test("loadWorkflow：存在返回 / 不存在 undefined / 非法名防路径穿越", () => {
+    const dir = mkFixtureDir({ "demo.md": LINEAR_FIXTURE });
+    assert.equal(loadWorkflow("demo", dir)?.meta.name, "demo");
+    assert.equal(loadWorkflow("nope", dir), undefined);
+    assert.throws(() => loadWorkflow("../../evil", dir), /workflow 名非法/);
+  });
+
+  test("listWorkflows：目录扫描按文件名排序 + 解析失败 fail-loud + 空目录", () => {
+    const dir = mkFixtureDir({ "demo.md": LINEAR_FIXTURE, "jump.md": JUMP_FIXTURE });
+    assert.deepEqual(listWorkflows(dir).map((w) => w.meta.name), ["demo", "jump"]);
+    const broken = mkFixtureDir({ "bad.md": "---\ndescription: no name\n---\n" });
+    assert.throws(() => listWorkflows(broken), /缺少 name/);
+    assert.deepEqual(listWorkflows(mkFixtureDir({})), []);
+  });
+
+  test("develop.md 真实声明加载（默认声明目录，五步）", () => {
+    const d = loadWorkflow("develop", DEFAULT_WORKFLOWS_DIR);
+    assert.ok(d !== undefined, "develop.md 存在");
+    assert.equal(d!.meta.name, "develop");
+    assert.deepEqual(d!.steps.map((s) => s.id), ["orient", "design", "implement", "test", "verify"]);
+    for (const s of d!.steps) {
+      assert.ok(s.capability.length > 0, `步骤 ${s.id} 有 capability`);
+      assert.ok(s.task.length > 0, `步骤 ${s.id} 有 task`);
+      assert.ok(s.pass === "next" || s.pass === "done", `步骤 ${s.id} 有 pass 分支`);
+      if (s.pass === "next") assert.ok(d!.steps.some((x) => x.id === s.next), `步骤 ${s.id} next 引用存在`);
+    }
+    assert.equal(d!.steps[4]!.pass, "done", "verify 为末步（pass → done）");
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2. 判据四类型 + 异常穿透
+  // ---------------------------------------------------------------------------
+
+  test("judge file：文件存在 = pass / 不存在 = 不 pass（非异常）", async () => {
+    const dir = mkFixtureDir({ "out.txt": "hello" });
+    assert.deepEqual(await evaluateJudge({ kind: "file", path: "out.txt" }, dir), { passed: true, detail: "文件存在: out.txt" });
+    const r = await evaluateJudge({ kind: "file", path: "missing.txt" }, dir);
+    assert.equal(r.passed, false);
+    assert.ok(r.detail.includes("不存在"));
+  });
+
+  test("judge file：目录不是文件（statSync isFile 判定）→ 不 pass 且 detail 区分目录", async () => {
+    const dir = mkFixtureDir({});
+    mkdirSync(join(dir, "subdir"), { recursive: true });
+    const r = await evaluateJudge({ kind: "file", path: "subdir" }, dir);
+    assert.equal(r.passed, false, "目录恒真修复——file 判据要求文件");
+    assert.ok(r.detail.includes("目录"), `detail 区分目录: ${r.detail}`);
+  });
+
+  test("judge grep：命中 = pass / 未命中 = 不 pass / 文件不可读 = 异常穿透 / 正则非法 = 异常穿透", async () => {
+    const dir = mkFixtureDir({ "doc.md": "核心结论\n第二行\n" });
+    assert.equal((await evaluateJudge({ kind: "grep", pattern: "核心", path: "doc.md" }, dir)).passed, true);
+    assert.equal((await evaluateJudge({ kind: "grep", pattern: "不存在的词", path: "doc.md" }, dir)).passed, false);
+    await assert.rejects(() => evaluateJudge({ kind: "grep", pattern: "x", path: "no-such-file.md" }, dir), /grep 读文件失败/);
+    await assert.rejects(() => evaluateJudge({ kind: "grep", pattern: "(", path: "doc.md" }, dir), /正则非法/);
+  });
+
+  test("judge cmd：退出码 0 = pass / 非 0 = 不 pass / 命令不存在 = 异常穿透", async () => {
+    const dir = mkFixtureDir({});
+    assert.equal((await evaluateJudge({ kind: "cmd", command: 'node -e "process.exit(0)"' }, dir)).passed, true);
+    const r = await evaluateJudge({ kind: "cmd", command: 'node -e "process.exit(1)"' }, dir);
+    assert.equal(r.passed, false);
+    assert.ok(r.detail.includes("退出码 1"));
+    await assert.rejects(() => evaluateJudge({ kind: "cmd", command: "workflow-ghost-cmd-xyz" }, dir), /cmd 不可执行/);
+  });
+
+  test("judge judge：裁决 JSON 二次解析（ok=true → pass / ok=false → fail）+ 通道 error → fail + 契约破坏穿透", async () => {
+    const dir = mkFixtureDir({});
+    // 裁决达标（子 agent 输出 {"ok":true}）→ pass
+    const passSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: '{"ok":true,"reason":"达标"}' } });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: passSpawn })).passed, true);
+    // 裁决达标 + 夹带文本（```json 围栏）→ 提取第一个 {…} 块 → pass（LLM 输出容忍）
+    const fencedSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: '```json\n{"ok":true,"reason":"达标"}\n```' } });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: fencedSpawn })).passed, true);
+    // 关键场景（断链修复）：agent-gateway 通道 ok（data.ok=true = kimi 退出码 0）但子 agent
+    // 裁决不达标（ok=false）→ 必须判 fail（此前 data.output 不解析被误判 pass）
+    const failSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: '{"ok":false,"reason":"产物缺失"}' } });
+    const r = await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: failSpawn });
+    assert.equal(r.passed, false);
+    assert.ok(r.detail.includes("产物缺失"), `detail 带裁决 reason: ${r.detail}`);
+    // 通道 error（委派验证失败 = 不 pass，非异常）
+    const errSpawn = fakeSpawnSync({ status: "error", code: "ERR_X", message: "产物不达标" });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: errSpawn })).passed, false);
+    // 通道 data.ok=false（kimi 非 0 退出）→ fail（非异常）
+    const falseSpawn = fakeSpawnSync({ status: "ok", data: { ok: false, output: "不达标" } });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: falseSpawn })).passed, false);
+    // 裁决契约破坏：外层 ok 但 output 非 JSON → 异常穿透
+    const badVerdictSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: "不是 JSON" } });
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: badVerdictSpawn }), /裁决输出非 JSON/);
+    // 裁决契约破坏：output 为空 → 异常穿透
+    const emptyVerdictSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: "" } });
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: emptyVerdictSpawn }), /裁决输出为空/);
+    // agent-gateway 输出非 JSON → 异常穿透
+    const garbageSpawn = ((_c: string, _a: string[], _o: unknown) => ({ status: 0, stdout: "not json", stderr: "", error: undefined })) as unknown as typeof import("node:child_process").spawnSync;
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: garbageSpawn }), /输出非 JSON/);
+    // 通道不可用（error 字段）→ 异常穿透
+    const ghostSpawn = ((_c: string, _a: string[], _o: unknown) => ({ status: null, stdout: "", stderr: "", error: new Error("ENOENT") })) as unknown as typeof import("node:child_process").spawnSync;
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: ghostSpawn }), /agent-gateway 不可执行/);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3. 执行器分支路由
+  // ---------------------------------------------------------------------------
+
+  test("executeWorkflow 正常线性流：顺序委派 a→b → completed", async () => {
+    const decl = parseWorkflow(LINEAR_FIXTURE, "demo");
+    const { delegate, calls } = makeDelegate([{ ok: true }, { ok: true }]);
+    const r = await executeWorkflow(decl, { delegate });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.steps.map((s) => s.stepId), ["a", "b"]);
+    assert.ok(r.steps.every((s) => s.status === "pass"));
+    assert.deepEqual(calls.map((c) => c.capability), ["coder", "coder"]);
+    assert.deepEqual(calls.map((c) => c.task), ["步骤 a 任务", "步骤 b 任务"]);
+  });
+
+  test("executeWorkflow pass→next 跳转：跳过 b，委派 a→c → completed", async () => {
+    const decl = parseWorkflow(JUMP_FIXTURE, "jump");
+    const { delegate, calls } = makeDelegate([{ ok: true }, { ok: true }]);
+    const r = await executeWorkflow(decl, { delegate });
+    assert.equal(r.stopReason, "completed");
+    assert.deepEqual(r.steps.map((s) => s.stepId), ["a", "c"], "b 被 next 引用跳过（不在执行序列）");
+    assert.deepEqual(calls.map((c) => c.task), ["a 任务", "c 任务"], "委派只发生 a 与 c");
+  });
+
+  test("executeWorkflow fail→retry→pass：第一次失败重试后通过（retryCount=1）", async () => {
+    const decl = parseWorkflow(RETRY_FIXTURE, "retry-demo");
+    const { delegate, calls } = makeDelegate([{ ok: false }, { ok: true }]);
+    const r = await executeWorkflow(decl, { delegate });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.retryCount, 1, "失败 1 次后重试通过");
+    assert.equal(calls.length, 2, "委派发生 2 次（1 失败 + 1 重试）");
+  });
+
+  test("executeWorkflow retry 耗尽→abort：retry(2) 三次失败 → aborted + ERR_WORKFLOW_ABORTED", async () => {
+    const decl = parseWorkflow(RETRY_FIXTURE, "retry-demo");
+    const { delegate, calls } = makeDelegate([{ ok: false }]);
+    const r = await executeWorkflow(decl, { delegate });
+    assert.equal(r.ok, false);
+    assert.equal(r.stopReason, "aborted");
+    assert.equal(r.error?.code, WORKFLOW_ERROR_CODES.ABORTED);
+    assert.equal(r.steps[0]!.status, "fail");
+    assert.equal(r.steps[0]!.retryCount, 2, "重试 2 次后耗尽（共 3 次尝试）");
+    assert.equal(calls.length, 3, "retry(2) = 1 原始 + 2 重试 = 3 次委派");
+  });
+
+  test("executeWorkflow fail 无 retry（fail → abort）→ aborted（首次失败即停）", async () => {
+    const decl = parseWorkflow(LINEAR_FIXTURE, "demo");
+    const { delegate, calls } = makeDelegate([{ ok: false }]);
+    const r = await executeWorkflow(decl, { delegate });
+    assert.equal(r.stopReason, "aborted");
+    assert.equal(r.steps[0]!.status, "fail");
+    assert.equal(r.steps[0]!.retryCount, 0);
+    assert.equal(calls.length, 1);
+  });
+
+  test("executeWorkflow judge 决定 pass/fail：委派 ok + file 判据不通过 → fail 分支（retry/abort）", async () => {
+    const decl = parseWorkflow(JUDGE_FIXTURE, "judged");
+    const dir = mkFixtureDir({}); // 无 artifacts/out.txt → 判据不通过
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir });
+    assert.equal(r.stopReason, "aborted", "judge 不通过 → fail 分支（fail → abort）");
+    assert.equal(r.steps[0]!.status, "fail");
+    assert.ok(r.steps[0]!.judge !== undefined);
+    assert.equal(r.steps[0]!.judge!.passed, false);
+    assert.equal(calls.length, 1, "judge 不通过不重试（fail → abort）");
+  });
+
+  test("executeWorkflow judge 决定 pass/fail：委派 ok + file 判据通过 → pass 推进", async () => {
+    const decl = parseWorkflow(JUDGE_FIXTURE, "judged");
+    const dir = mkFixtureDir({ "artifacts/out.txt": "done" });
+    const { delegate } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.passed, true);
+  });
+
+  test("executeWorkflow judge 判据（judge 类型）经注入 evaluate：pass 推进 / 不 pass → retry→pass", async () => {
+    const decl = parseWorkflow(
+      `---
+name: judged2
+description: judged by llm
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → retry(1) → abort
+`,
+      "judged2",
+    );
+    // evaluate 注入：第一次不 pass，第二次 pass → 重试后通过
+    let evalCount = 0;
+    const evaluate = async (): Promise<JudgeResult> => {
+      evalCount++;
+      return evalCount === 1
+        ? { passed: false, detail: "第一次未达标" }
+        : { passed: true, detail: "第二次达标" };
+    };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, {
+      delegate,
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.retryCount, 1, "judge 不 pass 触发重试");
+    assert.equal(calls.length, 2, "重试同一步再次委派");
+    assert.equal(r.steps[0]!.judge!.kind, "judge");
+  });
+
+  test("executeWorkflow judge 判据异常 → fatal 穿透（JUDGE_FAILED 包码）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: judgeboom
+description: judge throws
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      "judgeboom",
+    );
+    const { delegate } = makeDelegate([{ ok: true }]);
+    // judge-engine 抛裸 Error（如 grep 文件不可读/judge 裁决契约破坏）→ executor 包 JUDGE_FAILED 再抛
+    // （此前无码 → CLI catch 落兜底 ERR_WORKFLOW，错误码空置）
+    const evaluate = async (): Promise<JudgeResult> => {
+      throw new Error("判据执行异常（grep 读文件失败 no-such-file）: ENOENT");
+    };
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, evaluate: evaluate as unknown as typeof evaluateJudge }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.JUDGE_FAILED);
+        assert.ok((e as Error).message.includes("步骤 a"), "消息带步骤上下文");
+        return true;
+      },
+    );
+  });
+
+  test("executeWorkflow 整体超时：委派耗时跨过 deadline → stopReason timeout + ERR_WORKFLOW_TIMEOUT", async () => {
+    const decl = parseWorkflow(RETRY_FIXTURE, "retry-demo");
+    const { delegate } = makeDelegate([{ ok: true }]);
+    // 委派耗时 30ms > timeoutMs=1 → 委派完成后复查超时触发
+    const slowDelegate: DelegateFn = async (capability, task, o) => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return delegate(capability, task, o);
+    };
+    const r = await executeWorkflow(decl, { delegate: slowDelegate, timeoutMs: 1 });
+    assert.equal(r.ok, false);
+    assert.equal(r.stopReason, "timeout");
+    assert.equal(r.error?.code, WORKFLOW_ERROR_CODES.TIMEOUT);
+  });
+
+  test("executeWorkflow 环检测：next 引用形成环 → stopReason failed + INVALID_DECLARATION", async () => {
+    const decl = parseWorkflow(
+      `---
+name: loop
+description: loop
+---
+
+## step: a
+- capability: coder
+- task: t
+- pass → next(a) / fail → abort
+`,
+      "loop",
+    );
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate });
+    assert.equal(r.ok, false);
+    assert.equal(r.stopReason, "failed");
+    assert.equal(r.error?.code, WORKFLOW_ERROR_CODES.INVALID_DECLARATION);
+    assert.ok((r.error?.message ?? "").includes("环"));
+    assert.equal(calls.length, 1, "第二次进入同一步时立即报环（不再委派）");
+  });
+
+  test("executeWorkflow startStep：起始步骤之前标 skipped，只执行其后", async () => {
+    const decl = parseWorkflow(LINEAR_FIXTURE, "demo");
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, startStep: "b" });
+    assert.equal(r.stopReason, "completed");
+    assert.deepEqual(r.steps.map((s) => [s.stepId, s.status]), [["a", "skipped"], ["b", "pass"]]);
+    assert.deepEqual(calls.map((c) => c.task), ["步骤 b 任务"]);
+  });
+
+  test("executeWorkflow startStep 不存在 → throw UNKNOWN_STEP", async () => {
+    const decl = parseWorkflow(LINEAR_FIXTURE, "demo");
+    const { delegate } = makeDelegate([{ ok: true }]);
+    await assert.rejects(() => executeWorkflow(decl, { delegate, startStep: "ghost" }), /起始步骤不存在/);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4. CLI 契约
+  // ---------------------------------------------------------------------------
+
+  const makeCliOptions = (over: Record<string, unknown> = {}) => ({
+    workflowDir: mkFixtureDir({ "demo.md": LINEAR_FIXTURE, "jump.md": JUMP_FIXTURE }),
+    projectRoot: "D:/proj",
+    log: () => {},
+    ...over,
+  });
+
+  test("help --json → 顶层 CLIHelpResponse（version/cli/base_dir/commands，params 键无 --）", async () => {
+    const r = await runCli(["help"], makeCliOptions());
+    assert.equal(r.exitCode, 0);
+    const d = JSON.parse(r.out) as {
+      version: string;
+      cli: string;
+      description: string;
+      base_dir: string;
+      commands: Array<{ name: string; description: string; params: { type: string; properties: Record<string, unknown>; required?: string[] } }>;
+    };
+    assert.equal("status" in d, false, "help 顶层 CLIHelpResponse，无 status 包裹（scanner 契约）");
+    assert.equal(d.version, "1.0");
+    assert.equal(d.cli, "workflow");
+    assert.ok(d.description.length > 0);
+    assert.equal(d.base_dir, "D:/proj");
+    assert.deepEqual(d.commands.map((c) => c.name), ["help", "run", "list"]);
+    const runCmd = d.commands.find((c) => c.name === "run")!;
+    const props = Object.keys(runCmd.params.properties);
+    assert.ok(props.includes("file") && props.includes("step") && props.includes("timeout-ms"));
+    assert.ok(!props.some((p) => p.startsWith("--")), "params 键无 -- 前缀");
+    assert.deepEqual(runCmd.params.required, ["file"]);
+  });
+
+  test("list → {status:ok,data:[{name,description,steps}]}", async () => {
+    const r = await runCli(["list"], makeCliOptions());
+    assert.equal(r.exitCode, 0);
+    const d = JSON.parse(r.out) as { status: string; data: Array<{ name: string; description: string; steps: number }> };
+    assert.equal(d.status, "ok");
+    assert.deepEqual(d.data.map((w) => w.name), ["demo", "jump"]);
+    assert.equal(d.data[0]!.description, "demo linear workflow");
+    assert.equal(d.data[0]!.steps, 2);
+  });
+
+  test("run 正常路径：加载声明 → 执行（假 agent-gateway .cmd）→ 结论 JSON + 落盘 {stateDir}/{run-ts}/", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
+    // 假 agent-gateway：.cmd 脚本固定输出委派成功 JSON（Windows：Node ≥20.12 spawn 支持 .cmd）
+    const fakeGateway = join(stateDir, "fake-agent-gateway.cmd");
+    writeFileSync(fakeGateway, '@echo off\r\necho {"status":"ok","data":{"ok":true,"output":"fake ok","sessionDir":"D:/s","exitCode":0,"elapsedMs":1}}\r\n', "utf-8");
+    const r = await runCli(["run", "--file", "demo"], makeCliOptions({ gatewayBin: fakeGateway, stateDir }));
+    assert.equal(r.exitCode, 0);
+    const d = JSON.parse(r.out) as {
+      status: string;
+      data: { ok: boolean; meta: { name: string }; steps: Array<{ stepId: string; status: string }>; stopReason: string; runDir: string };
+    };
+    assert.equal(d.status, "ok");
+    assert.equal(d.data.ok, true);
+    assert.equal(d.data.meta.name, "demo");
+    assert.equal(d.data.stopReason, "completed");
+    assert.deepEqual(d.data.steps.map((s) => [s.stepId, s.status]), [["a", "pass"], ["b", "pass"]]);
+    // 落盘：{stateDir}/{run-ts}/result.json + declaration.md
+    assert.ok(d.data.runDir.startsWith(stateDir), "runDir 在 stateDir 下");
+    assert.ok(existsSync(join(d.data.runDir, "result.json")), "result.json 落盘");
+    assert.ok(existsSync(join(d.data.runDir, "declaration.md")), "声明副本落盘");
+    const saved = JSON.parse(readFileSync(join(d.data.runDir, "result.json"), "utf-8")) as { stopReason: string; ok: boolean };
+    assert.equal(saved.ok, true);
+    assert.equal(saved.stopReason, "completed");
+  });
+
+  test("run judge 判据：子 agent 裁决不达标但退出 0 → judge 判 fail → abort", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
+    // 关键场景（断链修复端到端）：agent-gateway 通道 ok（kimi 退出码 0）但子 agent 裁决 {"ok":false}
+    // → judge 必须判 fail → fail 分支（abort）；此前 data.output 不解析 → 误报 pass
+    const fakeGateway = join(stateDir, "fake-gateway-verdict.cmd");
+    writeFileSync(fakeGateway, '@echo off\r\necho {"status":"ok","data":{"ok":true,"output":"{\\"ok\\":false,\\"reason\\":\\"产物缺失\\"}"}}\r\n', "utf-8");
+    const opts = makeCliOptions({
+      gatewayBin: fakeGateway,
+      stateDir,
+      workflowDir: mkFixtureDir({
+        "judged.md": `---
+name: judged
+description: judged workflow
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      }),
+    });
+    const r = await runCli(["run", "--file", "judged"], opts);
+    assert.equal(r.exitCode, 0, "abort 是正常结束的 workflow 结果（status ok 包裹，业务 ok:false）");
+    const d = JSON.parse(r.out) as {
+      status: string;
+      data?: { ok: boolean; stopReason: string; steps: Array<{ stepId: string; status: string }> };
+    };
+    assert.equal(d.status, "ok");
+    assert.equal(d.data?.ok, false);
+    assert.equal(d.data?.stopReason, "aborted");
+    assert.equal(d.data?.steps[0]?.status, "fail");
+  });
+
+  test("run judge 判据：裁决输出非 JSON（契约破坏）→ ERR_WORKFLOW_JUDGE_FAILED（fatal 透传）", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
+    const fakeGateway = join(stateDir, "fake-gateway-garbage.cmd");
+    // 通道 ok 但子 agent 裁决输出非 JSON → 判据契约破坏 = 基础设施异常 → JUDGE_FAILED（非兜底 ERR_WORKFLOW）
+    writeFileSync(fakeGateway, '@echo off\r\necho {"status":"ok","data":{"ok":true,"output":"不是裁决 JSON"}}\r\n', "utf-8");
+    const opts = makeCliOptions({
+      gatewayBin: fakeGateway,
+      stateDir,
+      workflowDir: mkFixtureDir({
+        "judged.md": `---
+name: judged
+description: judged workflow
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      }),
+    });
+    const r = await runCli(["run", "--file", "judged"], opts);
+    assert.equal(r.exitCode, 1);
+    const d = JSON.parse(r.out) as { status: string; code: string; message: string };
+    assert.equal(d.status, "error");
+    assert.equal(d.code, WORKFLOW_ERROR_CODES.JUDGE_FAILED);
+    assert.ok(d.message.includes("裁决输出非 JSON"), `消息透传判据异常: ${d.message}`);
+  });
+
+  test("run 缺 --file → ERR_WORKFLOW_INVALID_PARAMS", async () => {
+    const r = await runCli(["run"], makeCliOptions());
+    assert.equal(r.exitCode, 1);
+    const d = JSON.parse(r.out) as { status: string; code: string };
+    assert.equal(d.status, "error");
+    assert.equal(d.code, WORKFLOW_ERROR_CODES.INVALID_PARAMS);
+  });
+
+  test("run --timeout-ms 非法 → ERR_WORKFLOW_INVALID_PARAMS", async () => {
+    const r = await runCli(["run", "--file", "demo", "--timeout-ms", "abc"], makeCliOptions());
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, WORKFLOW_ERROR_CODES.INVALID_PARAMS);
+  });
+
+  test("run workflow 不存在 → ERR_WORKFLOW_UNKNOWN_WORKFLOW（名 + 路径两种）", async () => {
+    const r = await runCli(["run", "--file", "nope"], makeCliOptions());
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, WORKFLOW_ERROR_CODES.UNKNOWN_WORKFLOW);
+    const r2 = await runCli(["run", "--file", "D:/no/such/file.md"], makeCliOptions());
+    assert.equal((JSON.parse(r2.out) as { code: string }).code, WORKFLOW_ERROR_CODES.UNKNOWN_WORKFLOW);
+  });
+
+  test("run 声明解析失败（坏 next 引用）→ ERR_WORKFLOW_INVALID_DECLARATION", async () => {
+    const opts = makeCliOptions({
+      workflowDir: mkFixtureDir({
+        "bad.md": "---\nname: bad\ndescription: bad\n---\n## step: a\n- capability: coder\n- task: t\n- pass → next(ghost) / fail → abort\n",
+      }),
+    });
+    const r = await runCli(["run", "--file", "bad"], opts);
+    assert.equal(r.exitCode, 1);
+    const d = JSON.parse(r.out) as { code: string; message: string };
+    assert.equal(d.code, WORKFLOW_ERROR_CODES.INVALID_DECLARATION);
+    assert.ok(d.message.includes("next 引用不存在"), "解析错误消息透传");
+  });
+
+  test("run --step 不存在 → ERR_WORKFLOW_UNKNOWN_STEP", async () => {
+    const r = await runCli(["run", "--file", "demo", "--step", "ghost"], makeCliOptions());
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, WORKFLOW_ERROR_CODES.UNKNOWN_STEP);
+  });
+
+  test("run 委派通道不可用（假 gateway 不存在）→ ERR_WORKFLOW（fatal 透传）", async () => {
+    const r = await runCli(["run", "--file", "demo"], makeCliOptions({ gatewayBin: "workflow-ghost-gateway-cmd" }));
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_WORKFLOW");
+  });
+
+  test("未知命令 → ERR_WORKFLOW_UNKNOWN_CMD", async () => {
+    const r = await runCli(["bogus"], makeCliOptions());
+    assert.equal(r.exitCode, 1);
+    assert.equal((JSON.parse(r.out) as { code: string }).code, WORKFLOW_ERROR_CODES.UNKNOWN_CMD);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 串行执行（plan Step 6 纪律：末尾逐 await，不 Promise.all 交错）
+  // ---------------------------------------------------------------------------
+
+  for (const t of tests) {
+    try {
+      await t.fn();
+      passed++;
+    } catch (e) {
+      console.error(`  ❌ ${t.name}: ${(e as Error).message}`);
+      failed++;
+    }
+  }
+  console.log(`  workflow: ${passed} 通过, ${failed} 失败`);
+  if (failed > 0) throw new Error(`workflow 测试失败 ${failed} 项`);
+}

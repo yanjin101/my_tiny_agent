@@ -9,7 +9,8 @@
     "openhands-mcp": "./src/openhands-mcp/bin.js",
     "agent-gateway": "./src/agent-gateway/bin.js",
     "mytiny-service": "./built-in-cli/service/bin.js",
-    "mytiny-trace": "./built-in-cli/trace/bin/trace.js"
+    "mytiny-trace": "./built-in-cli/trace/bin/trace.js",
+    "workflow": "./src/workflow/bin.js"
   },
   "scripts": {
     "setup": "npm install && npm link",

@@ -1,0 +1,51 @@
+# devlog — workflow（workflow 编排层）过程记忆
+
+> 创建日期: 2026-08-14 00:55
+> 场景: 模块级过程记忆——决策/坑/演进/未决四节，防重开已否决决策、防重复踩坑。生命周期随模块：创建 → 活跃（闭环读写）→ 封存（提炼分流）→ 遗忘。
+
+## 决策记录（已拍板，勿重开）
+
+| 日期 | 决策 | 理由 | 预防分流 |
+|------|------|------|---------|
+| 2026-08-14 | 重构目标 = 开发流程可执行化（develop-workflow 阶段 → 可执行 workflow 声明） | 用户 AskUserQuestion 拍板；原始诉求"workflow skill 依赖大模型自觉 难以避免混乱" | spec 决策表 |
+| 2026-08-14 | 模块落点 = 新建 src/workflow/（编排层）+ 复用 src/agent-gateway/（执行底座） | 用户拍板；职责分离：编排 vs 委派；排除扩展 agent-gateway（混淆两职责） | spec 决策表 |
+| 2026-08-14 | body 形态 = 声明式步骤（meta + 步骤列表，执行器确定性推进） | 用户拍板；确定性最强，与 capability 体系无缝；排除自由 JS（信任前提）与受限 DSL | spec 决策表 |
+| 2026-08-14 | 判据 = 确定性 + 可选 judge（混合驱动） | 用户拍板；确定性兜底（文件/grep/退出码），动态判断留 judge | spec 决策表 |
+| 2026-08-14 | 执行器入口 = workflow CLI（CLI Harness 标准），内部调 agent-gateway | 用户拍板；职责分离：workflow=编排，agent-gateway=委派 | spec 决策表 |
+| 2026-08-14 | 重构蓝本 = dsh workflow 模型（meta/body 分离 + 纯编排 + 观察权/控制权分离 + fatal/null 二分 + seam） | 用户拍板："dsh的workflow就是我想要的workflow的重构方案" | spec 决策表 |
+| 2026-08-14 | goal/workflow 边界严格分离（workflow = 有界一次性委派，goal = 同 session 长跑） | 用户纠偏："这五点不适用本质上就是goal和workflow的区别 不要混为一谈 goal只是本项目的openhand client的一个api" | spec Out of Scope |
+| 2026-08-14 | 判据表达式 = 带前缀格式（`file:`/`grep:`/`cmd:`/`judge:`，无前缀报 INVALID_DECLARATION） | design 定格式；spec 示例早期草稿无前缀（已修正） | spec 接口定义 |
+| 2026-08-14 | grep 判据 pattern/path 以最后一个空格切分，pattern 引号包裹剥引号 | path 一般无空格；引号让带空格 pattern 可表达 | judge-engine 实现 |
+| 2026-08-14 | pass/fail 支持合写行与分离行两种写法；retry 语义 = fail 后重试 N 次（共 N+1 次尝试），retries 缺省 1 | 对齐 spec 示例紧凑格式 + 可读性 | workflow-loader 实现 |
+| 2026-08-14 | stopReason `failed` = 运行时结构错误（next 环检测）；`aborted` 专指 fail 分支终止 | 对齐 dsh WorkflowResult.stopReason | executor 实现 |
+| 2026-08-14 | develop 实例各步骤 capability = 复用 `coder`（agent-gateway 目前仅 coder 一个 profile，未建 orient-coder 等） | agent-gateway capability 现状 | develop.md |
+| 2026-08-14 | 落盘目录 `.mypi/workflow/{run-ts}/`（result.json + declaration.md） | Workspace 级约定 | executor/commands/run.ts |
+
+## 坑记录（已踩过，勿重复）
+
+| 日期 | 坑 | 避坑方式 | 预防分流 |
+|------|-----|---------|---------|
+| 2026-08-14 | **doc-order 误匹配**：design `workflow.md` 被 findPlan 按文件名 includes 误命中历史 plan 41（`41-workflow-granularity-restructure.md` 属 develop-workflow-restructure 模块）——报 plan-before-design 假错误 | 登记 baseline（doc-order + workflow-completeness 两条，check.config.json）——check 规则明示"历史遗留登记 baseline 只减不增" | 🔒 baseline 登记（check.config.json） |
+| 2026-08-14 | **Windows 无 shell spawnSync 执行 .cmd shim 报 EINVAL**（agent-gateway = npm link .cmd、npm 等）：默认委派在 Windows 直接挂 | spawnCompat = 先直连（ENOENT=命令不存在→fatal throw），EINVAL（.cmd shim 典型）→ `cmd /c` 兜底执行 | 📖 代码注释 + 本 devlog |
+| 2026-08-14 | **Windows cmd 输出 GBK 编码**，UTF-8 解码乱码——stderr 特征匹配"命令不存在"不可靠 | 命令不存在判定只用直连 ENOENT（error 字段），不依赖 stderr 文本 | 📖 本 devlog |
+| 2026-08-14 | **judge 判据裁决语义断链**：`data.ok` = kimi 子进程退出码 0（kimi-provider close 路径），子 agent 裁决 JSON 在 `data.output` 从不解析——裁决"不达标"且正常退出 → 误报 pass（对抗式审查 🔴） | judge 分支二次 `JSON.parse` 裁决契约 `{ok, reason}` + 契约破坏 throw（fatal） | 🔒 测试（新增 3 用例） |
+| 2026-08-14 | **file 判据目录恒真**：`existsSync` 对目录 true，develop orient 判据验证不了产物（对抗式审查 🟡） | `statSync().isFile()` 判定，目录 fail 且 detail 区分 | 🔒 测试 |
+| 2026-08-14 | **JUDGE_FAILED 错误码空置**：judge-engine 抛裸 Error → CLI catch 落兜底 `ERR_WORKFLOW`（对抗式审查 🟡） | executor 对 `evaluate()` 包 `withCode(JUDGE_FAILED)` | 🔒 测试 |
+| 2026-08-14 | 整体超时测试用立即 resolve 的 async delegate 不触发（微任务 <1ms，Date.now() 精度内） | 测试用 30ms 延迟 delegate 制造真实时延 | 📖 测试注释 |
+| 2026-08-14 | 测试 mkFixtureDir 嵌套路径（`artifacts/out.txt`）writeFileSync 不建父目录 → ENOENT | mkdirSync(dirname, recursive) | 📖 测试夹具 |
+
+## 演进里程碑
+
+- 2026-08-14：立项——spec/design/plan 43 + 术语表登记 + 模块三件套骨架 + baseline 登记 doc-order 误匹配
+- 2026-08-14：实现完成（委托 coder agent-155）——types/loader/judge-engine/executor/CLI 五件套 + develop 实例声明（五步）+ 34 测试全绿（`npm test` + `check --strict` 0 错误）
+- 2026-08-14：对抗式审查（agent-156）——1 🔴（judge 裁决断链）+ 2 🟡（JUDGE_FAILED 空置 / file 目录恒真）+ 💭；🔴+🟡 委托 coder agent-157 修复，workflow 测试 34 → 38 全绿
+- 2026-08-14：**已知局限登记**——workflow 声明不支持变量 `{slug}` → develop.md orient 判据硬编码 `workflow-orchestration.md`（当前真实产物路径），slug 化留待后续
+
+## 未决与 TODO
+
+- [x] workflow-loader + judge-engine + workflow-executor + CLI 实现（plan 43 Step 2-5，委托 coder）——已完成，34 测试全绿
+- [x] develop 实例声明（五步）细节：capability 复用 `coder`（agent-gateway 目前仅此 profile）——已定
+- [x] 判据表达式语法：带前缀格式（file:/grep:/cmd:/judge:）——已定
+- [x] 执行结果落盘目录：`.mypi/workflow/{run-ts}/`（result.json + declaration.md）——已定
+- [ ] plan 43 Step 6：对抗式审查 + postmortem + 提交（主 agent 收尾）
+- [ ] agent-gateway 后续加 orient-coder/design-coder 等 profile 时，develop 声明可细化 capability 复用

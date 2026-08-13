@@ -31,7 +31,7 @@
 2. 委派 = 独立 kimi 进程 `kimi --agent-file <decl> -p "<task>"`（--agent-file 在 -p 之前），跑完退出，网关不常驻（spec 决策 #3）
 3. CLI 输出走 CLI Harness 标准：help --json 契约 + `{"status":"ok"|"error","code":"ERR_..."}`，错误码 ERR_GATEWAY_*（spec 错误码表）
 4. 工具面白名单靠 kimi 官方双重强制检查（模型可见 + 执行前强制）——**不靠提示词软约束**（spec 决策 #1）
-5. 不 import openhands-client / openhands-mcp / agent-server（独立进程，模块边界 check 强制）
+5. 不 import openhands-client / openhands-mcp / agent-server（轻量级本地化——本地直连 kimi CLI，不经过 agent-server 服务端；模块边界 check 强制）
 6. 不实现 agent-core provider、不重构 workflow、不接监督机制（spec Out of Scope——做了即越界）
 7. types.ts 先行：先写类型再写实现（模块硬规则）
 8. 新模块委托纪律：agent.md 是任务书，实现由 coder subagent 承担（主 agent 不亲自下场）

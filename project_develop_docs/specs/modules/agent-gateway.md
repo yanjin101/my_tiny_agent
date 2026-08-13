@@ -28,7 +28,7 @@
 ## 约束
 
 - 依赖 kimi CLI 可用（`kimi --agent-file <file> -p "<task>"` 是本地委派执行形态——**--agent-file 必须在 -p 之前**，探针实测 2026-08-13）；kimi 侧按 `--agent-file` 显式加载（仅本次启动生效，不污染项目 agent 发现）
-- 独立进程（用户拍板）——不依赖 agent-server / kimi agent runtime 进程，直连 kimi CLI
+- 独立进程（用户拍板）——轻量级本地化：本地直连 kimi CLI（spawn `--agent-file` print 模式），不经过 agent-server 服务端；不碰被管会话
 - capability 声明与代码解耦：新增 capability 不改代码，只加声明文件（dsh"从配置组合、无特权核心"思想）
 - 目录/文件名**不用 `agent_runtime`**（术语表禁用，会和"小脑 = kimi agent runtime"混淆）
 
@@ -39,7 +39,7 @@
 | 路线：先封装层后重构 | 先做 agent-gateway 底座（capability 体系 + kimi 后端适配），再基于它重构 workflow | 用户原话："我觉得改动可能太大了 要不先做agent_runtime封装 类似本地化的agent-server 可以通过capabilities对kimi code的agent工具进行封装 先做好这一层 然后基于capability体系重构工作流" | 本 spec 全部 |
 | capability 形态 | 声明式组合（工具面+沙箱约束+输出契约+提示词片段，profile 从配置装配） | AskUserQuestion 拍板"声明式组合（推荐）"；理由：简单、可机检、够用；排除 Cordis 完整插件生命周期（重框架）与 step 钩子（当前不需要） | §capability 声明体系 |
 | 委派入口 | CLI 本地一次性（后台 bash + task notification 事件驱动通知，跑完退出） | AskUserQuestion 拍板"CLI 本地一次性（推荐）"；主 agent 命令式调用够用，无需 MCP 服务级（那是监督者 runsubagent mcp 的形态） | §CLI 委派入口 |
-| 与 agent-server 关系 | 独立进程，不塞进 agent-server | AskUserQuestion 拍板"独立进程（推荐）"；不耦合 kimi runtime 生态；agent-server 继续管大脑/小脑被管会话 | §约束 |
+| 与 agent-server 关系 | 独立进程，不塞进 agent-server | AskUserQuestion 拍板"独立进程（推荐）"；**核心定位 = 轻量级本地化**（轻量：无 8 态/事件流/审批/长驻，spawn 跑完退出；本地化：本地直连 kimi CLI，不经过服务端）；agent-server 继续管大脑/小脑被管会话 | §约束 |
 | 命名 | `agent-gateway`（本地委派网关） | 用户指示"参考 dsh 术语表"（deepseek-harness 仓库 `docs/i18n/terminology.md`，研究源码区）：gateway = "适配进程、网络、RPC 或 API 边界"的命名角色——正好命中"适配委派子 agent 边界"这层；不撞 agent-server（被管会话）/ openhands-client（消费层）/ subagent-bridge（run-subagent 骨架） | §业务场景 + 术语表登记 |
 | capability 载体 | 声明式定义（核心）+ kimi Agent 文件 frontmatter 作为 kimi 后端适配映射 | 用户指示"参考 dsh 术语表"：capability = 能力（≠feature）；seam = Definition/Provider/Consumer 三角色。kimi Agent 文件 tools/disallowedTools 双重生效（官方文档：模型可见 + 执行前强制检查）= 确定性门控，现成载体 | §capability 声明体系 + §kimi 后端适配 |
 | 后端顺序 | 先 kimi 后 agent-core | AskUserQuestion 拍板"先 kimi 后 agent-core（推荐）"；第一版封装 kimi agent 工具零改动跑通，agent-core 后续可插拔 | §kimi 后端适配 |
@@ -63,7 +63,7 @@
 | 1 | 委派机制选型 | A. agent-core 插件化替代 kimi 工具（src/ 直连 LLM 跑 coder）/ B. 本地封装网关（capability 封装 kimi agent 工具）/ C. 维持现状 | **B** | 用户："我觉得改动可能太大了 要不先做agent_runtime封装 类似本地化的agent-server"——A 一步到位改动大（要补无头委派入口 + steer 原语 + 沙箱门控）；B 借 kimi 现成 agent 文件机制（双重强制检查）零改动跑通；C 无法解决"prompt 随机性/不可观察"痛点 |
 | 2 | capability 形态 | 声明式组合 / 完整插件生命周期（Cordis）/ 声明式 + step 钩子 | **声明式组合** | 报告结论"不需要 Cordis 全插件架构"；声明式可机检、profile 从配置装配、新增能力不改代码；step 钩子为未来 steer 预留但当前无宿主支持（kimi 无 step 级注入） |
 | 3 | 委派入口 | CLI 本地一次性 / MCP 服务级 / agent-server provider | **CLI** | 主 agent 委派 = 命令式调用，后台 bash + task notification 事件驱动通知够用；MCP 服务级是监督者（judge/followup）形态，职责不同 |
-| 4 | 与 agent-server | 独立进程 / 塞进 agent-server | **独立进程** | agent-server = 被管会话（大脑/小脑），agent-gateway = 主 agent 侧一次性委派，两个 runtime 各管各的；塞进去会耦合 kimi runtime 生态，违反"独立"初衷 |
+| 4 | 与 agent-server | 独立进程 / 塞进 agent-server | **独立进程** | agent-server = 被管会话（大脑/小脑，完整状态机），agent-gateway = 主 agent 侧一次性委派——**核心差异 = 轻量级本地化**（无状态机/事件流/审批/长驻，本地直连 kimi CLI 跑完退出）；不是"避免耦合 kimi"（agent-gateway 本就适配 kimi，耦合是本职），而是"不需要 agent-server 的重量能力" |
 | 5 | 命名 | agent-launcher / agent-facade / delegation-layer / agent-gateway | **agent-gateway** | 用户指示参考 dsh 术语表——gateway 官方语义 = "适配进程/网络/RPC/API 边界"，正是这层定位；launcher/facade/delegation 都不在 dsh 命名角色词表内 |
 | 6 | capability 载体 | kimi Agent 文件直接作为声明 / 自建 TOML/JSON 声明层 / 自建 + 生成器 | **声明式定义 + frontmatter 映射** | kimi Agent 文件 frontmatter 已原生支持 tools/disallowedTools/subagents 且双重强制检查 = 确定性门控，零改造复用官方机制；不额外自建声明层（多一层无收益） |
 | 7 | 后端顺序 | 先 kimi / 直接 agent-core | **先 kimi** | 第一版零改动跑通验证 capability 体系；agent-core 作为后续 provider 替换（seam 思想：换 Provider 换产品行为） |

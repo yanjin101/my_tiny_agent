@@ -16,7 +16,8 @@
 
 ```mermaid
 graph TD
-    {架构图：组件/分层/数据流}
+    %% 架构图：组件/分层/数据流（替换为真实架构图）
+    A[组件A] --> B[组件B]
 ```
 
 ## 类型定义（先于实现）
@@ -35,7 +36,10 @@ graph TD
 
 ```mermaid
 sequenceDiagram
-    {流程/时序图}
+    %% 流程/时序图（替换为真实时序图）
+    participant A as 组件A
+    participant B as 组件B
+    A->>B: 动作
 ```
 
 ## 设计原则

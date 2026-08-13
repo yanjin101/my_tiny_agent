@@ -176,14 +176,14 @@ flowchart LR
     subgraph 入口
         SKILL["SKILL.md 生命周期图 + 全局红线 + 路由表 ≤70 行"]
     end
-    subgraph 阶段（按需 Read）
+    subgraph "阶段（按需 Read）"
         O["orient.md Stage1 任务开始 实例化+进模块读agent.md+委托决策"]
         D["design.md Stage2 Spec+Design 写作纪律+决策登记+README三节"]
         I["implement.md Stage3 实现 委托边界+git diff验收+代码规范"]
         T["test.md Stage4 测试 Resolve SUT+测试面+熔断分流"]
         V["verify.md Stage5 验证 闭环验证+提交前checklist+扫全局红线"]
     end
-    subgraph 主题（条件加载）
+    subgraph "主题（条件加载）"
         DW["doc-writing.md 文档写作全集（命名/移动/禁用词）"]
         RC["review-check.md 代码审查+对抗式审查+检查时机"]
     end

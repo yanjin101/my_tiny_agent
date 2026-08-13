@@ -22,7 +22,7 @@ mypi computer_use 实测踩坑（devlogs 坑 10）：
 
 ```mermaid
 flowchart TB
-    subgraph MCP 工具层（薄封装）
+    subgraph "MCP 工具层（薄封装）"
         T1["desktop_mouse / desktop_input / desktop_window_activate"]
     end
     T1 --> E[InputEngine<br/>desktop-api/src/input/mod.rs]

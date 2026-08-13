@@ -69,13 +69,13 @@ cu_review（path + goal_memory 白名单）**不再作为工具面命令**——
 
 ```mermaid
 graph TD
-    B[大脑（kimi acp 会话）] -->|stdio MCP spawn| CS[cu_save MCP server<br/>（独立进程，随会话生灭）]
-    B -->|http MCP| BL[brain-link :8125<br/>（控制小脑，service 托管）]
-    CS -->|写死路径拼接| GM[.mypi/goal_memory]
-    GM --> W[workflow-{v}.md]
-    GM --> P[pitfalls.md]
-    GM --> A[audits/postmortem-{日期}-{主题}.md]
-    B -.无 Bash（approval-gate 全拒）.-> X[✗]
+    B["大脑（kimi acp 会话）"] -->|stdio MCP spawn| CS["cu_save MCP server（独立进程，随会话生灭）"]
+    B -->|http MCP| BL["brain-link :8125（控制小脑，service 托管）"]
+    CS -->|写死路径拼接| GM[".mypi/goal_memory"]
+    GM --> W["workflow-{v}.md"]
+    GM --> P["pitfalls.md"]
+    GM --> A["audits/postmortem-{日期}-{主题}.md"]
+    B -. 无 Bash .-> X["✗ Bash 全拒（approval-gate）"]
 ```
 
 ## 边界与依赖

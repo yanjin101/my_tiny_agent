@@ -149,9 +149,9 @@ sequenceDiagram
 
 ```mermaid
 graph TD
-    A[runCli] -->|cmd = args[0]| B{registry.lookup(cmd)}
-    B -->|命中| C[handler(ctx)]
-    B -->|未命中/help| D[help handler]
+    A[runCli] -->|cmd=args0| B{"registry.lookup(cmd)"}
+    B -->|命中| C[handler ctx]
+    B -->|未命中| D[help handler]
     C --> E[CliResult JSON]
 ```
 

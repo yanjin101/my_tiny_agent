@@ -16,6 +16,16 @@
 - 引用含禁用词（如 `turn`）的**外部/源码路径**（kimi 的 `turn-step.ts`）：用完整路径（`packages/agent-core/src/loop/turn-step.ts`——`/` 前缀触发 pathRef 豁免）；**不用反引号包裹裸文件名**——反引号豁免仅对引号**直接包裹词本身**（`` `turn` ``）生效，`turn-step` 后接 `-` 不豁免（check 实测）
 - 确需引用禁用词概念本身（如描述存量 API）：引号包裹 + 加注（AGENTS.md「写作话语体系」约定），不得裸写
 
+## mermaid 语法纪律（坑 84——写图即查，写完用 check-mermaid 脚本验证）
+
+> **背景**：doc-flow-diagram check 只查 mermaid 存在性不验语法（坑 84：9 个文件语法错误 check 全绿）。写完 mermaid 用 `check-mermaid.mjs` 脚本验证（coderead-common 提供，`node <脚本> <文件>`——脚本路径按本地 skill 环境定位，不硬编码）。
+
+1. **subgraph 标题中文括号** → 引号包裹：`subgraph "阶段（按需 Read）"`
+2. **节点文本花括号**（`{v}`/`{id}`）→ 引号包裹：`["workflow-{v}.md"]`
+3. **边标签无特殊字符**（`*`/`[]`/`{}`/`|`）→ 引号包裹或去掉
+4. **菱形节点含括号**（`{registry.lookup(cmd)}`）→ 引号包裹：`{"registry.lookup(cmd)"}`
+5. **template 占位符**（`{架构图：...}`）→ 用 `%% 注释` + 占位节点，不裸写花括号
+
 ## 文档移动 / 重构纪律（移动 ≠ 搬运）
 
 1. **移动后必须重审内容**：内容是否与当前代码/最新版本同步（如 design 从 v1 移到新位置，内容仍是 v1 = 误导读者）
@@ -30,3 +40,4 @@
 3. 移动文档后必须重审内容 + grep 旧路径全局替换（README 索引/AGENTS.md 树/check.config baseline）
 4. 被取代版本进 archive/ 不删除，保留原头部标注被什么取代
 5. 搬移重构三核对：按规则条目 grep 对照旧版（不只标题）；写完 wc -l 量行数（预算先于内容）；跨文件取内容登记来源
+6. mermaid 写完用 check-mermaid.mjs 验证（坑 84：subgraph 中文括号/节点花括号/边标签特殊字符全引号包裹）

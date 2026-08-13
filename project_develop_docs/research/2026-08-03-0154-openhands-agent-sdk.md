@@ -209,7 +209,7 @@ graph TD
 
     subgraph "agent-server（Python SDK）"
         REST[conversation_router REST 端点]
-        WS[sockets WS 端点<br/>/sockets/events/{id} + /sockets/bash-events]
+        WS["sockets WS 端点<br/>/sockets/events/{id} + /sockets/bash-events"]
         EVENT[event_service<br/>事件持久化 + WS 推送]
         ACP[ACPAgent<br/>ACP 协议接入]
         LITELLM[Agent<br/>直接 litellm]

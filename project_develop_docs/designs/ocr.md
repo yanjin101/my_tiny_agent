@@ -40,7 +40,7 @@ graph TD
     PY -->|winrt Windows.Media.Ocr| OCR[Windows 原生 OCR 引擎缓存]
     P -->|blocks 带 conf| MG[merge.ts IoU+择优]
     W -->|lines| MG
-    MG -->|OcrBlock[] source 标记| C
+    MG -->|OcrBlock source 标记| C
 ```
 
 ## 类型定义（先于实现）

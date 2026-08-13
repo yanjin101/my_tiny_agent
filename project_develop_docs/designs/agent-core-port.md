@@ -59,7 +59,7 @@ graph TD
     Reg --> Files[filesystem tools]
     Session --> Wire[(wire.jsonl<br/>含 state_update)]
     Engram --> EngramFile[(engram.md)]
-    AgentStore --> AgentsDir[({cwd}/.mypi/agents/)]
+    AgentStore --> AgentsDir["({cwd}/.mypi/agents/)"]
 ```
 
 ## Scope 归属表（原语判定：Scope = identity + lifetime of owned state）

@@ -59,7 +59,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph 外部（评测侧）
+    subgraph "外部（评测侧）"
         T[任务文本 prompt] -->|followup| H
         R[结果: 文本 + turn/end reason] -->|退出码/输出| E[外部评测脚本判定]
     end

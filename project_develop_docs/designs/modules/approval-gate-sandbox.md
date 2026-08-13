@@ -85,7 +85,7 @@ sequenceDiagram
 
     B->>RP: bash 命令（cd workspace && command）
     RP->>D: tool_call（title/raw_input → command）
-    D->>D: 拆分子命令（&&/;/|）→ 逐段：命令名 ∈ 文件白名单？
+    D->>D: 拆分子命令（and/or/pipe）→ 逐段：命令名在文件白名单？
     D->>D: 提取路径 token → resolve → workspace 前缀？
     alt 全满足（沙箱内文件读写）
         D-->>RP: approve

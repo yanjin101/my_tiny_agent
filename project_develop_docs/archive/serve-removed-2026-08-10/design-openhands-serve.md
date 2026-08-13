@@ -76,9 +76,9 @@ graph TD
     M[主 agent/大脑] -->|GET /api/status| S[startServe]
     M -->|GET /api/events 长轮询| S
     M -->|POST /api/command| S
-    M -->|GET /static/* 观测页| S
+    M -->|GET 静态观测页| S
     M -->|GET /api/sessions| S
-    M -->|GET /api/sessions/{id}/events| S
+    M -->|"GET /api/sessions/{id}/events"| S
     S --> R[注册表 COMMANDS]
     R --> H[handler]
     H --> C[client App级句柄]

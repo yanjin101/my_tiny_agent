@@ -144,3 +144,21 @@ decideBashSandbox(command, workspaceRoot):
 **落点**：approval-gate.ts（TS `decideApprovalGate` Bash 分支 + Python patch `_decide` 双端同步）；`workspaceRoot` = env 注入（`OH_PROJECT_ROOT` / wrapper 配置）；`decideBashSandbox` 纯函数 + 测试。
 
 **设计原则**：确定性工程（文件操作白名单 + 路径检查 = 程序化强制，不靠 LLM 自觉）；fail-closed（无法解析 reject——安全底座）。
+
+---
+
+## ⚠️ 方向重定向（2026-08-13，沙箱机制废弃）
+
+> **用户拍板："不搞这种沙箱机制了 太重了 通过限制工具面来实现功能 封装读写文件的工具面cli给大脑 只能通过这个cli读写所在workspace的文件"**
+
+**废弃原因（集成验证实测）**：ACP 审批时点 `request_permission` 收到的 tool_call 只有 `title='Bash'`、`raw_input` 为空（kimi 先问权限后提交命令）——**沙箱路径判定需要命令内容（`echo ... > path`），审批时点拿不到** → `_bash_command` 提取到空 → 全 reject。沙箱判定在 ACP 审批时点机制上不可行。
+
+**替代方案（plan 40，已实现）**：Bash 保持无条件 reject（plan 35 原状）；大脑文件读写改由 **cu_save_\* 复盘三命令**（独立 stdio MCP `brain-save-mcp.ts`：cu_save_workflow/cu_save_pitfall/cu_save_audit，命令内写死路径零逃逸）承接——工具面限制替代沙箱判定。原计划名的通用 cu_file_\* 系列（读/写/列/追加）**未实现**，2026-08-13 拍板改为"命令内写死路径"的 cu_save_\*。
+
+**保留的修复（集成验证发现的门控代码真 bug，与沙箱无关）**：
+1. `_tool_name_from_title` running: 前缀 → bash（kimi Bash title 首词是命令本身非 bash）
+2. `_approve_response` SelectedOutcome → AllowedOutcome(option_id)（acp.schema 无 SelectedOutcome，缺 option_id ValidationError）
+3. `_tool_name_from_title` mcp__ 前缀 → 取末节 tool 名（白名单前缀匹配 tool 节）
+
+**代码现状**：`decideBashSandbox` 纯函数保留（含测试）但不被 `_decide` 调用（Bash 分支改回无条件 reject）——留作参考实现。
+

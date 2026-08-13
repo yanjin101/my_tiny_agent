@@ -129,41 +129,33 @@ export async function run() {
   });
 
   // ---- decideApprovalGate（Bash 沙箱门控 plan 38：workspace 内文件读写 approve / 其他 reject / 白名单 approve / 其他 pass）----
-  test("decideApprovalGate：Bash 沙箱内文件写 → approve（plan 38——echo 重定向到 workspace 内）", () => {
-    const root = process.cwd();
-    const d = decideApprovalGate({ tool: "bash", args: "echo hello > notes.md" }, { workspaceRoot: root });
-    assert.equal(d.action, "approve", "workspace 内文件写放行");
+  test("decideApprovalGate：Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控废弃——2026-08-13 用户拍板：ACP 审批时点拿不到命令，沙箱判定不可行；大脑文件读写改 cu_save_* 工具面）", () => {
+    // 所有 bash 一律 reject（不论命令内容/路径/形态）——工具面限制替代沙箱判定
+    const d1 = decideApprovalGate({ tool: "bash", args: "echo hello > notes.md" });
+    assert.equal(d1.action, "reject", "workspace 内文件写也 reject（无沙箱放行，plan 40 用 cu_save_*）");
+    const d2 = decideApprovalGate({ tool: "bash", args: "echo hello > /tmp/out.txt" });
+    assert.equal(d2.action, "reject", "workspace 外路径 reject");
+    const d3 = decideApprovalGate({ tool: "bash", args: "npm run build" });
+    assert.equal(d3.action, "reject", "非文件操作命令 reject");
+    const d4 = decideApprovalGate({ tool: "bash", args: "python -c 'print(1)'" });
+    assert.equal(d4.action, "reject", "python 命令 reject");
+    const d5 = decideApprovalGate({
+      tool: "bash",
+      args: JSON.stringify({ command: "echo hi > a.md", timeout: 10 }),
+    });
+    assert.equal(d5.action, "reject", "JSON command 形态也 reject（不提取命令，直接拒）");
+    const d6 = decideApprovalGate({ tool: "bash", args: 'powershell -Command "SetWindowPos(hwnd,0,0)"' });
+    assert.equal(d6.action, "reject", "含布局 API 的 bash 也 reject（bash 全拒优先于布局理由）");
+    for (const d of [d1, d2, d3, d4, d5, d6]) {
+      if (d.action === "reject") {
+        assert.ok(!d.reason.includes("bash-sandbox"), `理由不再含沙箱标识（${d.reason}）`);
+        assert.ok(d.reason.includes("cu_save_*"), `理由指向 cu_save_* 工具面（${d.reason}）`);
+      }
+    }
   });
 
-  test("decideApprovalGate：Bash 沙箱外路径 → reject（bash-sandbox，fail-closed）", () => {
-    const d = decideApprovalGate({ tool: "bash", args: "echo hello > /tmp/out.txt" });
-    assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.ok(d.reason.includes("bash-sandbox"), `理由含门控标识（${d.reason}）`);
-  });
-
-  test("decideApprovalGate：Bash 非文件操作命令（npm/python）→ reject（bash-sandbox）", () => {
-    const d = decideApprovalGate({ tool: "bash", args: "npm run build" });
-    assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.ok(d.reason.includes("bash-sandbox"), `理由含门控标识（${d.reason}）`);
-    assert.equal(decideApprovalGate({ tool: "bash", args: "python -c 'print(1)'" }).action, "reject");
-  });
-
-  test("decideApprovalGate：Bash 空命令（无 args）→ reject（fail-closed）", () => {
+  test("decideApprovalGate：Bash 空命令（无 args）→ reject（无条件，fail-closed）", () => {
     assert.equal(decideApprovalGate({ tool: "bash" }).action, "reject");
-  });
-
-  test("decideApprovalGate：Bash 命令 JSON 形态（args 含 command 字段）→ 提取命令后沙箱判定", () => {
-    const root = process.cwd();
-    const d = decideApprovalGate(
-      { tool: "bash", args: JSON.stringify({ command: "echo hi > a.md", timeout: 10 }) },
-      { workspaceRoot: root },
-    );
-    assert.equal(d.action, "approve", "JSON command 字段提取后判定");
-    const reject = decideApprovalGate(
-      { tool: "bash", args: JSON.stringify({ command: "echo hi > /tmp/x" }) },
-      { workspaceRoot: root },
-    );
-    assert.equal(reject.action, "reject", "JSON command 沙箱外路径 reject");
   });
 
   test("decideApprovalGate：白名单 screen_* → approve（程序化秒批）", () => {
@@ -176,12 +168,6 @@ export async function run() {
     const d = decideApprovalGate({ tool: "screen_window_move", args: "window_id=3" });
     assert.equal(d.action, "approve", "screen_window_move 属白名单 → 秒批（小脑可执行，布局决策归 workflow）");
     assert.equal(decideApprovalGate({ tool: "screen_layout_windows", args: "target=left" }).action, "approve");
-  });
-
-  test("decideApprovalGate：bash 参数含布局 API → 沙箱 reject（bash-sandbox 而非 layout-win32——powershell 非文件操作命令）", () => {
-    const d = decideApprovalGate({ tool: "bash", args: 'powershell -Command "SetWindowPos(hwnd,0,0)"' });
-    assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.ok(d.reason.includes("bash-sandbox"), `理由含门控标识（${d.reason}）`);
   });
 
   test("decideApprovalGate：观测面板（brain-dashboard）→ 布局保护 reject（保留 layout-observe）", () => {
@@ -313,6 +299,54 @@ export async function run() {
     assert.deepEqual(pyResults, tsResults, "Python 运行时副本与 TS 判定源结果一致");
   });
 
+  test("双端行为等价：真实 ACP 审批流端到端（tool_call 真实形态 → _tool_name → _decide → 响应构造 → pydantic 校验，Bash 全拒 reject 链路 + 白名单 approve 链路各走一遍）", async () => {
+    // 2026-08-13 集成验证暴露的两类"patch 真实形态失效"：
+    //   ① kimi Bash title 是 "Running: echo ..."（首词=命令本身，非 bash）——旧 _tool_name 提取成
+    //      echo/ls → 匹配不上 _BASH_TOOL_NAMES → Bash 分支从未命中 → pass → 壳原生 ask 无人应答 cancelled
+    //   ② acp.schema 无 SelectedOutcome → ImportError → dict 兜底缺 AllowedOutcome 必需字段 option_id
+    //      → ValidationError → 审批响应无效 → 客户端视作 cancelled（approve 从未成功过）
+    // 单测只测分散细节（decide 判定 / 响应构造）抓不到——校验点必须是"一条真实审批流"：
+    //   真实形态 tool_call → 提取 → 判定 → 响应构造 → SDK pydantic 可消费。
+    //   Bash 全拒（plan 40 工具面限制）→ 两条 Bash 审批流都 reject；白名单 screen_* → approve 链路。
+    const { execSync } = await import("node:child_process");
+    const { writeFileSync } = await import("node:fs");
+    const patch = approvalGatePatchCode({ workspaceRoot: wsRoot });
+    const tmpPy = join(tmpdir(), `p38-flow-${Date.now()}.py`);
+    writeFileSync(
+      tmpPy,
+      patch + `\nimport json\nfrom acp.schema import RequestPermissionResponse\n\nclass Opt:\n    option_id = "allow_once"\n\n# 模拟 ACP 审批时点 ToolCallUpdate（DIAG 实证：title='Bash' + raw_input 空——kimi 先问权限后提交命令，\n# 审批时点拿不到命令内容；这正是沙箱判定废弃的根本原因）\ncalls = [\n    {"title": "Bash", "raw_input": {}},\n    {"title": "Bash", "raw_input": {}},\n    {"title": "mcp__screen_tools__screen_perceive", "raw_input": {"target": "screen"}},\n    {"title": "Running: echo hello > notes.md", "raw_input": {"command": "echo hello > notes.md"}},\n]\nout = []\nfor c in calls:\n    name = _tool_name(c)\n    action, reason = _decide(c)\n    if action == "approve":\n        resp = _approve_response([Opt()])\n        validated = RequestPermissionResponse.model_validate(resp.model_dump() if hasattr(resp, "model_dump") else resp)\n        out.append({"name": name, "action": action, "outcome": validated.outcome.outcome, "option_id": getattr(validated.outcome, "option_id", None)})\n    elif action == "reject":\n        resp = _reject_response(reason)\n        validated = RequestPermissionResponse.model_validate(resp.model_dump() if hasattr(resp, "model_dump") else resp)\n        out.append({"name": name, "action": action, "outcome": validated.outcome.outcome, "option_id": getattr(validated.outcome, "option_id", None)})\n    else:\n        out.append({"name": name, "action": action})\nprint(json.dumps(out))\n`,
+    );
+    let pyOut = "";
+    try {
+      pyOut = execSync(`python ${tmpPy}`, { encoding: "utf-8", timeout: 15000 }).trim();
+    } finally {
+      rmSync(tmpPy, { force: true });
+    }
+    const results = JSON.parse(pyOut) as Array<{
+      name: string;
+      action: string;
+      outcome?: string;
+      option_id?: string | null;
+    }>;
+    assert.equal(results.length, 4, "四条审批流（Bash×2 审批时点 + MCP 白名单 + running: 形态）");
+    // Bash 全拒（plan 40）：审批时点形态（title='Bash' + raw 空）也走 reject 完整链路——提取 bash → 判定 reject → DeniedOutcome(cancelled) → SDK 可消费
+    assert.equal(results[0].name, "bash", "title 'Bash' 提取工具名 = bash（kimi 审批时点真实形态）");
+    assert.equal(results[0].action, "reject", "Bash 无条件 reject（raw 空也拒——不依赖命令内容，沙箱废弃后全拒）");
+    assert.equal(results[0].outcome, "cancelled", "reject 响应 outcome = cancelled（ACP 协议判别值，pydantic 校验通过）");
+    assert.equal(results[1].name, "bash", "title 'Bash' 提取工具名 = bash");
+    assert.equal(results[1].action, "reject", "Bash 无条件 reject（无命令内容也拒——审批时点拿不到命令正是沙箱废弃原因）");
+    assert.equal(results[1].outcome, "cancelled", "reject 响应 outcome = cancelled");
+    // 白名单 approve 链路（保留 _approve_response 修复锁：AllowedOutcome(selected, option_id) → SDK 可消费）
+    assert.equal(results[2].name, "screen_perceive", "MCP 工具 title 'mcp__screen_tools__screen_perceive' 提取末节 tool 名");
+    assert.equal(results[2].action, "approve", "白名单 screen_* → approve");
+    assert.equal(results[2].outcome, "selected", "approve 响应 outcome = selected（pydantic 校验通过 = SDK 可消费）");
+    assert.equal(results[2].option_id, "allow_once", "option_id 从 options 首项取（缺此字段 pydantic ValidationError → 审批无效变 cancelled）");
+    // running: 形态（执行后 title，2026-08-13 修复①：running: 前缀 → bash，首词=命令本身非 bash）
+    assert.equal(results[3].name, "bash", "title 'Running: echo ...' 提取工具名 = bash（running: 前缀修复）");
+    assert.equal(results[3].action, "reject", "running: 形态 Bash 也 reject（全拒）");
+    assert.equal(results[3].outcome, "cancelled", "reject 响应 outcome = cancelled");
+  });
+
   test("decideBashSandbox：通配符基座 workspace 内 approve / 基座逃逸 reject", () => {
     assert.equal(decideBashSandbox("rm -rf *.md", wsRoot).action, "approve", "*.md 基座 = 当前目录（workspace）");
     assert.equal(decideBashSandbox("cat src/*.ts", wsRoot).action, "approve", "src/*.ts 基座 = src（workspace 内）");
@@ -385,7 +419,7 @@ export async function run() {
     assert.ok(code.includes("_apply_approval_gate()"), "patch 自执行");
   });
 
-  test("approvalGatePatchCode：三态门控关键段（Bash 沙箱 / 白名单 approve / SelectedOutcome）", () => {
+  test("approvalGatePatchCode：三态门控关键段（Bash 沙箱 / 白名单 approve / AllowedOutcome）", () => {
     const code = approvalGatePatchCode();
     // Bash 沙箱（plan 38）
     assert.ok(code.includes('_BASH_TOOL_NAMES = ['), "含 Bash 工具名列表");
@@ -400,9 +434,11 @@ export async function run() {
     assert.ok(code.includes('"screen_"'), "含默认白名单前缀 screen_");
     assert.ok(code.includes('action == "approve"'), "三态分发含 approve 分支");
     assert.ok(code.includes('action == "reject"'), "三态分发含 reject 分支");
-    // approve 响应（SelectedOutcome(selected)——ACP 协议 outcome 判别值）
-    assert.ok(code.includes("SelectedOutcome(outcome=\"selected\")"), "approve 响应用 SelectedOutcome(selected)");
-    assert.ok(code.includes("def _approve_response"), "含 approve 响应构造函数");
+    // approve 响应（2026-08-13 验收 7 修正：acp.schema 无 SelectedOutcome——
+    // 用 AllowedOutcome(outcome=selected, option_id)——SDK 原生同款，缺 option_id 会 ValidationError）
+    assert.ok(code.includes("AllowedOutcome(outcome=\"selected\", option_id=option_id)"), "approve 响应用 AllowedOutcome(selected, option_id)");
+    assert.ok(code.includes("def _approve_response(options=None)"), "含 approve 响应构造函数（接收 options 取 option_id）");
+    assert.ok(code.includes("_approve_response(options)"), "approve 分支传 options");
     // 三态判定函数（布局 → Bash 沙箱 → 白名单 → pass）
     assert.ok(code.includes("def _decide(tool_call)"), "含三态判定函数 _decide");
     assert.ok(code.includes('return ("pass", None)'), "含 pass 兜底分支");
@@ -431,15 +467,12 @@ export async function run() {
     assert.ok(custom.includes('_WORKSPACE_ROOT = "x\\\\y"'), "自定义 workspaceRoot 内嵌（pyStr 转义）");
   });
 
-  test("approvalGatePatchCode：Bash 命令提取函数（raw_input.command / title -c / 字符串参数）", () => {
+  test("approvalGatePatchCode：Bash 全拒分支（plan 40 工具面限制——不再沙箱判定）", () => {
     const code = approvalGatePatchCode();
-    assert.ok(code.includes('raw.get("command")'), "raw_input dict 形态提取 command");
-    assert.ok(code.includes('getattr(raw, "command", None)'), "raw_input 对象形态提取 command");
-    assert.ok(code.includes("def _bash_command_from_title"), "含 title 命令提取函数");
-    assert.ok(code.includes("(?:-c|--command)"), "title 提取支持 bash -c 形态");
-    assert.ok(code.includes("_bash_command(tool_call)"), "_decide 调 _bash_command 提取命令");
-    assert.ok(code.includes("_bash_sandbox_decide(cmd, _WORKSPACE_ROOT)"), "_decide 沙箱判定用内嵌 workspaceRoot");
-    assert.ok(!code.includes("bash 工具被门控拒绝"), "旧无条件 Bash reject 文案已移除（沙箱替代）");
+    // Bash 无条件 reject（plan 38 沙箱废弃：_bash_sandbox_decide 不再被 _decide 调用）
+    assert.ok(code.includes('Bash 被拒绝（大脑文件读写用 cu_save_* 工具面，plan 40）'), "Bash 全拒文案（指向 cu_save_* 工具面）");
+    assert.ok(code.includes("if name in _BASH_TOOL_NAMES:"), "_decide 含 Bash 工具名分支");
+    assert.ok(!code.includes("_bash_sandbox_decide(cmd, _WORKSPACE_ROOT)"), "不再沙箱判定（沙箱机制废弃）");
   });
 
   test("approvalGatePatchCode：默认布局保护模式 1 条内嵌（观测面板；窗口移动类已移除——plan 36）", () => {
@@ -463,7 +496,7 @@ export async function run() {
     assert.ok(!code.includes("def _decide"), "不含三态判定函数");
     assert.ok(!code.includes("def _bash_sandbox_decide"), "不含沙箱判定函数（no-op）");
     assert.ok(!code.includes("DeniedOutcome"), "不含 reject 响应构造（no-op）");
-    assert.ok(!code.includes("SelectedOutcome"), "不含 approve 响应构造（no-op）");
+    assert.ok(!code.includes("AllowedOutcome"), "不含 approve 响应构造（no-op）");
     assert.ok(!code.includes("bash-sandbox"), "不含 Bash 沙箱门控（no-op）");
   });
 
@@ -489,7 +522,11 @@ export async function run() {
     // _layout_reject 组合 title+name+raw 判定
     assert.ok(code.includes('f"{title} {name} {raw}"'), "布局保护组合判定文本（title+name+raw）");
     // 行为断言：title 前缀提取（防提取逻辑错误——2026-08-12 修复的那类 bug）
-    assert.ok(code.includes('for prefix in ("running:", "bash:", "tool:")'), "title 前缀元组（running/bash/tool）");
+    // 2026-08-13 plan 38 验收 7 实测修正：kimi Bash 工具 title 是 "Running: echo ..."（首词=命令本身），
+    // "running:" 前缀 → 返回 "bash"（此前假设首词是 bash 导致 Bash 分支从未命中 → 壳原生 ask 无人应答）
+    assert.ok(code.includes('if title.startswith("running:"):'), "running: 前缀 → bash（kimi 真实形态）");
+    assert.ok(code.includes('return "bash"'), "running: 前缀返回 bash");
+    assert.ok(code.includes('for prefix in ("bash:", "tool:"):'), "title 前缀元组（bash/tool）");
     assert.ok(code.includes("title.startswith(prefix)"), "title 前缀匹配逻辑");
     assert.ok(code.includes("rest.split()[0]"), "title 前缀后首词提取");
     assert.ok(code.includes("command.strip().split()[0]"), "raw_input 命令首词提取");

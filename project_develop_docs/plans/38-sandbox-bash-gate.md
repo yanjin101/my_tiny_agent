@@ -2,8 +2,8 @@
 
 > 创建日期: 2026-08-13 03:35
 > 场景: 大脑自治闭环需要读写自身 workspace 文件（复盘迭代：workflow/坑记录/审计），当前 Bash 无条件 reject（plan 35）——扩展为**沙箱门控**（底座功能，用户拍板：先做好沙箱，再研究先验知识 API）。
-> 状态：进行中（2026-08-13——实现/审查/处置全绿；验收 7 集成验证待环境）
-> 关联 spec: `project_develop_docs/specs/modules/approval-gate.md`（沙箱门控登记）
+> 状态：已完成（2026-08-13 收尾——实现/审查/处置全绿；**方向重定向：沙箱机制废弃**——集成验证实测发现 ACP 审批时点 tool_call 只有 title='Bash'、无命令内容（kimi 审批先于命令提交），沙箱路径判定拿不到命令不可行；用户拍板"不搞沙箱机制，太重了，通过限制工具面实现"——大脑文件读写改由 **plan 40 cu_save_* 工具面**承接（初拟名 cu_file_*，2026-08-13 拍板定名 cu_save_*：命令内写死路径，见 plan 40）；本 plan 实现（decideBashSandbox）**保留作参考但不再接线**）
+> 关联 spec: `project_develop_docs/specs/modules/approval-gate.md`（沙箱门控登记——方向重定向后标注废弃）
 > 关联 design: `project_develop_docs/designs/modules/approval-gate-sandbox.md`
 > Blocked by: plan 37（已完成——沙箱门控为其复测暴露的大脑执行能力底座）
 
@@ -46,7 +46,7 @@
 - [x] 4. workspaceRoot env 注入（buildApprovalGateInjection 内嵌 + patch 断言）（patch 生成时内嵌）——patch 内容断言
 - [x] 5. 边界处理（变量 fail-closed/通配符基座/组合全检/危险黑名单 + 审查修复 &> 家族/~/( 进程替换）：变量路径 fail-closed / 通配符基座检查 / 组合命令全检 / 危险命令黑名单——单测覆盖
 - [x] 6. `npm run verify --strict` 全绿（2026-08-13）
-- [ ] 7. 集成验证（环境允许）——待 agent-server 重启 + 大脑会话实测：大脑会话 bash 写 workspace 内文件 approve / workspace 外 reject
+- [x] 7. 集成验证（环境允许）——**方向重定向作废**：集成验证实测（2026-08-13）发现 ACP 审批时点 tool_call 无命令内容（title='Bash'、raw_input 空）→ 沙箱路径判定不可行 → 用户拍板废弃沙箱机制，大脑文件读写由 plan 40 cu_save_* 工具面承接（初拟 cu_file_*，定名 cu_save_*）（bash 保持无条件 reject，plan 35 原状）
 
 ## 完成 checklist（收尾必做，check 强制——状态"已完成"必须全勾）
 

@@ -8,10 +8,10 @@
 // 机制：每次工具执行前**程序化判定**（非主 agent/LLM 自觉）——大脑/小脑（kimi
 //   acp 子进程）调工具 → kimi 权限门（manual → fallback-ask）→ ACP
 //   request_permission → **壳 _OpenHandsACPBridge.request_permission 回调（决策端，
-//   当前 auto-approve）**。本模块定义门控判定（约束 3 Bash 门控，plan 35 → plan 38 沙箱门控）：
+//   当前 auto-approve）**。本模块定义门控判定（约束 3 Bash 门控，plan 35 → plan 38 沙箱
+//   门控已废弃（2026-08-13，审批时点拿不到命令不可行）→ Bash 全拒 + cu_save_* 工具面）：
 //     - 观测面板保护命中（LAYOUT_GUARD_PATTERNS）→ reject（拒绝执行）
-//     - Bash 工具 → decideBashSandbox（沙箱门控 plan 38：workspace 内文件读写 approve，
-//       其他（workspace 外路径/非文件操作/危险命令/无法解析）→ reject——fail-closed 安全底座）
+//     - Bash 工具 → 无条件 reject（大脑文件读写用 cu_save_* 工具面，plan 40）
 //     - 白名单工具（screen_* MCP 等）→ approve（程序化秒批，不卡审批）
 //     - 其他 → 调原方法放行
 // 本模块是**纯定义**（判定函数 + monkey-patch 指令字符串），不改 openhands-sdk
@@ -263,10 +263,10 @@ export function guardrailDecision(
 }
 
 /**
- * 门控决策（三态，约束 3 Bash 门控——plan 35 → plan 38 沙箱门控）。判定顺序（优先级从高到低）：
+ * 门控决策（三态，约束 3 Bash 门控——plan 35 → plan 38 沙箱门控已废弃（2026-08-13，
+ * 审批时点 tool_call 无命令内容不可行）→ Bash 全拒）。判定顺序（优先级从高到低）：
  *   1. 观测面板保护命中（guardrailDecision）→ reject（观测面板干扰观测，最严格）
- *   2. Bash 工具名匹配 → decideBashSandbox 沙箱判定（workspace 内文件读写 → approve；
- *      workspace 外路径/非文件操作/危险命令/无法解析 → reject——fail-closed 安全底座）
+ *   2. Bash 工具名匹配 → 无条件 reject（大脑文件读写用 cu_save_* 工具面，plan 40）
  *   3. 白名单前缀匹配 → approve（程序化秒批，不卡正常 screen_* 操作审批）
  *   4. 其他 → pass（调原方法放行，壳原生 auto-approve）
  * - tool 名大小写不敏感（kimi tool 名恒小写，防御性 toLowerCase——对齐 guardrailDecision
@@ -281,18 +281,13 @@ export function decideApprovalGate(
   // 1 布局保护（默认 LAYOUT_GUARD_PATTERNS）
   const reason = guardrailDecision(toolCall, opts.layoutPatterns);
   if (reason !== null) return { action: "reject", reason };
-  // 2 Bash → 沙箱门控（plan 38：workspace 内文件读写 approve；其他 reject——fail-closed）
+  // 2 Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控已废弃——2026-08-13 用户拍板：
+  //   ACP 审批时点 tool_call 无命令内容（title='Bash'、raw_input 空），沙箱路径判定拿不到命令
+  //   不可行；大脑文件读写改由 plan 40 cu_save_* 工具面承接，bash 保持全拒）
   const name = (toolCall.tool ?? "").trim().toLowerCase();
   const bashNames = opts.bashToolNames ?? [...BASH_TOOL_NAMES];
   if (bashNames.includes(name)) {
-    const command = extractBashCommand(toolCall);
-    const workspaceRoot = opts.workspaceRoot ?? process.env.OH_PROJECT_ROOT ?? process.cwd();
-    const verdict = decideBashSandbox(command, workspaceRoot, {
-      fileOps: opts.bashFileOps,
-      dangerous: opts.bashDangerous,
-    });
-    if (verdict.action === "approve") return { action: "approve" };
-    return { action: "reject", reason: verdict.reason };
+    return { action: "reject", reason: "Bash 被拒绝（大脑文件读写用 cu_save_* 工具面，plan 40）" };
   }
   // 3 白名单前缀 → approve
   const allowPrefixes = opts.allowPrefixes ?? [...APPROVAL_GATE_ALLOW_PREFIXES];
@@ -381,8 +376,10 @@ _PATCH_MARKER = "_approval_gate_patched"
 
 def _tool_name(tool_call):
     """提取 tool 名（dict / 对象双形态；小写归一）。
-    ACP ToolCallUpdate 无 name/tool 字段——工具名在 title（如 "Running: bash -c ..." 前缀——真实 Bash 调用 title 首词是 bash，勿用 "Running: echo ..." 示例误导）
-    或 raw_input（command）；壳回调收到的是 ACP SDK ToolCallUpdate 对象。"""
+    ACP ToolCallUpdate 无 name/tool 字段——工具名在 title（2026-08-13 修正：kimi Bash 工具
+    title 是 "Running: echo ..."——首词是命令本身 echo/ls 非 bash；MCP 工具 title 是
+    "mcp__screen_tools__screen_act"——提取末节 tool 名）或 raw_input（command）；
+    壳回调收到的是 ACP SDK ToolCallUpdate 对象。"""
     if tool_call is None:
         return ""
     if isinstance(tool_call, dict):
@@ -409,8 +406,21 @@ def _tool_name(tool_call):
 
 
 def _tool_name_from_title(title):
-    """title 形态 "Running: bash -c ..." ——取前缀后首词（真实 Bash 调用 title 首词 = bash）。"""
-    for prefix in ("running:", "bash:", "tool:"):
+    """title 形态（2026-08-13 集成验证实测修正——plan 38 验收 7 暴露）：
+    - kimi Bash 工具 title 是 "Running: echo ..."——**前缀是 Running:，首词是命令本身
+      （echo/ls/cat），不是 bash**（此前假设 "Running: bash -c ..." 首词 bash 是错的，
+      导致 Bash 分支从未命中 → pass → 壳原生 ask → 无人应答 cancelled）
+    - MCP 工具 title 是 "mcp__server__tool"（如 mcp__screen_tools__screen_act）——**提取末节
+      tool 名**（白名单前缀 screen_ 匹配 tool 节，mcp__ 前缀本身匹配不上——2026-08-13 实测暴露，
+      此前白名单 approve 从未对 MCP 工具生效过，pass → 壳原生 auto-approve 掩盖）
+    - 其他工具 title 是 "Reading ..."/"Writing ..."/"Searching ..."（工具名 + 动作）
+    → "running:" 前缀 → 返回 "bash"；"mcp__" 前缀 → 取末节（tool 名）；其余前缀取首词。"""
+    if title.startswith("running:"):
+        return "bash"
+    if title.startswith("mcp__"):
+        parts = title.split("__")
+        return parts[-1] if len(parts) >= 2 else ""
+    for prefix in ("bash:", "tool:"):
         if title.startswith(prefix):
             rest = title[len(prefix):].strip()
             return rest.split()[0] if rest else ""
@@ -574,13 +584,11 @@ def _decide(tool_call):
     if reason is not None:
         return ("reject", reason)
     name = _tool_name(tool_call)
-    # 2 Bash → 沙箱门控（plan 38：workspace 内文件读写 approve；其他 reject——fail-closed）
+    # 2 Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控已废弃——2026-08-13 用户拍板：
+    #   ACP 审批时点 tool_call 无命令内容（title='Bash'、raw_input 空），沙箱路径判定拿不到命令
+    #   不可行；大脑文件读写改由 plan 40 cu_save_* 工具面承接，bash 保持全拒）
     if name in _BASH_TOOL_NAMES:
-        cmd = _bash_command(tool_call)
-        action, reason = _bash_sandbox_decide(cmd, _WORKSPACE_ROOT)
-        if action == "approve":
-            return ("approve", None)
-        return ("reject", reason)
+        return ("reject", "Bash 被拒绝（大脑文件读写用 cu_save_* 工具面，plan 40）")
     # 3 白名单前缀 → approve（程序化秒批）
     for prefix in _ALLOW_PREFIXES:
         if name.startswith(prefix.lower()):
@@ -601,14 +609,20 @@ def _reject_response(reason):
         return {"outcome": {"outcome": "cancelled"}}
 
 
-def _approve_response():
-    """构造 approve 响应（RequestPermissionResponse + outcome=SelectedOutcome(selected)）——
-    白名单工具程序化秒批。dict 兜底同 _reject_response。"""
+def _approve_response(options=None):
+    """构造 approve 响应（RequestPermissionResponse + outcome=AllowedOutcome(selected, option_id)）——
+    白名单工具程序化秒批。
+    2026-08-13 plan 38 验收 7 实测修正：acp.schema **没有 SelectedOutcome**（ImportError → dict 兜底
+    {"outcome":{"outcome":"selected"}} 缺 AllowedOutcome 必需字段 option_id → ValidationError → 审批
+    响应无效 → 客户端视作 cancelled——approve 从未成功过）。SDK 原生用 AllowedOutcome(outcome="selected",
+    option_id=option_id)（acp_agent.py:1426 取证）。option_id 取请求 options 首个选项（SDK 同款
+    "allow_once" 兜底）。dict 兜底同 _reject_response。"""
     try:
-        from acp.schema import RequestPermissionResponse, SelectedOutcome
-        return RequestPermissionResponse(outcome=SelectedOutcome(outcome="selected"))
+        from acp.schema import AllowedOutcome, RequestPermissionResponse
+        option_id = options[0].option_id if options else "allow_once"
+        return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=option_id))
     except Exception:
-        return {"outcome": {"outcome": "selected"}}
+        return {"outcome": {"outcome": "selected", "option_id": "allow_once"}}
 
 
 def _apply_approval_gate():
@@ -634,7 +648,7 @@ def _apply_approval_gate():
                     return _reject_response(reason)
                 if action == "approve":
                     _LOG.info("approval_gate approve（白名单/Bash 沙箱）: %s", _tool_name(tool_call))
-                    return _approve_response()
+                    return _approve_response(options)
             except Exception as exc:
                 # hook 内部异常 → 放行（fail-open：hook bug 不误伤正常工具，记日志）
                 _LOG.warning("approval_gate 判定异常，放行（fail-open）: %s", exc)
@@ -663,16 +677,17 @@ _LOG.info("approval_gate: disabled（enabled=false），未注入 guardrail—�
  *   exec 本字符串后 runpy 起 openhands.agent_server。对齐壳 ACPAgent.request_permission
  *   （acp_agent.py）签名（self/options/session_id/tool_call/**kwargs）与响应
  *   （RequestPermissionResponse + outcome：reject → DeniedOutcome(cancelled)；
- *   approve → SelectedOutcome(selected)；否则调原方法放行）。
+ *   approve → AllowedOutcome(selected, option_id)（2026-08-13 修正：acp.schema 无
+ *   SelectedOutcome，且 AllowedOutcome 必需 option_id——缺则 pydantic ValidationError）；
+ *   否则调原方法放行）。
  * - opts.enabled === false → no-op（不注入，恢复 auto-approve）
  * - opts.layoutPatterns 注入自定义布局模式（默认 LAYOUT_GUARD_PATTERNS）
  * - opts.bashToolNames 注入 Bash 工具名（默认 ["bash"]）；opts.allowPrefixes 注入
  *   白名单前缀（默认 ["screen_"]）
- * - **沙箱门控（plan 38）**：opts.workspaceRoot 内嵌为 _WORKSPACE_ROOT（默认 env
- *   OH_PROJECT_ROOT ?? process.cwd()）；opts.fileOps / opts.dangerous 内嵌为
- *   _BASH_FILE_OPS / _BASH_DANGEROUS（默认 BASH_FILE_OPS / BASH_DANGEROUS）——
- *   判定逻辑（_bash_sandbox_decide）由本函数生成（镜像 TS decideBashSandbox），
- *   规则数据单一事实源 = TS 常量/参数
+ * - **沙箱门控（plan 38）已废弃（2026-08-13）**：Bash 分支改无条件 reject（审批时点
+ *   tool_call 无命令内容，沙箱路径判定不可行）；opts.workspaceRoot / fileOps /
+ *   dangerous 仍内嵌（_WORKSPACE_ROOT / _BASH_FILE_OPS / _BASH_DANGEROUS）但
+ *   _bash_sandbox_decide **不再被 _decide 调用**（保留作参考实现）
  * - 幂等（_approval_gate_patched 标记防重复叠加）；patch 失败记日志不阻断启动
  */
 export function approvalGatePatchCode(opts: ApprovalGateOptions = {}): string {
@@ -689,7 +704,8 @@ export function approvalGatePatchCode(opts: ApprovalGateOptions = {}): string {
     "# 门控语义：每次工具执行前程序化判定（非主 agent/LLM）——kimi 权限门 ask →",
     "#   ACP request_permission → 壳 ACPAgent.request_permission 回调（决策端）。",
     "#   本 patch 把壳 auto-approve 替换为三态门控：布局保护命中 → reject；",
-    "#   Bash → 沙箱门控（plan 38：workspace 内文件读写 approve，其他 reject——fail-closed）；",
+    "#   Bash → 无条件 reject（plan 38 沙箱门控已废弃——审批时点拿不到命令；",
+    "#   大脑文件读写用 cu_save_* 工具面，plan 40）；",
     "#   白名单（screen_*）→ approve 秒批；否则调原方法放行。不改 openhands-sdk 源码",
     "#   （monkey-patch 运行时覆盖）。",
     "# 可开关：env APPROVAL_GATE_ENABLED（默认 true；false = 恢复壳原生 auto-approve）。",

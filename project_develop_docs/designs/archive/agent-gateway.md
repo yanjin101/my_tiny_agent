@@ -1,8 +1,9 @@
 # agent-gateway（本地委派网关）设计
 
+> 已归档：2026-08-14（agent-gateway 迁入 `src/capability/runtime/`，由 plan 44 承接——见 `project_develop_docs/specs/modules/capability.md`）
 > 创建日期: 2026-08-13 15:50
 > 场景: workflow 委派 coder 依赖 kimi 原生 agent 工具 + 随机性 prompt，能力不可观察、不可扩展。做一层本地委派网关：capability 声明式封装子 agent 委派，第一后端 = kimi CLI（--agent-file），后续 agent-core 可插拔。
-> 关联 spec: `project_develop_docs/specs/modules/agent-gateway.md`
+> 关联 spec: `project_develop_docs/specs/modules/archive/agent-gateway.md`
 
 ## 目标终态
 

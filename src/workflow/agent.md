@@ -1,7 +1,7 @@
 # agent.md: workflow（workflow 编排层——模块 AI 开发指南，进模块先读）
 
 > 创建日期: 2026-08-14 00:55
-> 场景: 开发流程可执行化编排层——加载 workflow 声明（meta + 声明式步骤），确定性推进（委派 agent-gateway + 判据 + 分支路由），第一个实例 = develop 五步声明。**本文件可被 coder subagent 加载用于开发委托**（自包含指南，零上下文可独立开发）。
+> 场景: 开发流程可执行化编排层——加载 workflow 声明（meta + 声明式步骤），确定性推进（委派 capability 服务 + 判据 + 分支路由），第一个实例 = develop 五步声明。**本文件可被 coder subagent 加载用于开发委托**（自包含指南，零上下文可独立开发）。
 > 关联 spec: project_develop_docs/specs/modules/workflow.md（决策表/测试接缝——本文件引用不复制）
 > 关联 README: src/workflow/README.md（外部认知——API/用法）
 
@@ -21,7 +21,7 @@
 - 新增 workflow 实例 → `src/workflow/workflows/{name}.md`（声明文件，不改代码）
 - 新增 CLI 命令 → `src/workflow/commands/{name}.ts` + `registry.ts` 注册（注册表分发，无 if 链）
 - 新增判据类型 → `judge-engine.ts` 的 `StepJudge` 判别联合扩展（types.ts + 求值器同步）
-- 委派统一走 agent-gateway（`spawn agent-gateway run --capability X --task Y`）——**不 import agent-gateway 代码**，只调用其 CLI（进程边界）
+- 委派统一走 capability 服务（`ctx.capabilities.delegate`——同进程 cordis ctx 装配）——**不 import capability 的 runtime/**，只 import services + types（进程内服务调用）
 
 > 接口签名以 types.ts 为单一事实源（本文件只写"往哪挂"，不重复签名）。
 
@@ -31,7 +31,7 @@
 2. **meta/body 分离**：frontmatter meta 只 shape 校验永不求值；body = 声明式步骤（非自由 JS——用户拍板）
 3. **判据确定性优先**：能机器判的（file/grep/cmd）不用 judge；judge 仅覆盖确定性无法表达的动态判断（spec 质量等）
 4. **fatal/null 二分**：声明校验/判据引擎异常 = 致命穿透（错误码）；步骤委派失败 = 走 fail 分支（retry/abort），不混为基础设施异常
-5. **不 import agent-gateway/openhands-client/openhands-mcp**（模块边界 check 强制；agent-gateway 只经 CLI 调用）
+5. **不 import capability 的 runtime/ / openhands-client / openhands-mcp**（模块边界 check 强制；workflow 只消费 capability 服务，方向单向）
 6. **不实现 goal 集成**（后台/恢复/审批/整体超时是 goal 职责，workflow = 有界一次性委派）；不替换 develop-workflow skill（实例是知识源的可执行化投影）
 7. types.ts 先行：先写类型再写实现（模块硬规则）
 8. 新模块委托纪律：agent.md 是任务书，实现由 coder subagent 承担（主 agent 不亲自下场）
@@ -45,4 +45,4 @@
 - README: `src/workflow/README.md`（外部认知）
 - 术语表: `project_develop_docs/specs/project/terminology.md`（workflow 词条）
 - 重构蓝本: `project_develop_docs/research/2026-08-14-0009-deepseek-harness-workflow.md`（dsh workflow 模型）
-- 执行底座: `src/agent-gateway/agent.md`（DelegationProvider + capability 声明）
+- 执行底座: `src/capability/agent.md`（ctx.capabilities 服务 + runtime 委派）

@@ -1,14 +1,15 @@
 // =============================================================================
-// 测试：workflow 编排层（plan 43 Step 2-5）
+// 测试：workflow 编排层（plan 43 Step 2-5；plan 44 Step 5 委派通道改造——judge 判据从
+// spawn agent-gateway 改为注入 delegate）
 // 覆盖：
 //   1 声明解析/装配（frontmatter + 步骤块 + shape 校验：缺字段/坏 next 引用/非法 retry/重复 id/无步骤）
 //   2 develop.md 真实声明加载（默认声明目录）
-//   3 判据四类型（file/grep/cmd/judge，judge 用注入假 agent-gateway spawnSync）
-//      + 异常穿透（grep 文件不可读/正则非法、cmd 命令不存在、judge 输出非 JSON/通道不可用）
+//   3 判据四类型（file/grep/cmd/judge，judge 用注入 delegate）
+//      + 异常穿透（grep 文件不可读/正则非法、cmd 命令不存在、judge 裁决契约破坏/委派异常）
 //   4 分支路由（正常线性流 / pass→next 跳转 / fail→retry→pass / retry 耗尽→abort /
 //      judge 决定 pass/fail / 整体超时 / 环检测 / startStep 起始 / UNKNOWN_STEP）
 //   5 CLI 契约（help --json CLIHelpResponse + list + run 正常/错误路径 + 落盘）
-// 全部走注入（delegate / evaluate / spawnSync / gatewayBin 假命令），零真实 agent-gateway 调用。
+// 全部走注入（delegate / evaluate / spawnSync），零真实 kimi 调用。
 // 测试串行模式（{name, fn} 注册 + 末尾逐 await——plan Step 6 纪律，不 Promise.all 交错）。
 // =============================================================================
 
@@ -19,7 +20,8 @@ import { dirname, join } from "node:path";
 
 import { loadWorkflow, listWorkflows, parseWorkflow, DEFAULT_WORKFLOWS_DIR } from "./workflow-loader.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
-import { executeWorkflow, type DelegationResult, type DelegateFn } from "./workflow-executor.ts";
+import { executeWorkflow } from "./workflow-executor.ts";
+import type { DelegationResult, DelegateFn } from "./workflow-executor.ts";
 import { runCli } from "./cli.ts";
 import { WORKFLOW_ERROR_CODES, type WorkflowDeclaration } from "./types.ts";
 
@@ -140,9 +142,15 @@ description: judged workflow
     return { delegate, calls };
   };
 
-  /** 假 spawnSync（judge 判据用）：固定 stdout JSON + status */
-  const fakeSpawnSync = (stdoutJson: unknown, status = 0) =>
-    ((cmd: string, _args: string[], _opts: unknown) => ({ cmd, status, stdout: JSON.stringify(stdoutJson), stderr: "", error: undefined })) as unknown as typeof import("node:child_process").spawnSync;
+  /** 假 delegate（judge 判据测试用）：固定 DelegationResult 形状 */
+  const judgeDelegate = (result: Partial<DelegationResult>): DelegateFn => async () => ({
+    ok: true,
+    output: "",
+    sessionDir: "D:/s",
+    exitCode: 0,
+    elapsedMs: 1,
+    ...result,
+  });
 
   // ---------------------------------------------------------------------------
   // 1. 声明解析/装配
@@ -348,38 +356,37 @@ description: retry default
     await assert.rejects(() => evaluateJudge({ kind: "cmd", command: "workflow-ghost-cmd-xyz" }, dir), /cmd 不可执行/);
   });
 
-  test("judge judge：裁决 JSON 二次解析（ok=true → pass / ok=false → fail）+ 通道 error → fail + 契约破坏穿透", async () => {
+  test("judge judge：裁决 JSON 二次解析（ok=true → pass / ok=false → fail）+ 委派 error → fail + 契约破坏穿透", async () => {
     const dir = mkFixtureDir({});
     // 裁决达标（子 agent 输出 {"ok":true}）→ pass
-    const passSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: '{"ok":true,"reason":"达标"}' } });
-    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: passSpawn })).passed, true);
+    const passDelegate = judgeDelegate({ output: '{"ok":true,"reason":"达标"}' });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: passDelegate })).passed, true);
     // 裁决达标 + 夹带文本（```json 围栏）→ 提取第一个 {…} 块 → pass（LLM 输出容忍）
-    const fencedSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: '```json\n{"ok":true,"reason":"达标"}\n```' } });
-    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: fencedSpawn })).passed, true);
-    // 关键场景（断链修复）：agent-gateway 通道 ok（data.ok=true = kimi 退出码 0）但子 agent
-    // 裁决不达标（ok=false）→ 必须判 fail（此前 data.output 不解析被误判 pass）
-    const failSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: '{"ok":false,"reason":"产物缺失"}' } });
-    const r = await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: failSpawn });
+    const fencedDelegate = judgeDelegate({ output: '```json\n{"ok":true,"reason":"达标"}\n```' });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: fencedDelegate })).passed, true);
+    // 关键场景（断链修复）：委派通道 ok（ok=true = kimi 退出码 0）但子 agent
+    // 裁决不达标（ok=false）→ 必须判 fail（此前 output 不解析被误判 pass）
+    const failDelegate = judgeDelegate({ output: '{"ok":false,"reason":"产物缺失"}' });
+    const r = await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: failDelegate });
     assert.equal(r.passed, false);
     assert.ok(r.detail.includes("产物缺失"), `detail 带裁决 reason: ${r.detail}`);
-    // 通道 error（委派验证失败 = 不 pass，非异常）
-    const errSpawn = fakeSpawnSync({ status: "error", code: "ERR_X", message: "产物不达标" });
-    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: errSpawn })).passed, false);
-    // 通道 data.ok=false（kimi 非 0 退出）→ fail（非异常）
-    const falseSpawn = fakeSpawnSync({ status: "ok", data: { ok: false, output: "不达标" } });
-    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: falseSpawn })).passed, false);
-    // 裁决契约破坏：外层 ok 但 output 非 JSON → 异常穿透
-    const badVerdictSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: "不是 JSON" } });
-    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: badVerdictSpawn }), /裁决输出非 JSON/);
+    // 委派 error（委派验证失败 = 不 pass，非异常）
+    const errDelegate = judgeDelegate({ ok: false, error: { code: "ERR_X", message: "产物不达标" } });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: errDelegate })).passed, false);
+    // 委派 ok=false（kimi 非 0 退出）→ fail（非异常）
+    const falseDelegate = judgeDelegate({ ok: false, output: "不达标" });
+    assert.equal((await evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: falseDelegate })).passed, false);
+    // 裁决契约破坏：委派 ok 但 output 非 JSON → 异常穿透
+    const badVerdictDelegate = judgeDelegate({ output: "不是 JSON" });
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: badVerdictDelegate }), /裁决输出非 JSON/);
     // 裁决契约破坏：output 为空 → 异常穿透
-    const emptyVerdictSpawn = fakeSpawnSync({ status: "ok", data: { ok: true, output: "" } });
-    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: emptyVerdictSpawn }), /裁决输出为空/);
-    // agent-gateway 输出非 JSON → 异常穿透
-    const garbageSpawn = ((_c: string, _a: string[], _o: unknown) => ({ status: 0, stdout: "not json", stderr: "", error: undefined })) as unknown as typeof import("node:child_process").spawnSync;
-    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: garbageSpawn }), /输出非 JSON/);
-    // 通道不可用（error 字段）→ 异常穿透
-    const ghostSpawn = ((_c: string, _a: string[], _o: unknown) => ({ status: null, stdout: "", stderr: "", error: new Error("ENOENT") })) as unknown as typeof import("node:child_process").spawnSync;
-    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { spawn: ghostSpawn }), /agent-gateway 不可执行/);
+    const emptyVerdictDelegate = judgeDelegate({ output: "" });
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: emptyVerdictDelegate }), /裁决输出为空/);
+    // 委派链路异常（delegate throw）→ 异常穿透
+    const throwingDelegate: DelegateFn = async () => {
+      throw new Error("委派链路异常");
+    };
+    await assert.rejects(() => evaluateJudge({ kind: "judge", capability: "verifier" }, dir, { delegate: throwingDelegate }), /委派链路异常/);
   });
 
   // ---------------------------------------------------------------------------
@@ -624,12 +631,11 @@ description: loop
     assert.equal(d.data[0]!.steps, 2);
   });
 
-  test("run 正常路径：加载声明 → 执行（假 agent-gateway .cmd）→ 结论 JSON + 落盘 {stateDir}/{run-ts}/", async () => {
+  test("run 正常路径：加载声明 → 执行（注入 delegate）→ 结论 JSON + 落盘 {stateDir}/{run-ts}/", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
-    // 假 agent-gateway：.cmd 脚本固定输出委派成功 JSON（Windows：Node ≥20.12 spawn 支持 .cmd）
-    const fakeGateway = join(stateDir, "fake-agent-gateway.cmd");
-    writeFileSync(fakeGateway, '@echo off\r\necho {"status":"ok","data":{"ok":true,"output":"fake ok","sessionDir":"D:/s","exitCode":0,"elapsedMs":1}}\r\n', "utf-8");
-    const r = await runCli(["run", "--file", "demo"], makeCliOptions({ gatewayBin: fakeGateway, stateDir }));
+    // 注入假 delegate（plan 44：不再 spawn agent-gateway CLI，同进程 capability 服务 delegate）
+    const delegate: DelegateFn = async () => ({ ok: true, output: "fake ok", sessionDir: "D:/s", exitCode: 0, elapsedMs: 1 });
+    const r = await runCli(["run", "--file", "demo"], makeCliOptions({ delegate, stateDir }));
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as {
       status: string;
@@ -651,12 +657,11 @@ description: loop
 
   test("run judge 判据：子 agent 裁决不达标但退出 0 → judge 判 fail → abort", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
-    // 关键场景（断链修复端到端）：agent-gateway 通道 ok（kimi 退出码 0）但子 agent 裁决 {"ok":false}
-    // → judge 必须判 fail → fail 分支（abort）；此前 data.output 不解析 → 误报 pass
-    const fakeGateway = join(stateDir, "fake-gateway-verdict.cmd");
-    writeFileSync(fakeGateway, '@echo off\r\necho {"status":"ok","data":{"ok":true,"output":"{\\"ok\\":false,\\"reason\\":\\"产物缺失\\"}"}}\r\n', "utf-8");
+    // 关键场景（断链修复端到端）：委派通道 ok（ok=true = kimi 退出码 0）但子 agent 裁决 {"ok":false}
+    // → judge 必须判 fail → fail 分支（abort）；此前 output 不解析 → 误报 pass
+    const delegate: DelegateFn = async () => ({ ok: true, output: '{"ok":false,"reason":"产物缺失"}', sessionDir: "D:/s", exitCode: 0, elapsedMs: 1 });
     const opts = makeCliOptions({
-      gatewayBin: fakeGateway,
+      delegate,
       stateDir,
       workflowDir: mkFixtureDir({
         "judged.md": `---
@@ -686,11 +691,10 @@ description: judged workflow
 
   test("run judge 判据：裁决输出非 JSON（契约破坏）→ ERR_WORKFLOW_JUDGE_FAILED（fatal 透传）", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
-    const fakeGateway = join(stateDir, "fake-gateway-garbage.cmd");
-    // 通道 ok 但子 agent 裁决输出非 JSON → 判据契约破坏 = 基础设施异常 → JUDGE_FAILED（非兜底 ERR_WORKFLOW）
-    writeFileSync(fakeGateway, '@echo off\r\necho {"status":"ok","data":{"ok":true,"output":"不是裁决 JSON"}}\r\n', "utf-8");
+    // 委派 ok 但子 agent 裁决输出非 JSON → 判据契约破坏 = 基础设施异常 → JUDGE_FAILED（非兜底 ERR_WORKFLOW）
+    const delegate: DelegateFn = async () => ({ ok: true, output: "不是裁决 JSON", sessionDir: "D:/s", exitCode: 0, elapsedMs: 1 });
     const opts = makeCliOptions({
-      gatewayBin: fakeGateway,
+      delegate,
       stateDir,
       workflowDir: mkFixtureDir({
         "judged.md": `---
@@ -755,8 +759,11 @@ description: judged workflow
     assert.equal((JSON.parse(r.out) as { code: string }).code, WORKFLOW_ERROR_CODES.UNKNOWN_STEP);
   });
 
-  test("run 委派通道不可用（假 gateway 不存在）→ ERR_WORKFLOW（fatal 透传）", async () => {
-    const r = await runCli(["run", "--file", "demo"], makeCliOptions({ gatewayBin: "workflow-ghost-gateway-cmd" }));
+  test("run 委派通道异常（delegate throw）→ ERR_WORKFLOW（fatal 透传）", async () => {
+    const delegate: DelegateFn = async () => {
+      throw new Error("委派通道异常");
+    };
+    const r = await runCli(["run", "--file", "demo"], makeCliOptions({ delegate }));
     assert.equal(r.exitCode, 1);
     assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_WORKFLOW");
   });

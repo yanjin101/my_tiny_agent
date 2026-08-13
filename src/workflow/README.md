@@ -5,7 +5,7 @@
 
 ## 定位（一句话）
 
-主 agent 通过 `workflow` CLI 加载 workflow 声明（md：meta + 步骤列表），确定性推进：每步委派 agent-gateway 跑 capability 子 agent → 判据检查（确定性 + 可选 judge）→ 分支路由（pass→next / fail→retry/abort）。纯编排不做业务执行（业务 = 子 agent capability 委派）。
+主 agent 通过 `workflow` CLI 加载 workflow 声明（md：meta + 步骤列表），确定性推进：每步委派 capability 服务（`ctx.capabilities.delegate`，进程内消费）→ 判据检查（确定性 + 可选 judge）→ 分支路由（pass→next / fail→retry/abort）。纯编排不做业务执行（业务 = 子 agent capability 委派）。
 
 ## 领域设计（placement tree）
 
@@ -15,7 +15,7 @@
   - `run --file <声明>` — 执行 workflow（逐步骤推进，返回结构化进度/结论 JSON）
   - `list` — 列出 workflows/ 目录下声明的 workflow（name/description/步骤数）
   - `help --json` — CLIHelpResponse 契约（CLI Harness 标准）
-- `depends`：**agent-gateway CLI**（委派通道，`agent-gateway run --capability X --task Y`）、node:child_process、node:fs；**不 import** agent-gateway 代码 / openhands-client / openhands-mcp（模块边界 check 强制，agent-gateway 只经 CLI 调用）
+- `depends`：**capability 模块**（委派通道，`ctx.capabilities.delegate` 进程内服务调用）、node:child_process、node:fs；**不 import** capability 的 runtime/（只 import services + types）、openhands-client / openhands-mcp（模块边界 check 强制）
 
 ## 暴露端点白名单
 
@@ -32,7 +32,7 @@
 workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 
 - **meta**（frontmatter）：`name` / `description` —— 身份/展示，只 shape 校验永不求值（dsh 原则）
-- **body**（步骤列表）：`## step: {id}` 块 —— `capability`（委派 agent-gateway 的 capability 名）/ `task`（任务书）/ `judge`（判据：file/grep/cmd 确定性 或 judge 委派验证）/ `pass → next|done` / `fail → retry(N)|abort`
+- **body**（步骤列表）：`## step: {id}` 块 —— `capability`（委派 capability 服务的 capability 名）/ `task`（任务书）/ `judge`（判据：file/grep/cmd 确定性 或 judge 委派验证）/ `pass → next|done` / `fail → retry(N)|abort`
 
 新增 workflow = 新增 .md 文件，不改代码。
 
@@ -43,7 +43,7 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 | 文件存在 | `judge: file: <相对路径>` | 文件存在（**目录不算**，`isFile()` 判定）= pass |
 | grep 命中 | `judge: grep: <pattern> <path>` | 内容匹配 = pass |
 | 命令退出码 | `judge: cmd: <命令>` | 退出码 0 = pass |
-| LLM 验证 | `judge: judge: <capability>` | 委派 agent-gateway 验证 capability；外层通道 ok 后**二次解析子 agent 裁决 JSON `{ok, reason}`**（ok=true → pass；ok=false → fail；裁决契约破坏（空/非 JSON）= fatal 穿透） |
+| LLM 验证 | `judge: judge: <capability>` | 委派 capability 服务验证；外层通道 ok 后**二次解析子 agent 裁决 JSON `{ok, reason}`**（ok=true → pass；ok=false → fail；裁决契约破坏（空/非 JSON）= fatal 穿透） |
 
 > 判据确定性优先（可机检可调试）；judge 仅覆盖确定性无法表达的动态判断（对齐项目"确定性工程 × Agent 混合驱动"）。
 
@@ -53,8 +53,8 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 主 agent
   └─ bash 后台拉起 → workflow CLI（bin.js → main.ts → cli.ts → registry.ts）
       ├─ run    → workflow-loader（读 workflows/*.md）→ workflow-executor
-      │           ├─ 委派 → agent-gateway CLI（agent-gateway run --capability X --task Y）→ 子 agent 执行
-      │           ├─ 判据 → judge-engine（file/grep/cmd 本地求值 或 judge 委派 agent-gateway）
+      │           ├─ 委派 → capability 服务（ctx.capabilities.delegate）→ runtime/KimiProvider → 子 agent 执行
+      │           ├─ 判据 → judge-engine（file/grep/cmd 本地求值 或 judge 委派 capability 服务）
       │           └─ 路由 → pass→next / fail→retry/abort → 落盘 .mypi/workflow/ → 结论 JSON
       ├─ list   → workflow-loader.listWorkflows()
       └─ help   → CLIHelpResponse 契约 JSON
@@ -63,6 +63,6 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 ## 边界（不属于本模块）
 
 - goal 集成（后台/恢复/审批/整体超时）——openhands-client goal API 职责，workflow = 有界一次性委派
-- 委派实现（capability 声明/KimiProvider）——agent-gateway 职责，workflow 只消费其 CLI
+- 委派实现（capability 声明/KimiProvider）——capability 模块职责，workflow 只消费其服务（进程内 ctx.capabilities.delegate）
 - develop-workflow skill 替换——知识源保留，workflow 实例是可执行化投影（实例验证后另立 plan 决定去留）
 - agent-core provider——后续阶段

@@ -1,7 +1,8 @@
 # workflow 编排层（开发流程可执行化）规格
 
 > 创建日期: 2026-08-14 00:45
-> 场景: develop-workflow（skill 文档 + 阶段文件 + LLM 自觉）依赖主 agent 记忆与自觉执行，流程混乱难防。用户拍板"dsh 的 workflow 就是我想要的 workflow 的重构方案"——把开发流程改造成可执行 workflow 声明（meta + 声明式步骤，执行器确定性推进）。agent-gateway（plan 42）已提供执行底座（capability 声明 + DelegationProvider + CLI）。
+> 场景: develop-workflow（skill 文档 + 阶段文件 + LLM 自觉）依赖主 agent 记忆与自觉执行，流程混乱难防。用户拍板"dsh 的 workflow 就是我想要的 workflow 的重构方案"——把开发流程改造成可执行 workflow 声明（meta + 声明式步骤，执行器确定性推进）。
+> 更新（2026-08-14, plan 44）：**委派通道决策被推翻**——原"复用 agent-gateway（plan 42 执行底座）"已被用户拍板取代：agent-gateway 迁入 capability/runtime/（见 `specs/modules/capability.md` 决策表），workflow 委派 = 同进程 `ctx.capabilities.delegate()`。本文档正文的 agent-gateway 引用均指历史决策，实际以 capability 服务为准。
 
 ## 业务场景
 
@@ -12,13 +13,13 @@
 ### 什么要做
 
 1. **`src/workflow/` 编排层模块**（新建）：workflow 声明加载器 + 执行器 + 判据引擎 + CLI
-2. **`workflow` CLI**（CLI Harness 标准）：`run --file <声明>` / `list` / `help --json`——加载声明 → 逐步骤推进 → 委派 agent-gateway → 判据检查 → 分支路由；输出结构化进度/结论 JSON
+2. **`workflow` CLI**（CLI Harness 标准）：`run --file <声明>` / `list` / `help --json`——加载声明 → 逐步骤推进 → 委派 capability 服务 → 判据检查 → 分支路由；输出结构化进度/结论 JSON
 3. **workflow 声明格式**：md（frontmatter meta：name/description + body：声明式步骤列表）——dsh meta/body 分离（meta 只 shape 校验永不求值）；步骤 = capability 委派 + task + 判据 + 分支
 4. **判据引擎（确定性 + 可选 judge）**：
    - 确定性判据（可机检）：文件存在 / grep 命中 / 命令退出码（如 `check --strict` 绿）
-   - 可选 judge：委派验证 capability（agent-gateway）做 LLM 验证裁决（动态判断留 agent）
+   - 可选 judge：委派验证 capability（capability 服务）做 LLM 验证裁决（动态判断留 agent）
 5. **分支路由**：每步 pass → next / fail → retry(N) → abort；支持线性阶段 + 条件分支（如测试失败 → bug-fix-workflow）
-6. **纯编排控制面**：workflow 只做编排（委派 + 判据 + 路由），不直接执行业务（业务 = 子 agent capability 委派）；委派走 agent-gateway（独立进程）
+6. **纯编排控制面**：workflow 只做编排（委派 + 判据 + 路由），不直接执行业务（业务 = 子 agent capability 委派）；委派走 capability 服务（同进程 `ctx.capabilities.delegate`）
 7. **第一个 workflow 实例：develop**（orient/design/implement/test/verify 五步声明）——把 develop-workflow skill 阶段声明化，验证引擎闭环
 
 ### 什么不做（Out of Scope，必填）
@@ -28,11 +29,11 @@
 - **不做**：goal 集成（后台长跑/恢复/审批/整体超时）——那些是 goal 职责（openhands-client 的 goal API），不是 workflow 职责；workflow = 有界一次性委派
 - **不做**：替换/删除现有 develop-workflow skill（它是知识源/规范，workflow 实例是它的可执行化投影——两存并行，实例落地验证后另立 plan 决定去留）
 - **不做**：human-in-the-loop 审批等待点（三分屏/人类观察在 goal 闭环，workflow 编排层不掺交互）
-- **不做**：agent-gateway 改造（它已够用——DelegationProvider + capability 声明 + CLI，workflow 是它的消费方）
+- **不做**：capability 模块改造（它已够用——ctx.capabilities 服务 + runtime 委派，workflow 是它的消费方）
 
 ## 约束
 
-- 复用 agent-gateway 作为唯一委派通道（不 import openhands-client/openhands-mcp——模块边界 check 强制）
+- 复用 capability 服务作为唯一委派通道（不 import capability 的 runtime/ 与 openhands-client/openhands-mcp——模块边界 check 强制）
 - workflow 执行 = 独立进程（workflow CLI），跑完退出；不常驻
 - 判据确定性优先：能机器判的（文件/grep/退出码）不用 judge；judge 仅用于确定性无法覆盖的动态判断（spec 质量等）
 - 目录/文件名不用 `agent_runtime`（术语表禁用）；workflow 模块名避免与 skill 概念混淆（术语表登记）
@@ -58,7 +59,7 @@
 - 判据引擎求值（文件存在/grep/命令退出码 + judge 委派）
 - 分支路由（pass→next / fail→retry/abort）
 - CLI 契约（`help --json` CLIHelpResponse）
-- 委派集成（mock agent-gateway——不真实调 kimi）
+- 委派集成（mock capability 服务 `ctx.capabilities.delegate`——不真实调 kimi）
 
 ## 决策过程（wayfinder 内化，大块工作必填）
 
@@ -81,7 +82,7 @@ workflow list
 workflow help --json
 ```
 
-- `run`：加载声明 → 从起始步骤（默认第一个）逐步骤推进 → 委派 agent-gateway → 判据检查 → 分支路由；输出结构化进度（每步状态）+ 最终结论 JSON
+- `run`：加载声明 → 从起始步骤（默认第一个）逐步骤推进 → 委派 capability 服务（`ctx.capabilities.delegate`）→ 判据检查 → 分支路由；输出结构化进度（每步状态）+ 最终结论 JSON
 - `list`：列出声明的 workflow（name/description/步骤数）
 - `help --json`：CLIHelpResponse 契约
 

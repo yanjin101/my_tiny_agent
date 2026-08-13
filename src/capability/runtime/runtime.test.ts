@@ -1,12 +1,12 @@
 // =============================================================================
-// 测试：agent-gateway 本地委派网关
-// 覆盖（plan 42 Step 2-5 闭环验证目标）：
+// 测试：capability runtime（原 agent-gateway 迁入，plan 44 Step 2 裁剪——去掉 CLI 契约部分）
+// 覆盖（迁移后原 agent-gateway 测试的核心）：
 //   1 capability 声明解析/装配（tools 两种写法 / 未知字段保留 / 缺字段报错 / timeoutMs）
 //   2 coder.md 真实 profile 加载
 //   3 kimi provider 三路径（mock spawn + 假命令，不真实调 kimi）：正常 / 超时 / 不可执行
 //      + 非 0 退出 / cwd 透传 / --agent-file 在 -p 之前
-//   4 CLI 契约（help --json CLIHelpResponse schema + list + run 错误路径）
-// 全部走注入（spawnFn / provider / capabilityDir 临时目录），零真实 kimi 调用（ENOENT 测试除外——假命令名）。
+// 全部走注入（spawnFn / capabilityDir 临时目录），零真实 kimi 调用（ENOENT 测试除外——假命令名）。
+// 测试串行模式（{name, fn} 注册 + 末尾逐 await——不 Promise.all 交错竞态）。
 // =============================================================================
 
 import { strict as assert } from "node:assert";
@@ -17,30 +17,17 @@ import { join } from "node:path";
 
 import { parseDeclaration, serializeDeclaration, loadCapability, listCapabilities, DEFAULT_CAPABILITIES_DIR } from "./capability-loader.ts";
 import { KimiProvider, type ChildLike, type SpawnFn } from "./kimi-provider.ts";
-import { runCli } from "./cli.ts";
-import { GATEWAY_ERROR_CODES, type CapabilityDeclaration, type DelegationProvider, type RunOptions, type RunResult } from "./types.ts";
+import { CAPABILITY_ERROR_CODES, type CapabilityDeclaration, type DelegationResult } from "../types.ts";
 
 export async function run() {
   let passed = 0;
   let failed = 0;
-  const tests: Promise<void>[] = [];
+  const tests: Array<{ name: string; fn: () => void | Promise<void> }> = [];
   const test = (name: string, fn: () => void | Promise<void>) => {
-    tests.push(
-      Promise.resolve()
-        .then(fn)
-        .then(
-          () => {
-            passed++;
-          },
-          (e) => {
-            console.error(`  ❌ ${name}: ${(e as Error).message}`);
-            failed++;
-          },
-        ),
-    );
+    tests.push({ name, fn });
   };
 
-  console.log("\n📦 agent-gateway (本地委派网关)");
+  console.log("\n📦 capability runtime (声明加载 + kimi provider)");
 
   // ---------------------------------------------------------------------------
   // 测试夹具
@@ -72,7 +59,7 @@ research body
 `;
 
   const mkFixtureDir = (files: Record<string, string>): string => {
-    const dir = mkdtempSync(join(tmpdir(), "agent-gateway-"));
+    const dir = mkdtempSync(join(tmpdir(), "capability-"));
     for (const [name, content] of Object.entries(files)) {
       writeFileSync(join(dir, name), content, "utf-8");
     }
@@ -206,7 +193,7 @@ research body
   test("provider 正常路径：--agent-file 在 -p 之前 + spawn cwd + stdout/exitCode/sessionDir", async () => {
     const calls: Array<{ cmd: string; args: string[]; cwd: string }> = [];
     const agentTexts: string[] = [];
-    const stateDir = mkdtempSync(join(tmpdir(), "ag-state-"));
+    const stateDir = mkdtempSync(join(tmpdir(), "cap-state-"));
     const provider = new KimiProvider({
       kimiBin: "kimi",
       stateDir,
@@ -247,14 +234,14 @@ research body
     // 委派产物落盘
     assert.ok(result.sessionDir.length > 0);
     assert.ok(readdirSync(result.sessionDir).includes("result.json"));
-    const saved = JSON.parse(readFileSync(join(result.sessionDir, "result.json"), "utf-8")) as RunResult;
+    const saved = JSON.parse(readFileSync(join(result.sessionDir, "result.json"), "utf-8")) as DelegationResult;
     assert.equal(saved.ok, true);
     assert.equal(saved.output, "结论: 完成");
   });
 
-  test("provider 超时：kill 子进程 + ERR_GATEWAY_TIMEOUT", async () => {
+  test("provider 超时：kill 子进程 + ERR_CAPABILITY_TIMEOUT", async () => {
     const calls: Array<{ cmd: string; args: string[]; cwd: string }> = [];
-    const stateDir = mkdtempSync(join(tmpdir(), "ag-state-"));
+    const stateDir = mkdtempSync(join(tmpdir(), "cap-state-"));
     const provider = new KimiProvider({
       kimiBin: "kimi",
       stateDir,
@@ -262,7 +249,7 @@ research body
     });
     const result = await provider.run(decl(), "t", { timeoutMs: 60 });
     assert.equal(result.ok, false);
-    assert.equal(result.error?.code, GATEWAY_ERROR_CODES.TIMEOUT);
+    assert.equal(result.error?.code, CAPABILITY_ERROR_CODES.TIMEOUT);
     assert.ok(result.elapsedMs < 2000, "超时按时返回");
     assert.equal(calls.length, 1);
     // 超时路径临时 agent 文件仍清理（💭1：finish 删 + close 补删兜底）
@@ -273,211 +260,60 @@ research body
     const child = new FakeChild();
     const spyProvider = new KimiProvider({
       kimiBin: "kimi",
-      stateDir: mkdtempSync(join(tmpdir(), "ag-state-")),
+      stateDir: mkdtempSync(join(tmpdir(), "cap-state-")),
       spawnFn: () => child,
     });
     const result = await spyProvider.run(decl(), "t", { timeoutMs: 40 });
-    assert.equal(result.error?.code, GATEWAY_ERROR_CODES.TIMEOUT);
+    assert.equal(result.error?.code, CAPABILITY_ERROR_CODES.TIMEOUT);
     assert.ok(child.killed.length >= 1, "超时后 kill 子进程（child.kill 兜底）");
   });
 
   test("provider decl.timeoutMs 生效（RunOptions 未给时用声明超时）", async () => {
     const provider = new KimiProvider({
       kimiBin: "kimi",
-      stateDir: mkdtempSync(join(tmpdir(), "ag-state-")),
+      stateDir: mkdtempSync(join(tmpdir(), "cap-state-")),
       spawnFn: (_c, _a, _o) => new FakeChild(),
     });
     const r = await provider.run(decl({ timeoutMs: 40 }), "t");
-    assert.equal(r.error?.code, GATEWAY_ERROR_CODES.TIMEOUT);
+    assert.equal(r.error?.code, CAPABILITY_ERROR_CODES.TIMEOUT);
   });
 
-  test("provider 非 0 退出：ERR_GATEWAY_DELEGATION_FAILED（含 stderr 尾部）", async () => {
+  test("provider 非 0 退出：ERR_CAPABILITY_DELEGATION_FAILED（含 stderr 尾部）", async () => {
     const provider = new KimiProvider({
       kimiBin: "kimi",
-      stateDir: mkdtempSync(join(tmpdir(), "ag-state-")),
+      stateDir: mkdtempSync(join(tmpdir(), "cap-state-")),
       spawnFn: makeSpawnFn([], { stderr: "line1\nboom\n", exitCode: 2 }),
     });
     const result = await provider.run(decl(), "t");
     assert.equal(result.ok, false);
-    assert.equal(result.error?.code, GATEWAY_ERROR_CODES.DELEGATION_FAILED);
+    assert.equal(result.error?.code, CAPABILITY_ERROR_CODES.DELEGATION_FAILED);
     assert.ok(result.error?.message.includes("boom"), "stderr 尾部进错误消息");
     assert.equal(result.exitCode, 2);
   });
 
-  test("provider kimi 不可执行：真实 spawn ENOENT（假命令名）→ ERR_GATEWAY_KIMI_UNAVAILABLE", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "ag-state-"));
+  test("provider kimi 不可执行：真实 spawn ENOENT（假命令名）→ ERR_CAPABILITY_KIMI_UNAVAILABLE", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "cap-state-"));
     const provider = new KimiProvider({
-      kimiBin: "kimi-gateway-ghost-bin",
+      kimiBin: "kimi-capability-ghost-bin",
       stateDir,
     });
     const result = await provider.run(decl(), "t", { timeoutMs: 5000 });
     assert.equal(result.ok, false);
-    assert.equal(result.error?.code, GATEWAY_ERROR_CODES.KIMI_UNAVAILABLE);
+    assert.equal(result.error?.code, CAPABILITY_ERROR_CODES.KIMI_UNAVAILABLE);
     assert.ok(result.error?.message.includes("kimi"), "错误消息含 kimi");
     // ENOENT 路径临时 agent 文件仍清理（💭1）
     assert.deepEqual(readdirSync(join(stateDir, "tmp")), [], "ENOENT 路径临时 agent 文件已清理");
   });
 
-  // ---------------------------------------------------------------------------
-  // 3. CLI 契约
-  // ---------------------------------------------------------------------------
-
-  const makeCliOptions = (over: Record<string, unknown> = {}) => ({
-    capabilityDir: mkFixtureDir({ "coder.md": CODER_FIXTURE, "research.md": RESEARCH_FIXTURE }),
-    projectRoot: "D:/proj",
-    log: () => {},
-    ...over,
-  });
-
-  /** 假 provider（记录 run 调用） */
-  const makeFakeProvider = (calls: Array<{ declName: string; task: string; opts: RunOptions }>, result?: RunResult): DelegationProvider => ({
-    kind: "kimi",
-    run: async (d, task, opts) => {
-      calls.push({ declName: d.name, task, opts });
-      return result ?? { ok: true, output: "结论: 完成", sessionDir: "D:/session", exitCode: 0, elapsedMs: 42 };
-    },
-    listCapabilities: () => [],
-  });
-
-  test("help --json → 顶层 CLIHelpResponse（version/cli/base_dir/commands，params 键无 --）", async () => {
-    const r = await runCli(["help"], makeCliOptions());
-    assert.equal(r.exitCode, 0);
-    const d = JSON.parse(r.out) as {
-      version: string;
-      cli: string;
-      description: string;
-      base_dir: string;
-      commands: Array<{ name: string; description: string; params: { type: string; properties: Record<string, unknown>; required?: string[] } }>;
-    };
-    assert.equal("status" in d, false, "help 顶层 CLIHelpResponse，无 status 包裹（scanner 契约）");
-    assert.equal(d.version, "1.0");
-    assert.equal(d.cli, "agent-gateway");
-    assert.ok(d.description.length > 0);
-    assert.equal(d.base_dir, "D:/proj");
-    const names = d.commands.map((c) => c.name);
-    assert.deepEqual(names, ["help", "run", "list"]);
-    const runCmd = d.commands.find((c) => c.name === "run")!;
-    const props = Object.keys(runCmd.params.properties);
-    assert.ok(props.includes("capability") && props.includes("task") && props.includes("cwd") && props.includes("timeout-ms"));
-    assert.ok(!props.some((p) => p.startsWith("--")), "params 键无 -- 前缀");
-    assert.deepEqual(runCmd.params.required, ["capability", "task"]);
-  });
-
-  test("list → {status:ok,data:[{name,description}]}", async () => {
-    const r = await runCli(["list"], makeCliOptions());
-    assert.equal(r.exitCode, 0);
-    const d = JSON.parse(r.out) as { status: string; data: Array<{ name: string; description: string }> };
-    assert.equal(d.status, "ok");
-    assert.deepEqual(d.data.map((c) => c.name), ["coder", "research"]);
-    assert.equal(d.data[0]!.description, "fixture coder profile");
-  });
-
-  test("run 正常路径：加载声明 → provider.run → 结构化结论 JSON", async () => {
-    const calls: Array<{ declName: string; task: string; opts: RunOptions }> = [];
-    const r = await runCli(
-      ["run", "--capability", "coder", "--task", "写代码", "--cwd", "D:/w", "--timeout-ms", "12345"],
-      makeCliOptions({ provider: makeFakeProvider(calls) }),
-    );
-    assert.equal(r.exitCode, 0);
-    const d = JSON.parse(r.out) as { status: string; data: { ok: boolean; output: string; sessionDir: string; exitCode: number; elapsedMs: number } };
-    assert.equal(d.status, "ok");
-    assert.equal(d.data.ok, true);
-    assert.equal(d.data.output, "结论: 完成");
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0]!.declName, "coder", "capability 声明装配后传给 provider");
-    assert.equal(calls[0]!.task, "写代码");
-    assert.equal(calls[0]!.opts.cwd, "D:/w");
-    assert.equal(calls[0]!.opts.timeoutMs, 12345);
-  });
-
-  test("run --json 键等价于 --flag；capability 位置参数兜底", async () => {
-    const calls1: Array<{ declName: string; task: string; opts: RunOptions }> = [];
-    const r1 = await runCli(["run", "--json", '{"capability":"coder","task":"json-task"}'], makeCliOptions({ provider: makeFakeProvider(calls1) }));
-    assert.equal(r1.exitCode, 0);
-    assert.equal(calls1[0]!.task, "json-task", "--json 键等价 --flag");
-
-    const calls2: Array<{ declName: string; task: string; opts: RunOptions }> = [];
-    const r2 = await runCli(["run", "research", "--task", "pos-task"], makeCliOptions({ provider: makeFakeProvider(calls2) }));
-    assert.equal(r2.exitCode, 0);
-    assert.equal(calls2[0]!.declName, "research", "positionals[0] 兜底 capability");
-  });
-
-  test("run capability 不存在 → ERR_GATEWAY_UNKNOWN_CAPABILITY", async () => {
-    const r = await runCli(["run", "--capability", "nope", "--task", "t"], makeCliOptions({ provider: makeFakeProvider([]) }));
-    assert.equal(r.exitCode, 1);
-    const d = JSON.parse(r.out) as { status: string; code: string; message: string };
-    assert.equal(d.status, "error");
-    assert.equal(d.code, GATEWAY_ERROR_CODES.UNKNOWN_CAPABILITY);
-    assert.ok(d.message.includes("nope"));
-  });
-
-  test("run 缺参数 → ERR_GATEWAY_INVALID_PARAMS（capability / task / timeout-ms）", async () => {
-    const opts = makeCliOptions({ provider: makeFakeProvider([]) });
-    assert.equal((JSON.parse((await runCli(["run", "--task", "t"], opts)).out) as { code: string }).code, GATEWAY_ERROR_CODES.INVALID_PARAMS);
-    assert.equal((JSON.parse((await runCli(["run", "--capability", "coder"], opts)).out) as { code: string }).code, GATEWAY_ERROR_CODES.INVALID_PARAMS);
-    const bad = await runCli(["run", "--capability", "coder", "--task", "t", "--timeout-ms", "abc"], opts);
-    assert.equal(bad.exitCode, 1);
-    assert.equal((JSON.parse(bad.out) as { code: string }).code, GATEWAY_ERROR_CODES.INVALID_PARAMS);
-  });
-
-  test("run provider 失败 → 错误码透传 + error 响应带 sessionDir/output（定位失败会话）", async () => {
-    const failing = makeFakeProvider([], { ok: false, output: "部分输出", sessionDir: "D:/s", exitCode: -1, elapsedMs: 5, error: { code: GATEWAY_ERROR_CODES.TIMEOUT, message: "超时" } });
-    const r = await runCli(["run", "--capability", "coder", "--task", "t"], makeCliOptions({ provider: failing }));
-    assert.equal(r.exitCode, 1);
-    const d = JSON.parse(r.out) as { status: string; code: string; message: string; sessionDir?: string; output?: string };
-    assert.equal(d.status, "error");
-    assert.equal(d.code, GATEWAY_ERROR_CODES.TIMEOUT);
-    assert.equal(d.message, "超时");
-    assert.equal(d.sessionDir, "D:/s", "失败响应带 sessionDir（调用方定位失败会话产物）");
-    assert.equal(d.output, "部分输出", "失败响应带部分输出");
-  });
-
-  test("run 委派超时（真实 provider）→ error 响应带 sessionDir（失败会话可定位）", async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), "ag-state-"));
-    const provider = new KimiProvider({
-      kimiBin: "kimi",
-      stateDir,
-      spawnFn: (_c, _a, _o) => new FakeChild(), // neverClose → 强制超时
-    });
-    const r = await runCli(
-      ["run", "--capability", "coder", "--task", "t", "--timeout-ms", "40"],
-      makeCliOptions({ provider, capabilityDir: mkFixtureDir({ "coder.md": CODER_FIXTURE }) }),
-    );
-    assert.equal(r.exitCode, 1);
-    const d = JSON.parse(r.out) as { status: string; code: string; message: string; sessionDir?: string };
-    assert.equal(d.status, "error");
-    assert.equal(d.code, GATEWAY_ERROR_CODES.TIMEOUT);
-    assert.ok(d.sessionDir !== undefined && d.sessionDir.startsWith(stateDir), "超时错误响应带 sessionDir");
-    assert.ok(existsSync(join(d.sessionDir!, "result.json")), "失败会话产物已落盘（result.json）");
-    const saved = JSON.parse(readFileSync(join(d.sessionDir!, "result.json"), "utf-8")) as RunResult;
-    assert.equal(saved.error?.code, GATEWAY_ERROR_CODES.TIMEOUT);
-    assert.equal(saved.ok, false);
-    // 临时 agent 文件已清理（💭1）
-    assert.deepEqual(readdirSync(join(stateDir, "tmp")), [], "超时后 tmp 目录空");
-  });
-
-  test("未知命令 → ERR_GATEWAY_UNKNOWN_CMD", async () => {
-    const r = await runCli(["bogus"], makeCliOptions());
-    assert.equal(r.exitCode, 1);
-    assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_GATEWAY_UNKNOWN_CMD");
-  });
-
-  test("--json 非法 JSON → ERR_GATEWAY_INVALID_PARAMS", async () => {
-    const r = await runCli(["run", "--json", "{bad"], makeCliOptions());
-    assert.equal(r.exitCode, 1);
-    assert.equal((JSON.parse(r.out) as { code: string }).code, GATEWAY_ERROR_CODES.INVALID_PARAMS);
-  });
-
-  test("capability 目录解析错误 → ERR_GATEWAY（fail-loud 透传）", async () => {
-    const brokenDir = mkFixtureDir({ "bad.md": "---\ndescription: no name\n---\n" });
-    const r = await runCli(["list"], makeCliOptions({ capabilityDir: brokenDir }));
-    assert.equal(r.exitCode, 1);
-    const d = JSON.parse(r.out) as { status: string; code: string; message: string };
-    assert.equal(d.status, "error");
-    assert.ok(d.message.includes("缺少 name"), "解析错误消息透传");
-  });
-
-  await Promise.all(tests);
-  console.log(`  agent-gateway: ${passed} 通过, ${failed} 失败`);
-  if (failed > 0) throw new Error(`agent-gateway 测试失败 ${failed} 项`);
+  for (const t of tests) {
+    try {
+      await t.fn();
+      passed++;
+    } catch (e) {
+      console.error(`  ❌ ${t.name}: ${(e as Error).message}`);
+      failed++;
+    }
+  }
+  console.log(`  capability runtime: ${passed} 通过, ${failed} 失败`);
+  if (failed > 0) throw new Error(`capability runtime 测试失败 ${failed} 项`);
 }

@@ -2,9 +2,9 @@
 
 > 创建日期: 2026-08-13 15:50
 > 场景: workflow 委派 coder 依赖 kimi 原生 agent 工具 + 随机性 prompt，能力不可观察、不可扩展。做一层本地委派网关（capability 声明式封装子 agent 委派），为 workflow 重构铺路。
-> 状态：已完成
-> 关联 spec: `project_develop_docs/specs/modules/agent-gateway.md`
-> 关联 design: `project_develop_docs/designs/agent-gateway.md`
+> 状态：已完成（剩余项转移由 plan 44 承接——2026-08-14 用户拍板 agent-gateway 迁入 capability/runtime/，CLI 入口移除，原 spec/design 归档）
+> 关联 spec: `project_develop_docs/specs/modules/archive/agent-gateway.md`（2026-08-14 归档——agent-gateway 迁入 capability/runtime/，由 plan 44 承接）
+> 关联 design: `project_develop_docs/designs/archive/agent-gateway.md`（2026-08-14 归档）
 > Blocked by: 无——可立即开工
 
 ## 变更范围
@@ -13,7 +13,7 @@
 - 修改 `package.json`：bin 注册 `"agent-gateway": "./src/agent-gateway/bin.js"`
 - 新增测试 `src/agent-gateway/agent-gateway.test.ts`（注册进 `src/test/run-all.ts`）
 - 新增模块文档三件套：`src/agent-gateway/{agent.md,README.md,devlog.md}`
-- 新增 `project_develop_docs/specs/modules/agent-gateway.md` + `project_develop_docs/designs/agent-gateway.md`（已写，随本 plan 提交）
+- 新增 `project_develop_docs/specs/modules/archive/agent-gateway.md` + `project_develop_docs/designs/archive/agent-gateway.md`（已写，随本 plan 提交；**2026-08-14 归档**——agent-gateway 迁入 capability/runtime/，plan 44 承接）
 - 术语表登记 `agent-gateway` 词条（`project_develop_docs/specs/project/terminology.md`）
 - 不改动：agent-server / openhands-client / openhands-mcp / src/ 其他模块现有行为；不做 agent-core provider（后续）；不重构 workflow（后续阶段）
 

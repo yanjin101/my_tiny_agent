@@ -7,7 +7,6 @@
   "bin": {
     "mytiny": "./src/bin/cli.js",
     "openhands-mcp": "./src/openhands-mcp/bin.js",
-    "agent-gateway": "./src/agent-gateway/bin.js",
     "mytiny-service": "./built-in-cli/service/bin.js",
     "mytiny-trace": "./built-in-cli/trace/bin/trace.js",
     "workflow": "./src/workflow/bin.js"
@@ -23,6 +22,7 @@
     "verify:store": "bash -c \"! grep -n 'homedir' src/memory/agent-store.ts && echo '✅ 存储位置断言通过（当前目录 .mypi/agents）'\""
   },
   "dependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
     "@earendil-works/pi-tui": "^0.81.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "koffi": "^2.16.3",

@@ -59,7 +59,8 @@ async function runAll() {
     await runOnly("brain-save", "../openhands-tools/brain-save-mcp.test.ts", "run");
     await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
     await runOnly("followup", "../openhands-mcp/commands/followup.test.ts", "run");
-    await runOnly("agent-gateway", "../agent-gateway/agent-gateway.test.ts", "run");
+    await runOnly("capability-runtime", "../capability/runtime/runtime.test.ts", "run");
+    await runOnly("capability", "../capability/capability.test.ts", "run");
     await runOnly("workflow", "../workflow/workflow.test.ts", "run");
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
@@ -150,9 +151,13 @@ async function runAll() {
   const followupTest = await import("../openhands-mcp/commands/followup.test.ts");
   await followupTest.run();
 
-  // agent-gateway 本地委派网关测试（plan 42 Step 2-5：capability 解析/装配 + provider 三路径 + CLI 契约）
-  const agentGatewayTest = await import("../agent-gateway/agent-gateway.test.ts");
-  await agentGatewayTest.run();
+  // capability runtime 测试（原 agent-gateway 迁入，plan 44：声明加载 + kimi provider 三路径）
+  const capabilityRuntimeTest = await import("../capability/runtime/runtime.test.ts");
+  await capabilityRuntimeTest.run();
+
+  // capability 服务测试（plan 44 Step 3：cordis ctx 装配 + list/load/delegate + 消费插件 inject 闭环）
+  const capabilityTest = await import("../capability/capability.test.ts");
+  await capabilityTest.run();
 
   // workflow 编排层测试（plan 43 Step 2-5：声明解析 + 判据四类型 + 分支路由 + CLI 契约）
   const workflowTest = await import("../workflow/workflow.test.ts");

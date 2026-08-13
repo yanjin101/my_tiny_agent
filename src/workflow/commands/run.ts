@@ -1,6 +1,6 @@
 // =============================================================================
 // src/workflow/commands/run.ts — 执行 workflow 命令
-// --file（workflow 名或声明路径）→ 加载声明 → executeWorkflow（委派 agent-gateway + 判据 + 分支路由）
+// --file（workflow 名或声明路径）→ 加载声明 → executeWorkflow（委派 capability 服务 + 判据 + 分支路由）
 //   → 结构化结论（ok/meta/steps/stopReason）+ 落盘 {stateDir}/{run-ts}/（result.json + 声明副本）
 // 错误路径错误码：声明不存在（UNKNOWN_WORKFLOW）/ 声明解析失败（INVALID_DECLARATION）/
 //   起始步骤不存在（UNKNOWN_STEP）/ 判据引擎异常（JUDGE_FAILED，fatal 透传）
@@ -48,7 +48,7 @@ function isPathLike(file: string): boolean {
 export function runCommand(): CliCommand {
   return {
     name: "run",
-    description: "执行 workflow——加载声明 → 逐步骤推进（委派 agent-gateway + 判据 + 分支路由）→ 结构化进度/结论 JSON + 落盘 .mypi/workflow/{run-ts}/",
+    description: "执行 workflow——加载声明 → 逐步骤推进（委派 capability 服务 + 判据 + 分支路由）→ 结构化进度/结论 JSON + 落盘 .mypi/workflow/{run-ts}/",
     params: {
       type: "object",
       properties: {
@@ -88,7 +88,7 @@ export function runCommand(): CliCommand {
         cwd: process.cwd(),
         ...(startStep !== undefined ? { startStep } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        gatewayBin: ctx.gatewayBin,
+        delegate: ctx.delegate,
         log: ctx.log,
       });
 

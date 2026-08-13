@@ -1,5 +1,5 @@
 // =============================================================================
-// src/agent-gateway/capability-loader.ts — capability 声明加载器
+// src/capability/runtime/capability-loader.ts — capability 声明加载器（原 agent-gateway 迁入）
 // 读 capabilities/*.md frontmatter（kimi Agent 文件超集）→ CapabilityDeclaration
 //   - frontmatter = `---` 包裹的 YAML 风格键值（轻量解析器，支持标量/引号/行内注释/
 //     两种列表写法：`- item` 缩进列表 与 `a, b` 逗号分隔字符串）
@@ -11,7 +11,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CapabilityDeclaration } from "./types.ts";
+import type { CapabilityDeclaration } from "../types.ts";
 
 /** 默认 capability 声明目录（模块内 capabilities/） */
 export const DEFAULT_CAPABILITIES_DIR = join(import.meta.dirname, "capabilities");

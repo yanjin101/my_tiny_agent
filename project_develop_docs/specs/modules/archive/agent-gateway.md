@@ -1,5 +1,6 @@
 # agent-gateway（本地委派网关）规格
 
+> 已归档：2026-08-14（agent-gateway 迁入 `src/capability/runtime/`，由 plan 44 承接——见 `project_develop_docs/specs/modules/capability.md`）
 > 创建日期: 2026-08-13 15:40
 > 场景: workflow 依赖 kimi code 原生 agent 工具委派 coder，存在三个问题——fork 效果（任务书投喂继承主 agent 上下文）、coder 能力不可观察、能力扩展靠 prompt 随机性。用户拍板先做一层"本地化 agent-server"（agent-gateway），capability 声明式封装子 agent 委派，做好底座后再基于 capability 体系重构 workflow。
 

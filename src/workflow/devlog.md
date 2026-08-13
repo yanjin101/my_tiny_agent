@@ -20,6 +20,9 @@
 | 2026-08-14 | stopReason `failed` = 运行时结构错误（next 环检测）；`aborted` 专指 fail 分支终止 | 对齐 dsh WorkflowResult.stopReason | executor 实现 |
 | 2026-08-14 | develop 实例各步骤 capability = 复用 `coder`（agent-gateway 目前仅 coder 一个 profile，未建 orient-coder 等） | agent-gateway capability 现状 | develop.md |
 | 2026-08-14 | 落盘目录 `.mypi/workflow/{run-ts}/`（result.json + declaration.md） | Workspace 级约定 | executor/commands/run.ts |
+| 2026-08-14 | **委派通道决策被 plan 44 取代**：执行器入口从"workflow CLI 内部调 agent-gateway"改为"同进程 `ctx.capabilities.delegate`"——agent-gateway 迁入 capability/runtime/（用户拍板"把它的功能包装进capability里面"，见 capability spec 决策表） | 用户拍板；进程内服务调用（快、无进程开销），仅改委派通道不整体插件化 | spec 头部标注（被推翻）+ 本 devlog |
+
+> **决策标注（2026-08-14）**：决策表第 11/14/21 行中"复用 src/agent-gateway/"、"内部调 agent-gateway"、"agent-gateway 目前仅 coder 一个 profile"——**均被 plan 44 取代**（agent-gateway 废止迁入 capability/runtime/），实际委派 = `ctx.capabilities.delegate`（capability 服务，进程内消费）。
 
 ## 坑记录（已踩过，勿重复）
 
@@ -40,6 +43,7 @@
 - 2026-08-14：实现完成（委托 coder agent-155）——types/loader/judge-engine/executor/CLI 五件套 + develop 实例声明（五步）+ 34 测试全绿（`npm test` + `check --strict` 0 错误）
 - 2026-08-14：对抗式审查（agent-156）——1 🔴（judge 裁决断链）+ 2 🟡（JUDGE_FAILED 空置 / file 目录恒真）+ 💭；🔴+🟡 委托 coder agent-157 修复，workflow 测试 34 → 38 全绿
 - 2026-08-14：**已知局限登记**——workflow 声明不支持变量 `{slug}` → develop.md orient 判据硬编码 `workflow-orchestration.md`（当前真实产物路径），slug 化留待后续
+- 2026-08-14（plan 44）：**委派通道改造**——executor/judge-engine 从 spawn agent-gateway CLI 改为同进程 cordis ctx 装配 + `ctx.capabilities.delegate`（agent-gateway 迁入 capability/runtime/）；CLI 层 gatewayBin 选项移除，delegate 注入 seam 保留；38 测试全绿（agent-158 实现 + agent-159 审查确认）
 
 ## 未决与 TODO
 

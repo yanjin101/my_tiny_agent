@@ -1,8 +1,9 @@
 // =============================================================================
 // src/workflow/types.ts — 模块类型单一事实源
 // 领域类型（WorkflowMeta/WorkflowStep/WorkflowDeclaration/StepResult/WorkflowResult/
-// StepJudge/DeterministicJudge/错误码）取自 design §类型定义（原文落盘，改动须先改 design 再同步本文件）
-// + CLI 层类型（CLI Harness 标准，仿 agent-gateway/types.ts：注册表分发 + help --json 契约）
+// StepJudge/DeterministicJudge/DelegationResult/DelegateFn/错误码）取自 design §类型定义
+// （原文落盘，改动须先改 design 再同步本文件）+ CLI 层类型（CLI Harness 标准：
+// 注册表分发 + help --json 契约）
 // =============================================================================
 
 /** workflow 声明 meta（frontmatter——dsh meta：身份/展示，只 shape 校验永不求值） */
@@ -25,13 +26,26 @@ export type StepJudge =
 /** workflow 步骤（body——声明式控制流，非自由 JS） */
 export interface WorkflowStep {
   id: string;                // 步骤名（如 orient/design/implement/test/verify）
-  capability: string;        // 委派 agent-gateway 的 capability 名
+  capability: string;        // 委派 capability 服务的 capability 名
   task: string;              // 任务书（子 agent 要执行的目标 + 边界）
   judge?: StepJudge;         // 判据（缺省 = 委派成功即 pass）
   pass: "next" | "done";     // 判据通过 → 下一步 / 结束
   next?: string;             // pass=next 时指向的步骤 id
   fail?: { action: "retry" | "abort"; retries?: number };  // 失败 → 重试 N 次 / 终止
 }
+
+/** 委派结果（对齐 capability DelegationResult 形态——经 ctx.capabilities.delegate 产出，不 import 其代码） */
+export interface DelegationResult {
+  ok: boolean;
+  output: string;
+  sessionDir: string;
+  exitCode: number;
+  elapsedMs: number;
+  error?: { code: string; message: string };
+}
+
+/** 委派函数（seam：默认同进程 capability 服务 delegate；测试注入假委派） */
+export type DelegateFn = (capability: string, task: string, opts: { cwd: string }) => Promise<DelegationResult>;
 
 /** workflow 声明（完整文件解析结果） */
 export interface WorkflowDeclaration {
@@ -85,8 +99,8 @@ export interface CliOptions {
   stateDir?: string;
   /** 项目根（help base_dir，默认 process.cwd()） */
   projectRoot?: string;
-  /** 测试注入：委派 agent-gateway 的可执行文件（默认 "agent-gateway"） */
-  gatewayBin?: string;
+  /** 测试注入：委派函数（默认同进程 capability 服务 delegate） */
+  delegate?: DelegateFn;
   /** 日志（stderr） */
   log?: (msg: string) => void;
 }
@@ -119,8 +133,8 @@ export interface CliContext {
   workflowDir: string;
   /** 执行落盘根 */
   stateDir: string;
-  /** 委派 agent-gateway 的可执行文件 */
-  gatewayBin: string;
+  /** 委派函数（默认同进程 capability 服务 delegate） */
+  delegate?: DelegateFn;
   log: (msg: string) => void;
 }
 

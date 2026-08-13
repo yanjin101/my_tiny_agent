@@ -2,8 +2,8 @@
 // src/workflow/workflow-loader.ts — workflow 声明加载器
 // 读 workflows/*.md：frontmatter meta（name/description）+ body 步骤块（## step: {id}）
 //   → WorkflowDeclaration（meta 只 shape 校验永不求值；body = 声明式控制流，非自由 JS）
-// frontmatter 解析 = 轻量 YAML 标量子集（仿 agent-gateway capability-loader 风格，独立实现
-//   ——模块边界 check 强制不 import agent-gateway 代码）
+// frontmatter 解析 = 轻量 YAML 标量子集（仿 capability runtime/capability-loader 风格，独立实现
+//   ——workflow 不 import capability runtime/，只 import services + types，plan 44 模块边界）
 // shape 校验：capability 必填 / task 必填 / pass 必填（fail 与 pass 不能都缺）/ next 引用存在 /
 //   retry 为正整数 / judge 前缀合法 / 步骤 id 唯一
 // =============================================================================
@@ -171,7 +171,7 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
 
   // shape 校验（fail 与 pass 不能都缺——pass 必填）
   if (capability === undefined || capability.length === 0) {
-    throw new Error(`${source}: 步骤 ${id} 缺少 capability（- capability: <agent-gateway capability 名>）`);
+    throw new Error(`${source}: 步骤 ${id} 缺少 capability（- capability: <capability 服务的能力名>）`);
   }
   if (task === undefined || task.length === 0) {
     throw new Error(`${source}: 步骤 ${id} 缺少 task（- task: <任务书>）`);

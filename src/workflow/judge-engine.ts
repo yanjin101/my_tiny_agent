@@ -4,10 +4,10 @@
 //   file  → statSync isFile（文件存在 = pass；目录不算 = 不 pass 非异常；不存在 = 不 pass 非异常）
 //   grep  → readFile + 正则命中（文件不可读/正则非法 = 异常穿透 throw）
 //   cmd   → spawnSync 退出码 0 = pass（命令不存在 = 异常穿透 throw）
-//   judge → 委派 agent-gateway `run --capability <cap> --task <验证任务>`：
-//           外层 CLI 契约 ok（data.ok = kimi 子进程退出码 0）→ 二次解析 data.output 里
+//   judge → 委派 capability 服务（delegate(capability, 验证任务, {cwd})，plan 44 改造——不再 spawn
+//           agent-gateway CLI）：委派 ok（= kimi 子进程退出码 0）→ 二次解析 result.output 里
 //           子 agent 的裁决 JSON {ok, reason}——ok=true pass / ok=false fail / 裁决契约破坏 throw
-// fatal/null 二分（dsh）：判据执行异常（命令不存在/文件不可读/输出非 JSON/裁决契约破坏）= throw 致命穿透，
+// fatal/null 二分（dsh）：判据执行异常（命令不存在/文件不可读/裁决契约破坏）= throw 致命穿透，
 //   不混为 fail——fail 只表示"判据求值完成但未通过"。
 // =============================================================================
 
@@ -15,6 +15,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { Context } from "@deepseek-ai/cordis";
+
+import { CapabilitiesService } from "../capability/index.ts";
+import type { DelegateFn } from "./types.ts";
 import type { StepJudge } from "./types.ts";
 
 export interface JudgeResult {
@@ -23,12 +27,32 @@ export interface JudgeResult {
 }
 
 export interface JudgeEngineOptions {
-  /** judge 判据委派 agent-gateway 的可执行文件（默认 "agent-gateway"，可被 WORKFLOW_GATEWAY_BIN 覆盖） */
-  gatewayBin?: string;
+  /** judge 判据委派函数（默认同进程 capability 服务 delegate） */
+  delegate?: DelegateFn;
   /** judge 判据的验证任务文本（缺省用模板——验证上一步委派产物是否达标） */
   judgeTask?: string;
-  /** 测试注入：spawnSync（默认 node:child_process spawnSync） */
+  /** 测试注入：spawnSync（默认 node:child_process spawnSync，cmd 判据用） */
   spawn?: typeof spawnSync;
+}
+
+/** 模块级惰性 ctx promise（judge-engine 独立使用 evaluateJudge 时默认装配；executor 路径传注入 delegate） */
+let judgeCtxPromise: Promise<Context> | undefined;
+
+async function getJudgeCtx(): Promise<Context> {
+  judgeCtxPromise ??= (async () => {
+    const ctx = new Context();
+    await ctx.plugin(CapabilitiesService); // 等 fiber 装载完成（Service 构造注册 ctx.capabilities）
+    return ctx;
+  })();
+  return judgeCtxPromise;
+}
+
+/** 默认 judge 委派：同进程 cordis ctx 装配 capability 插件 → ctx.capabilities.delegate（不再 spawn CLI） */
+function defaultJudgeDelegate(): DelegateFn {
+  return async (capability, task, { cwd }) => {
+    const ctx = await getJudgeCtx();
+    return ctx.capabilities.delegate(task, { capability, cwd });
+  };
 }
 
 /** judge 判据缺省验证任务模板（执行器可基于步骤 task 覆盖）——要求子 agent 只输出一行裁决 JSON（裁决契约） */
@@ -49,7 +73,7 @@ function splitCommand(command: string): string[] {
 
 /**
  * Windows 兼容 spawnSync：先直连（node.exe 等 exe 正常执行，ENOENT = 命令不存在 → 异常穿透）；
- * EINVAL（npm/agent-gateway 等 .cmd shim 无 shell spawn 的典型错误）→ cmd /c 兜底执行。
+ * EINVAL（npm 等 .cmd shim 无 shell spawn 的典型错误）→ cmd /c 兜底执行。
  * 命令不存在的判定 = 直连 ENOENT（error 字段），不依赖 stderr 文本（Windows cmd 输出 GBK，UTF-8 解码乱码）。
  */
 function spawnCompat(
@@ -128,31 +152,18 @@ export async function evaluateJudge(judge: StepJudge, cwd: string, opts: JudgeEn
     }
 
     case "judge": {
-      const spawn = opts.spawn ?? spawnSync;
       const task = opts.judgeTask ?? defaultJudgeTask(judge.capability);
-      const gatewayBin = opts.gatewayBin ?? process.env.WORKFLOW_GATEWAY_BIN ?? "agent-gateway";
-      const result = spawnCompat(spawn, gatewayBin, ["run", "--capability", judge.capability, "--task", task], { cwd: base, encoding: "utf8", timeout: 600_000 });
-      if (result.error !== undefined) {
-        // agent-gateway 通道不可用 = 基础设施异常 → 异常穿透
-        throw new Error(`判据执行异常（agent-gateway 不可执行: ${gatewayBin}）: ${result.error.message}`);
-      }
-      const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
-      let parsed: { status?: string; data?: { ok?: boolean; output?: string }; code?: string; message?: string };
-      try {
-        parsed = JSON.parse(stdout) as typeof parsed;
-      } catch {
-        // 输出非结构化 JSON = agent-gateway 通道异常 → 异常穿透
-        throw new Error(`判据执行异常（agent-gateway 输出非 JSON，exit=${String(result.status)}）: ${stdout.slice(0, 200)}`);
-      }
-      if (parsed.status !== "ok" || parsed.data?.ok !== true) {
-        // 结构化结论 error / data.ok=false = 委派通道层失败（fail，非异常）
-        const reason = parsed.data?.output ?? (parsed.message !== undefined ? parsed.message : "未给出原因");
+      const delegate = opts.delegate ?? defaultJudgeDelegate();
+      const result = await delegate(judge.capability, task, { cwd: base });
+      if (result.error !== undefined || !result.ok) {
+        // 委派通道层失败（delegate 返回 error / ok=false = kimi 非 0 退出）= fail（非异常）
+        const reason = result.error?.message ?? result.output ?? "未给出原因";
         return { passed: false, detail: `judge 验证未通过（capability: ${judge.capability}）: ${String(reason).slice(0, 300)}` };
       }
-      // 通道 ok——但 data.ok 只是 agent-gateway 通道 ok（= kimi 子进程退出码 0，见 kimi-provider
-      // close 路径），子 agent 的裁决 JSON 在 data.output（stdout）里：必须二次解析裁决契约 {ok, reason}——
-      // 否则"子 agent 裁决不达标但正常退出"会因退出码 0 被误判 pass（裁决语义断链，审查发现）。
-      const output = typeof parsed.data.output === "string" ? parsed.data.output.trim() : "";
+      // 委派 ok——但 result.ok 只是委派通道 ok（= kimi 子进程退出码 0，见 kimi-provider
+      // close 路径），子 agent 的裁决 JSON 在 result.output（stdout）里：必须二次解析裁决契约
+      // {ok, reason}——否则"子 agent 裁决不达标但正常退出"会因退出码 0 被误判 pass（裁决语义断链，审查发现）。
+      const output = result.output.trim();
       const verdict = parseJudgeVerdict(output, judge.capability);
       if (verdict.ok === true) {
         return { passed: true, detail: `judge 验证通过（capability: ${judge.capability}）${verdict.reason !== "" ? `: ${verdict.reason.slice(0, 200)}` : ""}` };

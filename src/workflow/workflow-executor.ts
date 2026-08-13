@@ -1,32 +1,22 @@
 // =============================================================================
 // src/workflow/workflow-executor.ts — 执行器（逐步骤推进 + 分支路由 + retry + 超时）
 // executeWorkflow(decl, opts)：
-//   按声明顺序 + next 引用推进；每步：委派 agent-gateway（spawn `agent-gateway run
-//   --capability X --task Y`，带 cwd）→ 有 judge 则求值 → pass → next/done；
-//   fail → retry(N)（重试同一步）或 abort（无 retry / retry 耗尽）。
-// fatal/null 二分（dsh）：委派通道不可用（agent-gateway 不可执行/输出异常）或判据引擎异常
-//   （文件不可读/正则非法/cmd 不可执行/judge 裁决契约破坏，JUDGE_FAILED）= throw 致命穿透；
-//   委派失败（子 agent 非 0 退出）= 走 fail 分支（retry/abort），不混为基础设施异常。
-// 测试注入：delegate（假委派）+ evaluate（假判据）+ gatewayBin（假命令），零真实 agent-gateway 调用。
+//   按声明顺序 + next 引用推进；每步：委派 capability 服务（同进程 cordis ctx 装配 +
+//   ctx.capabilities.delegate(task, {capability, cwd})，plan 44 改造——不再 spawn agent-gateway CLI）
+//   → 有 judge 则求值 → pass → next/done；fail → retry(N)（重试同一步）或 abort（无 retry / retry 耗尽）。
+// fatal/null 二分（dsh）：判据引擎异常（文件不可读/正则非法/cmd 不可执行/judge 裁决契约破坏，
+//   JUDGE_FAILED）= throw 致命穿透；委派失败（delegate 返回 ok=false）= 走 fail 分支（retry/abort），
+//   不混为基础设施异常。
+// 测试注入：delegate（假委派）+ evaluate（假判据），零真实 kimi 调用。
 // =============================================================================
 
-import { spawnSync } from "node:child_process";
+import { Context } from "@deepseek-ai/cordis";
 
+import { CapabilitiesService } from "../capability/index.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
-import { WORKFLOW_ERROR_CODES, type StepResult, type WorkflowDeclaration, type WorkflowResult } from "./types.ts";
+import { WORKFLOW_ERROR_CODES, type DelegateFn, type StepResult, type WorkflowDeclaration, type WorkflowResult } from "./types.ts";
 
-/** 委派结果（对齐 agent-gateway RunResult 形态——经 CLI JSON 契约解析，不 import 其代码） */
-export interface DelegationResult {
-  ok: boolean;
-  output: string;
-  sessionDir: string;
-  exitCode: number;
-  elapsedMs: number;
-  error?: { code: string; message: string };
-}
-
-/** 委派函数（seam：默认 spawn agent-gateway CLI；测试注入假委派） */
-export type DelegateFn = (capability: string, task: string, opts: { cwd: string }) => Promise<DelegationResult>;
+export type { DelegateFn, DelegationResult } from "./types.ts";
 
 export interface WorkflowExecutorOptions {
   /** 委派 + 判据工作目录（默认 process.cwd()） */
@@ -35,9 +25,7 @@ export interface WorkflowExecutorOptions {
   startStep?: string;
   /** 整体超时毫秒（默认无——每步开始前检查，超时 → stopReason: timeout） */
   timeoutMs?: number;
-  /** 委派 agent-gateway 的可执行文件（默认 "agent-gateway"，可被 WORKFLOW_GATEWAY_BIN 覆盖） */
-  gatewayBin?: string;
-  /** 测试注入：委派函数（默认 spawn agent-gateway CLI） */
+  /** 测试注入：委派函数（默认同进程 capability 服务 delegate） */
   delegate?: DelegateFn;
   /** 测试注入：判据求值器（默认 judge-engine evaluateJudge） */
   evaluate?: typeof evaluateJudge;
@@ -45,56 +33,23 @@ export interface WorkflowExecutorOptions {
   log?: (msg: string) => void;
 }
 
-/** Windows 兼容 spawnSync：先直连（ENOENT = 命令不存在 → 异常穿透）；EINVAL（.cmd shim）→ cmd /c 兜底 */
-function spawnCompat(cmd: string, args: string[], opts: Parameters<typeof spawnSync>[2]): ReturnType<typeof spawnSync> {
-  const direct = spawnSync(cmd, args, opts);
-  if (process.platform === "win32" && direct.error !== undefined) {
-    const errno = (direct.error as NodeJS.ErrnoException).code;
-    if (errno === "EINVAL") {
-      return spawnSync("cmd", ["/c", cmd, ...args], opts);
-    }
-  }
-  return direct;
+/** 模块级惰性 ctx promise（进程内复用装配一次——App scope，capability 服务无状态；fiber 启动异步需 await） */
+let capabilitiesCtxPromise: Promise<Context> | undefined;
+
+async function getCapabilitiesCtx(): Promise<Context> {
+  capabilitiesCtxPromise ??= (async () => {
+    const ctx = new Context();
+    await ctx.plugin(CapabilitiesService); // 等 fiber 装载完成（Service 构造注册 ctx.capabilities）
+    return ctx;
+  })();
+  return capabilitiesCtxPromise;
 }
 
-/** 默认委派：spawn `agent-gateway run --capability X --task Y`（带 cwd）→ 解析 CLI JSON 契约 */
-function defaultDelegate(gatewayBin: string): DelegateFn {
+/** 默认委派：同进程 cordis ctx 装配 capability 插件 → ctx.capabilities.delegate（不再 spawn CLI） */
+function makeCapabilitiesDelegate(): DelegateFn {
   return async (capability, task, { cwd }) => {
-    const result = spawnCompat(gatewayBin, ["run", "--capability", capability, "--task", task], {
-      cwd,
-      encoding: "utf8",
-      timeout: 600_000,
-    });
-    if (result.error !== undefined) {
-      // 委派通道不可用（agent-gateway 不可执行）= 基础设施异常 → 异常穿透
-      throw new Error(`委派通道异常（agent-gateway 不可执行: ${gatewayBin}）: ${result.error.message}`);
-    }
-    const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
-    let parsed: { status?: string; data?: Partial<DelegationResult>; code?: string; message?: string; sessionDir?: string; output?: string };
-    try {
-      parsed = JSON.parse(stdout) as typeof parsed;
-    } catch {
-      // agent-gateway 输出非结构化 JSON = 通道异常 → 异常穿透
-      throw new Error(`委派通道异常（agent-gateway 输出非 JSON，exit=${String(result.status)}）: ${stdout.slice(0, 200)}`);
-    }
-    if (parsed.status === "ok" && parsed.data !== undefined) {
-      return {
-        ok: true,
-        output: parsed.data.output ?? "",
-        sessionDir: parsed.data.sessionDir ?? "",
-        exitCode: parsed.data.exitCode ?? 0,
-        elapsedMs: parsed.data.elapsedMs ?? 0,
-      };
-    }
-    // 结构化 error 响应（子 agent 委派失败）→ 委派失败，走 fail 分支（非异常）
-    return {
-      ok: false,
-      output: parsed.output ?? "",
-      sessionDir: parsed.sessionDir ?? "",
-      exitCode: result.status ?? -1,
-      elapsedMs: 0,
-      error: parsed.code !== undefined ? { code: parsed.code, message: parsed.message ?? "委派失败" } : undefined,
-    };
+    const ctx = await getCapabilitiesCtx();
+    return ctx.capabilities.delegate(task, { capability, cwd });
   };
 }
 
@@ -108,8 +63,7 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
   const cwd = opts.cwd ?? process.cwd();
   const timeoutMs = opts.timeoutMs;
   const deadline = timeoutMs !== undefined && timeoutMs > 0 ? Date.now() + timeoutMs : undefined;
-  const gatewayBin = opts.gatewayBin ?? process.env.WORKFLOW_GATEWAY_BIN ?? "agent-gateway";
-  const delegate = opts.delegate ?? defaultDelegate(gatewayBin);
+  const delegate = opts.delegate ?? makeCapabilitiesDelegate();
   const evaluate = opts.evaluate ?? evaluateJudge;
   const log = opts.log ?? (() => {});
 
@@ -180,7 +134,7 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
         let judgeOutcome: JudgeResult;
         try {
           judgeOutcome = await evaluate(step.judge, cwd, {
-            gatewayBin,
+            delegate,
             judgeTask: buildJudgeTask(step.id, step.task),
           });
         } catch (e) {

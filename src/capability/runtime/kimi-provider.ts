@@ -1,8 +1,8 @@
 // =============================================================================
-// src/agent-gateway/kimi-provider.ts — kimi 后端 provider（第一后端）
+// src/capability/runtime/kimi-provider.ts — kimi 后端 provider（第一后端，原 agent-gateway 迁入）
 // run()：CapabilityDeclaration → 临时 agent 文件（frontmatter 重建 + 正文，零转换）
 //   → spawn `kimi --agent-file <file> -p "<task>"`（**--agent-file 必须在 -p 之前**，devlog 坑）
-//   → 收集 stdout/stderr/exit code → RunResult；错误分类（不可执行/超时/非 0 退出）
+//   → 收集 stdout/stderr/exit code → DelegationResult；错误分类（不可执行/超时/非 0 退出）
 // 注意：kimi CLI 无 --cwd 参数（unknown option，探针实测）——工作目录用 spawn 的 cwd 选项。
 // 测试注入：kimiBin（假命令）+ spawnFn（mock spawn），不真实调 kimi。
 // =============================================================================
@@ -12,7 +12,7 @@ import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { serializeDeclaration, listCapabilities } from "./capability-loader.ts";
-import { GATEWAY_ERROR_CODES, type CapabilityDeclaration, type DelegationProvider, type RunOptions, type RunResult } from "./types.ts";
+import { CAPABILITY_ERROR_CODES, type CapabilityDeclaration, type DelegationProvider, type RunOptions, type DelegationResult } from "../types.ts";
 
 /** 默认委派超时（capability 与 RunOptions 均未指定时） */
 const DEFAULT_TIMEOUT_MS = 600_000;
@@ -31,9 +31,9 @@ export interface ChildLike {
 export type SpawnFn = (cmd: string, args: string[], options: { cwd: string }) => ChildLike;
 
 export interface KimiProviderOptions {
-  /** kimi 可执行文件（默认 "kimi"，可被环境变量 AGENT_GATEWAY_KIMI_BIN 覆盖） */
+  /** kimi 可执行文件（默认 "kimi"，可被环境变量 CAPABILITY_KIMI_BIN 覆盖） */
   kimiBin?: string;
-  /** 委派落盘根（默认 {cwd}/.mypi/agent-gateway；测试注入临时目录避免污染工作区） */
+  /** 委派落盘根（默认 {cwd}/.mypi/capability；测试注入临时目录避免污染工作区） */
   stateDir?: string;
   /** 测试注入：spawn 函数（默认 node:child_process spawn） */
   spawnFn?: SpawnFn;
@@ -52,8 +52,8 @@ export class KimiProvider implements DelegationProvider {
   constructor(options: KimiProviderOptions = {}) {
     const cwd = process.cwd();
     this.opts = {
-      kimiBin: options.kimiBin ?? process.env.AGENT_GATEWAY_KIMI_BIN ?? "kimi",
-      stateDir: options.stateDir ?? join(cwd, ".mypi", "agent-gateway"),
+      kimiBin: options.kimiBin ?? process.env.CAPABILITY_KIMI_BIN ?? "kimi",
+      stateDir: options.stateDir ?? join(cwd, ".mypi", "capability"),
       spawnFn: options.spawnFn,
     };
   }
@@ -62,7 +62,7 @@ export class KimiProvider implements DelegationProvider {
     return listCapabilities();
   }
 
-  async run(decl: CapabilityDeclaration, task: string, opts: RunOptions = {}): Promise<RunResult> {
+  async run(decl: CapabilityDeclaration, task: string, opts: RunOptions = {}): Promise<DelegationResult> {
     const spawnFn = this.opts.spawnFn ?? (spawn as unknown as SpawnFn);
     const cwd = opts.cwd ?? process.cwd();
     const timeoutMs = opts.timeoutMs ?? decl.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -81,7 +81,7 @@ export class KimiProvider implements DelegationProvider {
     // 命令形态：--agent-file 必须在 -p 之前（顺序颠倒报 unknown command——devlog 坑）
     const args = ["--agent-file", agentFile, "-p", task];
 
-    return new Promise<RunResult>((resolve) => {
+    return new Promise<DelegationResult>((resolve) => {
       let settled = false;
       let timedOut = false;
       let stdout = "";
@@ -98,7 +98,7 @@ export class KimiProvider implements DelegationProvider {
         }
       };
 
-      const finish = (result: RunResult) => {
+      const finish = (result: DelegationResult) => {
         if (settled) return;
         settled = true;
         if (mainTimer !== undefined) clearTimeout(mainTimer);
@@ -129,7 +129,7 @@ export class KimiProvider implements DelegationProvider {
           sessionDir,
           exitCode: -1,
           elapsedMs: Date.now() - startedAt,
-          error: { code: GATEWAY_ERROR_CODES.KIMI_UNAVAILABLE, message: `kimi 不可执行: ${message}` },
+          error: { code: CAPABILITY_ERROR_CODES.KIMI_UNAVAILABLE, message: `kimi 不可执行: ${message}` },
         });
         return;
       }
@@ -150,7 +150,7 @@ export class KimiProvider implements DelegationProvider {
           exitCode: -1,
           elapsedMs: Date.now() - startedAt,
           error: {
-            code: GATEWAY_ERROR_CODES.KIMI_UNAVAILABLE,
+            code: CAPABILITY_ERROR_CODES.KIMI_UNAVAILABLE,
             message: `kimi 不可执行（${this.opts.kimiBin}）: ${err.message}`,
           },
         });
@@ -169,7 +169,7 @@ export class KimiProvider implements DelegationProvider {
             sessionDir,
             exitCode: -1,
             elapsedMs: Date.now() - startedAt,
-            error: { code: GATEWAY_ERROR_CODES.TIMEOUT, message: `委派超时（>${timeoutMs}ms）: ${decl.name}` },
+            error: { code: CAPABILITY_ERROR_CODES.TIMEOUT, message: `委派超时（>${timeoutMs}ms）: ${decl.name}` },
           });
           return;
         }
@@ -182,7 +182,7 @@ export class KimiProvider implements DelegationProvider {
             exitCode: code ?? -1,
             elapsedMs: Date.now() - startedAt,
             error: {
-              code: GATEWAY_ERROR_CODES.DELEGATION_FAILED,
+              code: CAPABILITY_ERROR_CODES.DELEGATION_FAILED,
               message: `kimi 退出码非 0（${String(code)}）${stderrTail ? `: ${stderrTail}` : ""}`,
             },
           });
@@ -210,7 +210,7 @@ export class KimiProvider implements DelegationProvider {
           sessionDir,
           exitCode: -1,
           elapsedMs: Date.now() - startedAt,
-          error: { code: GATEWAY_ERROR_CODES.TIMEOUT, message: `委派超时（>${timeoutMs}ms）: ${decl.name}` },
+          error: { code: CAPABILITY_ERROR_CODES.TIMEOUT, message: `委派超时（>${timeoutMs}ms）: ${decl.name}` },
         });
         killTimer = setTimeout(() => {
           child.kill("SIGKILL");

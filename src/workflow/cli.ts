@@ -1,9 +1,9 @@
 // =============================================================================
 // src/workflow/cli.ts — CLI 主逻辑（纯逻辑，可测试）
-// 仿 agent-gateway/cli.ts：
 //   - 命令分发 = 注册表（开闭原则，无 if (cmd ===) 链）
 //   - help --json 契约对齐 cli-harness scanner（顶层 CLIHelpResponse，不走 ok() 包裹）
 //   - 参数解析：--flag value / --json '{"k":"v"}'（键无 --）→ flags；其余 → positionals
+// 委派通道：同进程 capability 服务（ctx.capabilities.delegate），测试注入 delegate。
 // =============================================================================
 
 import { join } from "node:path";
@@ -72,7 +72,7 @@ export async function dispatchCommand(
       flags,
       workflowDir: options.workflowDir ?? DEFAULT_WORKFLOWS_DIR,
       stateDir: options.stateDir ?? join(process.cwd(), ".mypi", "workflow"),
-      gatewayBin: options.gatewayBin ?? process.env.WORKFLOW_GATEWAY_BIN ?? "agent-gateway",
+      delegate: options.delegate,
       log,
     };
     const result = await entry.handler(ctx);

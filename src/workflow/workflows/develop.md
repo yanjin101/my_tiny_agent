@@ -1,11 +1,11 @@
 ---
 name: develop
-description: 开发流程（阶段化可执行）——orient/design/implement/test/verify 五步，每步委派 agent-gateway coder + 确定性判据 + 分支路由（develop-workflow skill 的可执行化投影）
+description: 开发流程（阶段化可执行）——orient/design/implement/test/verify 五步，每步委派 capability 服务（coder profile）+ 确定性判据 + 分支路由（develop-workflow skill 的可执行化投影）
 ---
 
 # workflow: develop
 
-> 把 develop-workflow skill 的五个阶段声明化：每步委派 agent-gateway 跑 coder capability 子 agent 执行，
+> 把 develop-workflow skill 的五个阶段声明化：每步委派 capability 服务（coder profile）执行，
 > 判据（确定性为主）验证产物后推进。知识源（skill 阶段文件）保留，本声明是可执行化投影。
 
 ## step: orient

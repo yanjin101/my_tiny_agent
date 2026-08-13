@@ -109,6 +109,11 @@
           "from": "capability",
           "to": "openhands-client|openhands-mcp|openhands-tools|screen-tools|screen-mcp|ocr",
           "reason": "capability 独立模块（依赖 cordis）——不依赖 agent-server/openhands-* 消费层/被管会话工具面（原 agent-gateway 红线迁入，plan 44 决策：模块边界 check 强制）"
+        },
+        {
+          "from": "workflow",
+          "to": "openhands-client|openhands-mcp|openhands-tools|screen-tools|screen-mcp|ocr",
+          "reason": "workflow 纯编排层——只消费 capability 服务（进程内 ctx.capabilities），不依赖 agent-server/openhands-* 消费层/被管会话工具面（plan 45 决策：模块级红线 check 强制；capability/runtime 子路径细分不可机检，靠 agent.md 自觉）"
         }
       ]
     },

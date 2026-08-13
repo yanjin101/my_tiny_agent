@@ -53,6 +53,7 @@ export function runCommand(): CliCommand {
       type: "object",
       properties: {
         file: { type: "string", description: "workflow 名（如 develop）或声明文件路径" },
+        instance: { type: "string", description: "任务实例文件路径（可选）——执行器读取内容/路径，注入每步委派 task 上下文块（plan 45）" },
         step: { type: "string", description: "起始步骤 id（默认第一个步骤；之前的步骤标 skipped）" },
         "timeout-ms": { type: "string", description: "整体超时毫秒（默认无）" },
       },
@@ -72,6 +73,7 @@ export function runCommand(): CliCommand {
         }
       }
       const startStep = ctx.flags["step"];
+      const instance = ctx.flags["instance"];
 
       // 加载声明（解析/校验失败 → 带码错误，fail-loud）
       let decl: WorkflowDeclaration;
@@ -83,12 +85,14 @@ export function runCommand(): CliCommand {
         return err(code, message);
       }
 
-      // 执行（委派/判据异常 → fatal 穿透到 CLI 层）
+      // 执行（委派/判据/断言/注入异常 → fatal 穿透到 CLI 层）
       const result = await executeWorkflow(decl, {
         cwd: process.cwd(),
         ...(startStep !== undefined ? { startStep } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(instance !== undefined && instance.length > 0 ? { instance } : {}),
         delegate: ctx.delegate,
+        loadCapability: ctx.loadCapability,
         log: ctx.log,
       });
 

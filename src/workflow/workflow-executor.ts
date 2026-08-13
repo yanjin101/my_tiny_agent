@@ -7,14 +7,19 @@
 // fatal/null 二分（dsh）：判据引擎异常（文件不可读/正则非法/cmd 不可执行/judge 裁决契约破坏，
 //   JUDGE_FAILED）= throw 致命穿透；委派失败（delegate 返回 ok=false）= 走 fail 分支（retry/abort），
 //   不混为基础设施异常。
-// 测试注入：delegate（假委派）+ evaluate（假判据），零真实 kimi 调用。
+// 测试注入：delegate（假委派）+ evaluate（假判据）+ loadCapability（假声明），零真实 kimi 调用。
+// plan 45：delegate 前能力前提断言（assertCapabilityPrereq）+ 任务上下文注入（buildTaskContext）——
+//   --instance 实例文件 + step inputs 业务文件 → 追加到委派 task；文件缺失 fail-loud（INPUTS_MISSING）。
 // =============================================================================
+
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 
 import { CapabilitiesService } from "../capability/index.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
-import { WORKFLOW_ERROR_CODES, type DelegateFn, type StepResult, type WorkflowDeclaration, type WorkflowResult } from "./types.ts";
+import { WORKFLOW_ERROR_CODES, type DelegateFn, type LoadCapabilityFn, type StepResult, type WorkflowDeclaration, type WorkflowResult, type WorkflowStep } from "./types.ts";
 
 export type { DelegateFn, DelegationResult } from "./types.ts";
 
@@ -25,6 +30,10 @@ export interface WorkflowExecutorOptions {
   startStep?: string;
   /** 整体超时毫秒（默认无——每步开始前检查，超时 → stopReason: timeout） */
   timeoutMs?: number;
+  /** plan 45：任务实例文件路径（--instance）——执行器读取内容/路径，注入每步委派 task 上下文块（所有步骤共享同一任务实例上下文） */
+  instance?: string;
+  /** plan 45 测试注入：capability 声明加载器（默认同进程 capability 服务 ctx.capabilities.load；测试注入 mock 替身） */
+  loadCapability?: LoadCapabilityFn;
   /** 测试注入：委派函数（默认同进程 capability 服务 delegate） */
   delegate?: DelegateFn;
   /** 测试注入：判据求值器（默认 judge-engine evaluateJudge） */
@@ -53,9 +62,63 @@ function makeCapabilitiesDelegate(): DelegateFn {
   };
 }
 
-/** judge 判据的验证任务文本（基于步骤 task 构造——judge 判据本身只声明 capability）——要求子 agent 只输出一行裁决 JSON（裁决契约） */
+/** judge 判据的验证任务文本（基于步骤 task 构造——含 plan 45 注入的任务实例上下文；judge 判据本身只声明 capability）——要求子 agent 只输出一行裁决 JSON（裁决契约） */
 function buildJudgeTask(stepId: string, task: string): string {
   return `验证裁决：检查步骤 ${stepId} 委派产出的目标是否达成。任务: ${task}。只输出一行结构化裁决 JSON（不要输出其他任何文本/代码围栏/说明）：{"ok": true|false, "reason": "判据"}——ok=true 表示达标放行。`;
+}
+
+/** 读单个业务文件 → 内容（路径不存在/不可读 → throw INPUTS_MISSING，fail-loud 声明即契约） */
+function readContextFile(path: string, cwd: string): string {
+  const abs = isAbsolute(path) ? path : join(cwd, path);
+  try {
+    return readFileSync(abs, "utf-8");
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    throw withCode(
+      WORKFLOW_ERROR_CODES.INPUTS_MISSING,
+      `任务上下文文件读取失败: ${path}（${message}）——--instance/inputs 声明即契约，文件缺失不静默跳过（fail-loud 不进委派）`,
+    );
+  }
+}
+
+/**
+ * 任务上下文注入（plan 45，纯函数）：task + 上下文块拼接（不做模板变量渲染——dsh"业务文件以数据形式进入"）。
+ * 上下文块：--instance 实例文件（所有步骤共享）+ step inputs 业务文件（每步独立）——各文件路径 + 内容追加到 task。
+ * 无 instance/inputs → 原样返回 task（行为与旧版一致，回归）。
+ * 文件读取失败（ENOENT）→ throw INPUTS_MISSING（fail-loud）。
+ */
+export function buildTaskContext(task: string, opts: { instance?: string; inputs?: string[]; cwd: string }): string {
+  const blocks: string[] = [];
+  if (opts.instance !== undefined && opts.instance.trim().length > 0) {
+    const path = opts.instance.trim();
+    blocks.push(`【任务实例上下文（--instance）】实例文件路径: ${path}\n实例文件内容:\n${readContextFile(path, opts.cwd)}`);
+  }
+  for (const rel of opts.inputs ?? []) {
+    blocks.push(`【步骤业务文件（inputs）】路径: ${rel}\n文件内容:\n${readContextFile(rel, opts.cwd)}`);
+  }
+  if (blocks.length === 0) return task;
+  return `${task}\n\n---\n\n${blocks.join("\n\n---\n\n")}`;
+}
+
+/**
+ * delegate 前能力前提断言（plan 45，fail-loud 不进委派——防"委派了才发现形态不对"的晚失败，对齐 dsh tool-ralph requireFreshProvider）：
+ *   - step.capability 声明必须存在（loadCapability 非 undefined）
+ *   - step.judge.kind === "judge" 时，judge 判据引用的 capability 声明存在 + outputContract 非空（裁决 JSON 契约）
+ * 不满足 → throw CAPABILITY_PREREQ。
+ */
+function assertCapabilityPrereq(step: WorkflowStep, loadCapability: LoadCapabilityFn): void {
+  if (loadCapability(step.capability) === undefined) {
+    throw withCode(WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ, `capability 声明不存在: ${step.capability}（步骤 ${step.id}）——delegate 前能力前提断言失败，不进入委派`);
+  }
+  if (step.judge?.kind === "judge") {
+    const judgeDecl = loadCapability(step.judge.capability);
+    if (judgeDecl === undefined) {
+      throw withCode(WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ, `judge 判据 capability 声明不存在: ${step.judge.capability}（步骤 ${step.id}）——delegate 前能力前提断言失败，不进入委派`);
+    }
+    if (judgeDecl.outputContract === undefined || judgeDecl.outputContract.trim().length === 0) {
+      throw withCode(WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ, `judge 判据 capability 缺少 outputContract: ${step.judge.capability}（步骤 ${step.id}）——裁决 JSON 契约缺失，不进入委派`);
+    }
+  }
 }
 
 /** 执行 workflow 声明 → WorkflowResult（completed/aborted/failed/timeout + steps 数组） */
@@ -66,6 +129,16 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
   const delegate = opts.delegate ?? makeCapabilitiesDelegate();
   const evaluate = opts.evaluate ?? evaluateJudge;
   const log = opts.log ?? (() => {});
+  // plan 45：capability 声明加载器——默认同进程 capability 服务 ctx.capabilities.load（服务方法，import services 层；
+  // 不直接 import capability runtime/——模块级边界 check 强制（workflow 红线），runtime/ 子路径细分 check 拦不了靠自觉）；
+  // 测试注入 mock 替身
+  let loadCapability: LoadCapabilityFn;
+  if (opts.loadCapability !== undefined) {
+    loadCapability = opts.loadCapability;
+  } else {
+    const ctx = await getCapabilitiesCtx();
+    loadCapability = (name) => ctx.capabilities.load(name);
+  }
 
   const steps = decl.steps;
   const stepIndex = new Map(steps.map((s, i) => [s.id, i]));
@@ -112,6 +185,12 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
 
     log(`→ 步骤 ${step.id}（capability: ${step.capability}）`);
 
+    // plan 45：delegate 前能力前提断言（capability 声明存在 + judge 判据需 outputContract）——不满足 fail-loud 不进委派
+    assertCapabilityPrereq(step, loadCapability);
+
+    // plan 45：任务上下文注入（--instance 实例文件 + step inputs 业务文件 → 追加到 task；文件缺失 INPUTS_MISSING）
+    const taskWithContext = buildTaskContext(step.task, { instance: opts.instance, inputs: step.inputs, cwd });
+
     // 单步执行（含 fail → retry 循环）
     let retryCount = 0;
     let stepResult: StepResult;
@@ -119,7 +198,7 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
       if (timedOut()) {
         return failResult("timeout", WORKFLOW_ERROR_CODES.TIMEOUT, `整体超时（>${timeoutMs}ms）`);
       }
-      const delegation = await delegate(step.capability, step.task, { cwd });
+      const delegation = await delegate(step.capability, taskWithContext, { cwd });
       // 委派耗时可能跨过 deadline——委派完成后复查整体超时（timeoutMs 语义 = 执行整体时长）
       if (timedOut()) {
         return failResult("timeout", WORKFLOW_ERROR_CODES.TIMEOUT, `整体超时（>${timeoutMs}ms）`);
@@ -133,9 +212,11 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
         }
         let judgeOutcome: JudgeResult;
         try {
+          // plan 45 审查（agent-163 🟡-1）：judge 验证委派用注入后的 taskWithContext（含 --instance/inputs 上下文块），
+          // 与主委派一致——验证子 agent 拿得到任务实例上下文（此前用原始 step.task 会丢失）
           judgeOutcome = await evaluate(step.judge, cwd, {
             delegate,
-            judgeTask: buildJudgeTask(step.id, step.task),
+            judgeTask: buildJudgeTask(step.id, taskWithContext),
           });
         } catch (e) {
           // 判据引擎异常（文件不可读/正则非法/cmd 不可执行/judge 裁决契约破坏）= 基础设施异常 → fatal 穿透。

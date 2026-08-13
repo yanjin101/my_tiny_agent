@@ -1,3 +1,5 @@
+import type { CapabilityDeclaration } from "../capability/types.ts";
+
 // =============================================================================
 // src/workflow/types.ts — 模块类型单一事实源
 // 领域类型（WorkflowMeta/WorkflowStep/WorkflowDeclaration/StepResult/WorkflowResult/
@@ -28,6 +30,7 @@ export interface WorkflowStep {
   id: string;                // 步骤名（如 orient/design/implement/test/verify）
   capability: string;        // 委派 capability 服务的 capability 名
   task: string;              // 任务书（子 agent 要执行的目标 + 边界）
+  inputs?: string[];         // plan 45：本步要读的业务文件路径列表（相对 cwd——声明式接线，执行器读内容/路径注入 task；缺文件 fail-loud）
   judge?: StepJudge;         // 判据（缺省 = 委派成功即 pass）
   pass: "next" | "done";     // 判据通过 → 下一步 / 结束
   next?: string;             // pass=next 时指向的步骤 id
@@ -46,6 +49,9 @@ export interface DelegationResult {
 
 /** 委派函数（seam：默认同进程 capability 服务 delegate；测试注入假委派） */
 export type DelegateFn = (capability: string, task: string, opts: { cwd: string }) => Promise<DelegationResult>;
+
+/** capability 声明加载函数（plan 45：delegate 前能力断言用；默认同进程 capability 服务 ctx.capabilities.load，测试注入 mock） */
+export type LoadCapabilityFn = (name: string) => CapabilityDeclaration | undefined;
 
 /** workflow 声明（完整文件解析结果） */
 export interface WorkflowDeclaration {
@@ -81,6 +87,8 @@ export const WORKFLOW_ERROR_CODES = {
   INVALID_PARAMS: "ERR_WORKFLOW_INVALID_PARAMS",         // 参数校验失败
   TIMEOUT: "ERR_WORKFLOW_TIMEOUT",                       // 整体超时
   UNKNOWN_CMD: "ERR_WORKFLOW_UNKNOWN_CMD",               // 未知命令
+  CAPABILITY_PREREQ: "ERR_WORKFLOW_CAPABILITY_PREREQ",   // plan 45：delegate 前 capability 能力前提断言失败（声明不存在 / judge 判据需 outputContract 缺失）——fail-loud 不进委派
+  INPUTS_MISSING: "ERR_WORKFLOW_INPUTS_MISSING",         // plan 45：--instance 实例文件 / step inputs 声明的业务文件缺失——声明即契约，fail-loud 不静默跳过
 } as const;
 export type WorkflowErrorCode = (typeof WORKFLOW_ERROR_CODES)[keyof typeof WORKFLOW_ERROR_CODES];
 
@@ -101,6 +109,8 @@ export interface CliOptions {
   projectRoot?: string;
   /** 测试注入：委派函数（默认同进程 capability 服务 delegate） */
   delegate?: DelegateFn;
+  /** plan 45 测试注入：capability 声明加载器（默认同进程 capability 服务 load——delegate 前能力断言用） */
+  loadCapability?: LoadCapabilityFn;
   /** 日志（stderr） */
   log?: (msg: string) => void;
 }
@@ -135,6 +145,8 @@ export interface CliContext {
   stateDir: string;
   /** 委派函数（默认同进程 capability 服务 delegate） */
   delegate?: DelegateFn;
+  /** plan 45：capability 声明加载器（默认同进程 capability 服务 load——delegate 前能力断言用，测试注入 mock） */
+  loadCapability?: LoadCapabilityFn;
   log: (msg: string) => void;
 }
 

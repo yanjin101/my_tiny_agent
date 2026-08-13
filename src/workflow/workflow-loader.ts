@@ -58,8 +58,33 @@ function parseFrontmatter(text: string): Record<string, string> {
 // 步骤块解析
 // -----------------------------------------------------------------------------
 
-/** 解析 judge 表达式（file:/grep:/cmd:/judge: 前缀格式） */
-function parseJudge(raw: string, source: string): StepJudge {
+/** 解析 inputs 列表（`- inputs: [路径1, 路径2]` 逗号分隔；shape 校验：元素非空字符串，`[]` 空列表合法；尾随 ` #` 行内注释剥除；元素剥首尾引号——`'`/`"` 包裹时剥，路径含空格可显式写引号） */
+function parseInputsList(raw: string, source: string): string[] {
+  let value = raw.trim();
+  if (!value.startsWith('"')) {
+    const hashIdx = value.indexOf(" #");
+    if (hashIdx !== -1) value = value.slice(0, hashIdx).trimEnd();
+  }
+  if (!value.startsWith("[") || !value.endsWith("]")) {
+    throw new Error(`${source}: inputs 格式非法（${value}）——应为 [路径1, 路径2] 逗号分隔列表`);
+  }
+  const inner = value.slice(1, -1).trim();
+  if (inner.length === 0) return []; // `[]` 空列表 = 未声明（等价不写）
+  // 元素剥首尾引号（与 parseScalar 剥引号逻辑一致：`'`/`"` 首尾成对包裹时剥）——空元素过滤在剥后保持（`""` 剥后为空 → 报非法）
+  const items = inner.split(",").map((s) => {
+    let el = s.trim();
+    if (el.length >= 2 && ((el.startsWith('"') && el.endsWith('"')) || (el.startsWith("'") && el.endsWith("'")))) {
+      el = el.slice(1, -1);
+    }
+    return el;
+  });
+  if (items.some((s) => s.length === 0)) {
+    throw new Error(`${source}: inputs 列表元素必须是非空字符串（收到 ${value}）`);
+  }
+  return items;
+}
+
+/** 解析 judge 表达式（file:/grep:/cmd:/judge: 前缀格式） */function parseJudge(raw: string, source: string): StepJudge {
   const expr = raw.trim();
   if (expr.startsWith("file:")) {
     const path = expr.slice("file:".length).trim();
@@ -132,6 +157,7 @@ function parseBranch(segment: string, source: string): { pass?: WorkflowStep["pa
 function parseStepBlock(id: string, lines: string[], source: string): WorkflowStep {
   let capability: string | undefined;
   let task: string | undefined;
+  let inputs: string[] | undefined;
   let judge: StepJudge | undefined;
   let pass: WorkflowStep["pass"] | undefined;
   let next: string | undefined;
@@ -150,6 +176,10 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
     }
     if (content.startsWith("task:")) {
       task = parseScalar(content.slice("task:".length));
+      continue;
+    }
+    if (content.startsWith("inputs:")) {
+      inputs = parseInputsList(content.slice("inputs:".length), source);
       continue;
     }
     if (content.startsWith("judge:")) {
@@ -196,7 +226,7 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
     }
   }
 
-  return { id, capability, task, ...(judge !== undefined ? { judge } : {}), pass, ...(next !== undefined ? { next } : {}), ...(fail !== undefined ? { fail } : {}) };
+  return { id, capability, task, ...(inputs !== undefined ? { inputs } : {}), ...(judge !== undefined ? { judge } : {}), pass, ...(next !== undefined ? { next } : {}), ...(fail !== undefined ? { fail } : {}) };
 }
 
 // -----------------------------------------------------------------------------

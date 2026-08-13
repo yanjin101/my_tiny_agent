@@ -3,6 +3,7 @@
 > 创建日期: 2026-08-14 00:45
 > 场景: develop-workflow（skill 文档 + 阶段文件 + LLM 自觉）依赖主 agent 记忆与自觉执行，流程混乱难防。用户拍板"dsh 的 workflow 就是我想要的 workflow 的重构方案"——把开发流程改造成可执行 workflow 声明（meta + 声明式步骤，执行器确定性推进）。
 > 更新（2026-08-14, plan 44）：**委派通道决策被推翻**——原"复用 agent-gateway（plan 42 执行底座）"已被用户拍板取代：agent-gateway 迁入 capability/runtime/（见 `specs/modules/capability.md` 决策表），workflow 委派 = 同进程 `ctx.capabilities.delegate()`。本文档正文的 agent-gateway 引用均指历史决策，实际以 capability 服务为准。
+> 更新（2026-08-14, plan 45）：**委派注入任务实例上下文**——研究两个模块（develop-workflow skill + capability）+ dsh 源码取证（agent-161）后确认：协同机制 80% 就位，缺"任务实例上下文的确定性接线"（develop.md task 是通用模板文本，子 agent 不知道具体是哪个 plan/模块）。三决策拍板：① CLI `--instance` 显式传参注入 ② workflow step `inputs:` 声明业务文件路径列表 ③ workflow 层 delegate 前 capability 能力前提断言。见 §功能范围 8-10 / §核心决策 7-9 / §接口定义。
 
 ## 业务场景
 
@@ -21,6 +22,9 @@
 5. **分支路由**：每步 pass → next / fail → retry(N) → abort；支持线性阶段 + 条件分支（如测试失败 → bug-fix-workflow）
 6. **纯编排控制面**：workflow 只做编排（委派 + 判据 + 路由），不直接执行业务（业务 = 子 agent capability 委派）；委派走 capability 服务（同进程 `ctx.capabilities.delegate`）
 7. **第一个 workflow 实例：develop**（orient/design/implement/test/verify 五步声明）——把 develop-workflow skill 阶段声明化，验证引擎闭环
+8. **任务实例上下文注入（plan 45）**：`workflow run --instance <实例文件路径>` 显式传参——执行器读实例文件（`instance_workflow/develop/{slug}.md`），把任务关键信息（当前阶段/判据/关键决策/plan 引用）注入到委派 task，子 agent 拿到"具体是哪个 plan/模块"的确定性上下文（不再靠 task 模板文本猜）
+9. **step `inputs:` 业务文件声明（plan 45）**：workflow step 增加 `inputs:` 字段（业务文件路径列表，如 spec/design/plan 路径）——执行器读这些文件，把内容/路径注入 task；声明即契约，step 独立性可扩展（对齐 dsh"业务文件以数据形式进入，不靠引用自由发挥"）
+10. **delegate 前 capability 能力前提断言（plan 45）**：执行器每步委派前校验 capability 声明存在 + 满足 step 需要的契约（如 `judge: judge:` 判据要求 capability 有 outputContract）——不满足 → `ERR_WORKFLOW_CAPABILITY_PREREQ` 明确错误码 fail-loud（对齐 dsh tool-ralph `requireFreshProvider`：委派前断言子 agent 形态满足）
 
 ### 什么不做（Out of Scope，必填）
 
@@ -49,17 +53,20 @@
 | 执行器入口 | `workflow` CLI（CLI Harness 标准），内部调 agent-gateway | AskUserQuestion 拍板"workflow CLI（推荐）"；职责分离：workflow=编排，agent-gateway=委派 | §功能范围 2 |
 | 重构蓝本 | dsh workflow 模型（meta/body 分离 + 纯编排 + 观察权/控制权分离 + fatal/null 二分 + seam） | 用户拍板："dsh的workflow就是我想要的workflow的重构方案"（研究报告 2026-08-14-0009） | §功能范围 6 |
 | goal/workflow 边界 | workflow = 有界一次性委派/扇出；goal = 同 session 长跑（后台/恢复/审批） | 用户纠偏："这五点不适用本质上就是goal和workflow的区别 不要混为一谈 goal只是本项目的openhand client的一个api 不是本项目的全部" | §Out of Scope + 术语表 |
+| 任务实例注入方式（plan 45） | CLI `--instance <实例文件路径>` 显式传参 | AskUserQuestion 拍板"CLI --instance 显式传参（推荐）"——run 时传当前任务实例文件路径，执行器读该文件把关键信息注入 task；显式、无约定、可追溯；排除"约定路径自动发现"（多任务并发可能选错）与"两者都要"（实现面大） | §功能范围 8 |
+| inputs 字段语义（plan 45） | workflow step `inputs:` = 业务文件路径列表（声明式接线） | AskUserQuestion 拍板"step 声明路径列表（推荐）"——执行器读这些文件把内容/路径注入 task；声明即契约、扩展性好；排除"实例文件驱动"（step 独立性弱）与"先不加 inputs"（接线不完整） | §功能范围 9 |
+| 能力前提校验层（plan 45） | workflow 层 delegate 前断言（capability 存在 + 满足 step 契约） | AskUserQuestion 拍板"workflow 层 delegate 前断言（推荐）"——改动小、职责对齐编排者；不满足 → ERR_WORKFLOW_CAPABILITY_PREREQ fail-loud；排除"capability 声明 requires 字段"（改 capability 三处）与"两层都要"（实现面最大） | §功能范围 10 |
 
 > 铁律：后续任何改动不得与已登记决策冲突——改动需先经讨论推翻决策本身，不能悄悄改。
 
 ## 测试接缝（Seam，大功能必填）
 
 在 **workflow CLI** 上测试（单接缝覆盖全部原始目标）：
-- 声明解析/装配（meta/body 分离、步骤校验、分支引用完整性）
+- 声明解析/装配（meta/body 分离、步骤校验、分支引用完整性、**inputs 路径解析（plan 45）**）
 - 判据引擎求值（文件存在/grep/命令退出码 + judge 委派）
 - 分支路由（pass→next / fail→retry/abort）
-- CLI 契约（`help --json` CLIHelpResponse）
-- 委派集成（mock capability 服务 `ctx.capabilities.delegate`——不真实调 kimi）
+- CLI 契约（`help --json` CLIHelpResponse、**`--instance` 参数注入（plan 45）**）
+- 委派集成（mock capability 服务 `ctx.capabilities.delegate`——**断言 task 注入实例/inputs 上下文 + delegate 前能力前提断言触发（plan 45）**，不真实调 kimi）
 
 ## 决策过程（wayfinder 内化，大块工作必填）
 
@@ -71,18 +78,22 @@
 | 4 | 判据形态 | 确定性+可选 judge / 纯确定性 / 纯 LLM judge | **确定性+可选 judge** | 项目确定性工程×混合驱动：不能出错的环节（流程推进/文件检查）用确定性（可机检可调试），动态判断（spec 质量等模糊环节）留 judge；纯确定性覆盖不了 spec 质量，纯 LLM 判据随机性大 |
 | 5 | 执行器入口 | workflow CLI / 扩展 agent-gateway CLI | **workflow CLI** | CLI Harness 标准统一；workflow 是 agent-gateway 的消费方（编排层在上，委派层在下），独立 CLI 职责清晰 |
 | 6 | 与 goal 边界 | workflow 含长跑能力 vs 严格分离 | **严格分离** | 用户纠偏：5 点"不适用"本质是 goal 职责（后台/恢复/审批/整体超时），workflow = 有界一次性委派；goal 只是 openhands-client 一个 API，不掺 workflow 设计 |
+| 7 | 任务实例注入方式（plan 45） | CLI --instance 显式传参 / 约定路径自动发现 / 两者都要 | **CLI --instance 显式传参** | 用户拍板（AskUserQuestion）；显式传参无约定、可追溯、多任务并发不选错；约定路径自动发现在多实例并发时不可靠；两者都要实现面大 |
+| 8 | inputs 字段语义（plan 45） | step 声明路径列表 / 实例文件驱动 / 先不加 | **step 声明路径列表** | 用户拍板（AskUserQuestion）；声明即契约、step 独立可扩展；实例文件驱动使 step 强依赖单一来源（独立性弱）；先不加则接线不完整 |
+| 9 | 能力前提校验层（plan 45） | workflow 层 delegate 前断言 / capability 声明 requires 字段 / 两层都要 | **workflow 层 delegate 前断言** | 用户拍板（AskUserQuestion）；改动小、职责对齐编排者（委派前断言子 agent 形态满足，对齐 dsh tool-ralph requireFreshProvider）；capability requires 字段要改 capability 三处；两层都要实现面最大 |
 
 ## 接口定义
 
 ### workflow CLI（CLI Harness 标准，`help --json` 满足 CLIHelpResponse 契约）
 
 ```
-workflow run --file <声明路径> [--step <起始步骤>] [--timeout-ms <ms>]
+workflow run --file <声明路径> [--instance <实例文件路径>] [--step <起始步骤>] [--timeout-ms <ms>]
 workflow list
 workflow help --json
 ```
 
-- `run`：加载声明 → 从起始步骤（默认第一个）逐步骤推进 → 委派 capability 服务（`ctx.capabilities.delegate`）→ 判据检查 → 分支路由；输出结构化进度（每步状态）+ 最终结论 JSON
+- `run`：加载声明 → 从起始步骤（默认第一个）逐步骤推进 → **delegate 前 capability 能力前提断言（plan 45）** → 委派 capability 服务（`ctx.capabilities.delegate`，task 注入实例文件/inputs 上下文）→ 判据检查 → 分支路由；输出结构化进度（每步状态）+ 最终结论 JSON
+- `--instance`：任务实例文件路径（`instance_workflow/develop/{slug}.md`）——执行器读取，把任务关键信息（阶段/判据/决策/plan 引用）注入每步 task（追加上下文块）
 - `list`：列出声明的 workflow（name/description/步骤数）
 - `help --json`：CLIHelpResponse 契约
 
@@ -104,9 +115,14 @@ description: 开发流程（阶段化可执行）
 ## step: design
 - capability: coder
 - task: 写 spec/design + 用户拍板引用
+- inputs: [project_develop_docs/specs/template.md, project_develop_docs/designs/template.md]   # plan 45：本步要读的业务文件（通用稳定路径——模板）
 - judge: cmd: npm run check -- --strict       # 确定性判据（命令退出码）
 - pass → next(implement) / fail → abort
 ```
+
+- `inputs`（plan 45）：可选字段，业务文件路径列表（相对 cwd）——执行器读这些文件，把内容/路径注入该步 task（追加上下文块）；文件不存在 → `ERR_WORKFLOW_INPUTS_MISSING` fail-loud（声明即契约，缺文件不静默跳过）；元素支持 `'`/`"` 引号包裹（剥首尾引号，路径含空格可显式写引号）
+- 实例文件注入：`--instance` 指向的文件内容同样注入每步 task 上下文块（所有步骤共享同一任务实例上下文）
+- **分工约定**（plan 45 决策）：`inputs` = 通用稳定业务文件声明（如模板路径）；任务级文件（具体 plan/实例文件）由 `--instance` 注入——不硬编码 plan 编号到 inputs
 
 ### 判据表达式（确定性 + judge）
 
@@ -128,9 +144,13 @@ description: 开发流程（阶段化可执行）
 5. `help --json` 满足 CLIHelpResponse 契约（cli-contract check 通过）
 6. develop 实例声明落盘（orient/design/implement/test/verify 五步）——阶段即步骤，每步委派 + 判据 + 分支
 7. 测试全绿 + `npm run check -- --strict` 全绿 + 术语表登记 workflow 词条
+8. **`--instance` 注入（plan 45）**：`run --instance <实例文件>` 时，每步 delegate 的 task 含实例文件上下文块；缺省不注入（行为兼容旧版）
+9. **inputs 接线（plan 45）**：step 声明 `inputs: [...]` 时，delegate 的 task 含业务文件内容/路径上下文块；文件缺失 → `ERR_WORKFLOW_INPUTS_MISSING` fail-loud
+10. **能力前提断言（plan 45）**：step.capability 声明不存在 → `ERR_WORKFLOW_CAPABILITY_PREREQ`；`judge: judge:` 判据要求 capability 有 outputContract，缺失 → 同码 fail-loud（不进入委派）
 
 ## 待办/开放问题
 
 - 2026-08-14：workflow 声明文件放哪（`src/workflow/workflows/`？）——design 定
 - 2026-08-14：develop 实例各步骤的 capability 名（orient-coder/design-coder 等是否都建 capability 声明，还是复用 coder）——design 定
 - 2026-08-14：判据表达式语法细节（`file:`/`grep:`/`cmd:`/`judge:` 前缀格式）——design 定
+- 2026-08-14（plan 45）：task 注入粒度（实例/inputs 上下文块拼接 vs 模板变量渲染）——design 定（倾向上下文块拼接——简单、无模板引擎）

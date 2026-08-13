@@ -21,7 +21,8 @@
 - 新增 workflow 实例 → `src/workflow/workflows/{name}.md`（声明文件，不改代码）
 - 新增 CLI 命令 → `src/workflow/commands/{name}.ts` + `registry.ts` 注册（注册表分发，无 if 链）
 - 新增判据类型 → `judge-engine.ts` 的 `StepJudge` 判别联合扩展（types.ts + 求值器同步）
-- 委派统一走 capability 服务（`ctx.capabilities.delegate`——同进程 cordis ctx 装配）——**不 import capability 的 runtime/**，只 import services + types（进程内服务调用）
+- 委派统一走 capability 服务（`ctx.capabilities.delegate`——同进程 cordis ctx 装配）——**不 import capability 的 runtime/**，只 import services + types（进程内服务调用）；**能力断言同样经 `ctx.capabilities.load`（服务方法），不 import runtime/**（plan 45，模块级边界 check 强制——workflow 红线在 check.config.json；capability/runtime 子路径细分 check 拦不了，靠本纪律自觉）
+- 任务实例注入（plan 45）→ `workflow-executor.ts` 的 `buildTaskContext`（--instance + step inputs 上下文块拼接，无模板引擎）；delegate 前断言在 executor 委派循环内（capability 存在 + judge 需 outputContract）
 
 > 接口签名以 types.ts 为单一事实源（本文件只写"往哪挂"，不重复签名）。
 

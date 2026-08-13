@@ -21,6 +21,9 @@
 | 2026-08-14 | develop 实例各步骤 capability = 复用 `coder`（agent-gateway 目前仅 coder 一个 profile，未建 orient-coder 等） | agent-gateway capability 现状 | develop.md |
 | 2026-08-14 | 落盘目录 `.mypi/workflow/{run-ts}/`（result.json + declaration.md） | Workspace 级约定 | executor/commands/run.ts |
 | 2026-08-14 | **委派通道决策被 plan 44 取代**：执行器入口从"workflow CLI 内部调 agent-gateway"改为"同进程 `ctx.capabilities.delegate`"——agent-gateway 迁入 capability/runtime/（用户拍板"把它的功能包装进capability里面"，见 capability spec 决策表） | 用户拍板；进程内服务调用（快、无进程开销），仅改委派通道不整体插件化 | spec 头部标注（被推翻）+ 本 devlog |
+| 2026-08-14 | **任务实例上下文注入（plan 45）**：`--instance` 显式注入实例文件上下文 + step `inputs:` 业务文件声明 + delegate 前能力断言 | 用户 AskUserQuestion 三决策拍板（CLI --instance 显式传参 / step 声明路径列表 / workflow 层 delegate 前断言）；dsh 源码取证（tool-ralph requireFreshProvider + 业务文件以数据形式进入） | spec §核心决策 7-9 + 本 devlog |
+| 2026-08-14 | **能力断言经 `ctx.capabilities.load`（服务方法）而非 import `capability/runtime/capability-loader.ts`** | 模块边界 check 强制（workflow 不 import capability runtime/）；服务层注入点与 executor 既有 getCapabilitiesCtx() 复用；测试注入 loadCapability 替身 | 📖 executor 注释 + 本 devlog |
+| 2026-08-14 | **instance 文件缺失复用 `ERR_WORKFLOW_INPUTS_MISSING`**（非新码） | 与 inputs 缺失同为"任务上下文文件缺失"，fail-loud 不进委派，错误消息含具体路径 | 📖 executor 实现 + 本 devlog |
 
 > **决策标注（2026-08-14）**：决策表第 11/14/21 行中"复用 src/agent-gateway/"、"内部调 agent-gateway"、"agent-gateway 目前仅 coder 一个 profile"——**均被 plan 44 取代**（agent-gateway 废止迁入 capability/runtime/），实际委派 = `ctx.capabilities.delegate`（capability 服务，进程内消费）。
 
@@ -36,6 +39,8 @@
 | 2026-08-14 | **JUDGE_FAILED 错误码空置**：judge-engine 抛裸 Error → CLI catch 落兜底 `ERR_WORKFLOW`（对抗式审查 🟡） | executor 对 `evaluate()` 包 `withCode(JUDGE_FAILED)` | 🔒 测试 |
 | 2026-08-14 | 整体超时测试用立即 resolve 的 async delegate 不触发（微任务 <1ms，Date.now() 精度内） | 测试用 30ms 延迟 delegate 制造真实时延 | 📖 测试注释 |
 | 2026-08-14 | 测试 mkFixtureDir 嵌套路径（`artifacts/out.txt`）writeFileSync 不建父目录 → ENOENT | mkdirSync(dirname, recursive) | 📖 测试夹具 |
+| 2026-08-14 | **CLI 注入点全链路遗漏（plan 45）**：初版只加 `CliOptions.loadCapability`，run handler 没传 `ctx.loadCapability` → 2 个存量 run judge 测试报 CAPABILITY_PREREQ（mock 未抵达 executor） | 注入点必须全链路贯通（Options → Context → handler → 执行器），缺一环测试注入即失效 | 🔒 测试（新增用例覆盖全链路） |
+| 2026-08-14 | **inputs 行内注释剥除（plan 45）**：develop.md 写 `- inputs: [...] # 注释` 使 `endsWith("]")` 判假 → parseInputsList 解析失败 | 与 parseScalar 一致剥 ` #` 行内注释（仅未引号包裹时） | 🔒 测试 |
 
 ## 演进里程碑
 
@@ -44,6 +49,7 @@
 - 2026-08-14：对抗式审查（agent-156）——1 🔴（judge 裁决断链）+ 2 🟡（JUDGE_FAILED 空置 / file 目录恒真）+ 💭；🔴+🟡 委托 coder agent-157 修复，workflow 测试 34 → 38 全绿
 - 2026-08-14：**已知局限登记**——workflow 声明不支持变量 `{slug}` → develop.md orient 判据硬编码 `workflow-orchestration.md`（当前真实产物路径），slug 化留待后续
 - 2026-08-14（plan 44）：**委派通道改造**——executor/judge-engine 从 spawn agent-gateway CLI 改为同进程 cordis ctx 装配 + `ctx.capabilities.delegate`（agent-gateway 迁入 capability/runtime/）；CLI 层 gatewayBin 选项移除，delegate 注入 seam 保留；38 测试全绿（agent-158 实现 + agent-159 审查确认）
+- 2026-08-14（plan 45）：**任务实例上下文注入**——`--instance` 注入 + step `inputs:` 业务文件声明 + delegate 前能力断言（CAPABILITY_PREREQ/INPUTS_MISSING 新错误码）；38 → 51 测试全绿（agent-162 实现）；develop.md design 步声明稳定模板路径，任务级文件由 --instance 注入（inputs=通用声明、instance=任务上下文分工）
 
 ## 未决与 TODO
 

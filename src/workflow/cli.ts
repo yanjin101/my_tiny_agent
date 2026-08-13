@@ -73,6 +73,7 @@ export async function dispatchCommand(
       workflowDir: options.workflowDir ?? DEFAULT_WORKFLOWS_DIR,
       stateDir: options.stateDir ?? join(process.cwd(), ".mypi", "workflow"),
       delegate: options.delegate,
+      loadCapability: options.loadCapability,
       log,
     };
     const result = await entry.handler(ctx);

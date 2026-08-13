@@ -21,7 +21,7 @@
 
 | 端点 | 形态 | 参数 | 说明 |
 |------|------|------|------|
-| `workflow run` | CLI 子命令 | `--file`（必填，声明路径）/ `--step`（可选，起始步骤）/ `--timeout-ms`（可选） | 执行 workflow；输出 `{status:"ok",data:{ok,meta,steps,stopReason}}` 或 `{status:"error",code,message}` |
+| `workflow run` | CLI 子命令 | `--file`（必填，声明路径）/ `--instance`（可选，任务实例文件路径——plan 45）/ `--step`（可选，起始步骤）/ `--timeout-ms`（可选） | 执行 workflow；`--instance` 时每步委派 task 注入实例文件上下文；输出 `{status:"ok",data:{ok,meta,steps,stopReason}}` 或 `{status:"error",code,message}` |
 | `workflow list` | CLI 子命令 | 无 | 列出 workflows/ 声明的 workflow（name/description/步骤数） |
 | `workflow help` | CLI 子命令 | `--json` | CLIHelpResponse 契约（version/cli/description/commands+params） |
 
@@ -32,9 +32,15 @@
 workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 
 - **meta**（frontmatter）：`name` / `description` —— 身份/展示，只 shape 校验永不求值（dsh 原则）
-- **body**（步骤列表）：`## step: {id}` 块 —— `capability`（委派 capability 服务的 capability 名）/ `task`（任务书）/ `judge`（判据：file/grep/cmd 确定性 或 judge 委派验证）/ `pass → next|done` / `fail → retry(N)|abort`
+- **body**（步骤列表）：`## step: {id}` 块 —— `capability`（委派 capability 服务的 capability 名）/ `task`（任务书）/ `inputs`（可选，本步要读的业务文件路径列表——plan 45）/ `judge`（判据：file/grep/cmd 确定性 或 judge 委派验证）/ `pass → next|done` / `fail → retry(N)|abort`
 
 新增 workflow = 新增 .md 文件，不改代码。
+
+### 任务实例上下文注入（plan 45）
+
+- **`--instance <实例文件路径>`**（run 参数，可选）：执行器读实例文件（如 `instance_workflow/develop/{slug}.md`），把任务关键信息（路径 + 内容）注入每步委派 task（上下文块拼接）——子 agent 拿到"具体是哪个 plan/模块"的确定性上下文；不传则行为与旧版一致
+- **`inputs:`**（step 字段，可选）：业务文件路径列表（相对 cwd）——执行器读这些文件把内容/路径注入该步 task；文件缺失 → `ERR_WORKFLOW_INPUTS_MISSING` fail-loud（声明即契约，不静默跳过）
+- **delegate 前能力断言**：每步委派前校验 capability 声明存在；`judge: judge:` 判据要求该 capability 有 `outputContract`——不满足 → `ERR_WORKFLOW_CAPABILITY_PREREQ` fail-loud（不进委派，对齐 dsh tool-ralph requireFreshProvider）
 
 ## 判据表达式（确定性 + judge）
 
@@ -52,7 +58,9 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 ```text
 主 agent
   └─ bash 后台拉起 → workflow CLI（bin.js → main.ts → cli.ts → registry.ts）
-      ├─ run    → workflow-loader（读 workflows/*.md）→ workflow-executor
+      ├─ run    → workflow-loader（读 workflows/*.md：meta + 步骤 + inputs）→ workflow-executor
+      │           ├─ 前置 → delegate 前能力断言（capability 存在 + judge 契约——plan 45）
+      │           ├─ 注入 → task 上下文块（--instance 实例文件 + step inputs 内容——plan 45）
       │           ├─ 委派 → capability 服务（ctx.capabilities.delegate）→ runtime/KimiProvider → 子 agent 执行
       │           ├─ 判据 → judge-engine（file/grep/cmd 本地求值 或 judge 委派 capability 服务）
       │           └─ 路由 → pass→next / fail→retry/abort → 落盘 .mypi/workflow/ → 结论 JSON

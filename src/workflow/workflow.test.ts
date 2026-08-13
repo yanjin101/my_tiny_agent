@@ -20,10 +20,11 @@ import { dirname, join } from "node:path";
 
 import { loadWorkflow, listWorkflows, parseWorkflow, DEFAULT_WORKFLOWS_DIR } from "./workflow-loader.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
-import { executeWorkflow } from "./workflow-executor.ts";
+import { buildTaskContext, executeWorkflow } from "./workflow-executor.ts";
 import type { DelegationResult, DelegateFn } from "./workflow-executor.ts";
 import { runCli } from "./cli.ts";
 import { WORKFLOW_ERROR_CODES, type WorkflowDeclaration } from "./types.ts";
+import type { CapabilityDeclaration } from "../capability/types.ts";
 
 export async function run() {
   let passed = 0;
@@ -152,6 +153,17 @@ description: judged workflow
     ...result,
   });
 
+  /** mock capability 声明（宽松：任意 capability 存在 + outputContract 非空）——测试注入点，替代真实 capability 服务 load（测试独立于 runtime/capabilities/ 目录） */
+  const mockDecl = (name: string): CapabilityDeclaration => ({
+    name,
+    description: `mock ${name}`,
+    body: "mock body",
+    rawFrontmatter: {},
+    outputContract: "mock output contract",
+  });
+  /** mock loadCapability：默认全部存在且契约满足（缺省/契约缺失场景在用例内再覆盖） */
+  const mockLoadCapability = (name: string): CapabilityDeclaration | undefined => mockDecl(name);
+
   // ---------------------------------------------------------------------------
   // 1. 声明解析/装配
   // ---------------------------------------------------------------------------
@@ -209,6 +221,70 @@ description: all judge kinds
     assert.deepEqual(d.steps[1]!.judge, { kind: "grep", pattern: "重要", path: "docs/out.md" });
     assert.deepEqual(d.steps[2]!.judge, { kind: "cmd", command: "npm run check" });
     assert.deepEqual(d.steps[3]!.judge, { kind: "judge", capability: "verifier" });
+  });
+
+  test("parseWorkflow：inputs 列表解析（合法列表/空列表/未声明/空项非法/非方括号非法）", () => {
+    const d = parseWorkflow(
+      `---
+name: inputs-demo
+description: inputs forms
+---
+
+## step: a
+- capability: coder
+- task: t
+- inputs: [docs/spec.md, docs/design.md]
+- pass → done / fail → abort
+`,
+      "inputs-demo",
+    );
+    assert.deepEqual(d.steps[0]!.inputs, ["docs/spec.md", "docs/design.md"]);
+    // 空列表 [] 合法（等价未声明，元素全非空）
+    const d2 = parseWorkflow(
+      `---
+name: empty
+description: empty inputs
+---
+
+## step: a
+- capability: coder
+- task: t
+- inputs: []
+- pass → done / fail → abort
+`,
+      "empty",
+    );
+    assert.equal(d2.steps[0]!.inputs?.length ?? 0, 0, "空列表合法");
+    // 未声明 → 字段不存在
+    assert.equal(parseWorkflow(LINEAR_FIXTURE, "demo").steps[0]!.inputs, undefined, "未声明 inputs 字段不存在");
+    // 空项非法（[a.md, ]）
+    assert.throws(
+      () => parseWorkflow("---\nname: bad\ndescription: bad\n---\n## step: a\n- capability: coder\n- task: t\n- inputs: [a.md, ]\n- pass → done\n", "bad"),
+      /inputs 列表元素必须是非空字符串/,
+    );
+    // 非方括号格式非法
+    assert.throws(
+      () => parseWorkflow("---\nname: bad2\ndescription: bad2\n---\n## step: a\n- capability: coder\n- task: t\n- inputs: a.md\n- pass → done\n", "bad2"),
+      /inputs 格式非法/,
+    );
+  });
+
+  test("parseWorkflow：inputs 带引号元素剥首尾引号（双引号/单引号包裹，路径含空格可显式写引号）", () => {
+    const d = parseWorkflow(
+      `---
+name: quoted-inputs
+description: quoted inputs
+---
+
+## step: a
+- capability: coder
+- task: t
+- inputs: ["docs/a.md", 'b c.md', "d e f.md"]
+- pass → done / fail → abort
+`,
+      "quoted-inputs",
+    );
+    assert.deepEqual(d.steps[0]!.inputs, ["docs/a.md", "b c.md", "d e f.md"], "元素剥首尾引号后路径可带空格");
   });
 
   test("parseWorkflow：fail 分离行 + retry(N) + retries 缺省", () => {
@@ -496,6 +572,7 @@ description: judged by llm
     const r = await executeWorkflow(decl, {
       delegate,
       evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability, // judge=verifier 断言需 mock 声明（真实目录无 verifier）
     });
     assert.equal(r.stopReason, "completed");
     assert.equal(r.steps[0]!.status, "pass");
@@ -526,7 +603,7 @@ description: judge throws
       throw new Error("判据执行异常（grep 读文件失败 no-such-file）: ENOENT");
     };
     await assert.rejects(
-      () => executeWorkflow(decl, { delegate, evaluate: evaluate as unknown as typeof evaluateJudge }),
+      () => executeWorkflow(decl, { delegate, evaluate: evaluate as unknown as typeof evaluateJudge, loadCapability: mockLoadCapability }),
       (e: unknown) => {
         assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.JUDGE_FAILED);
         assert.ok((e as Error).message.includes("步骤 a"), "消息带步骤上下文");
@@ -588,6 +665,245 @@ description: loop
   });
 
   // ---------------------------------------------------------------------------
+  // 3.5 plan 45：任务上下文注入（--instance/inputs）+ 能力前提断言（CAPABILITY_PREREQ）
+  // ---------------------------------------------------------------------------
+
+  /** 单步骤无 judge 声明（plan 45 注入测试用） */
+  const SINGLE_FIXTURE = `---
+name: single
+description: single step
+---
+
+# workflow: single
+
+## step: a
+
+- capability: coder
+- task: 单步任务
+- pass → done / fail → abort
+`;
+
+  test("buildTaskContext：无 instance/inputs → 原样返回（回归）", () => {
+    assert.equal(buildTaskContext("任务", { cwd: "." }), "任务");
+  });
+
+  test("buildTaskContext：instance + inputs 文件内容注入为上下文块（路径 + 内容，task 前缀保留）", () => {
+    const dir = mkFixtureDir({ "instance.md": "## 实例\n- plan: 45", "docs/a.md": "A 内容" });
+    const ctx = buildTaskContext("任务", { instance: "instance.md", inputs: ["docs/a.md"], cwd: dir });
+    assert.ok(ctx.startsWith("任务\n\n---\n\n"), "task 前缀保留");
+    assert.ok(ctx.includes("【任务实例上下文（--instance）】"), "实例块标记");
+    assert.ok(ctx.includes("实例文件路径: instance.md"), "实例路径可见");
+    assert.ok(ctx.includes("## 实例"), "实例内容注入");
+    assert.ok(ctx.includes("【步骤业务文件（inputs）】"), "inputs 块标记");
+    assert.ok(ctx.includes("路径: docs/a.md"), "inputs 路径可见");
+    assert.ok(ctx.includes("A 内容"), "inputs 内容注入");
+  });
+
+  test("buildTaskContext：instance/inputs 文件缺失 → throw ERR_WORKFLOW_INPUTS_MISSING", () => {
+    const dir = mkFixtureDir({});
+    assert.throws(() => buildTaskContext("任务", { instance: "missing.md", cwd: dir }), (e: unknown) => {
+      assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INPUTS_MISSING);
+      return true;
+    });
+    assert.throws(() => buildTaskContext("任务", { inputs: ["nope/a.md"], cwd: dir }), (e: unknown) => {
+      assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INPUTS_MISSING);
+      return true;
+    });
+  });
+
+  test("executeWorkflow --instance：delegate 收到的 task 含实例文件上下文块（所有步骤共享）", async () => {
+    const decl = parseWorkflow(SINGLE_FIXTURE, "single");
+    const dir = mkFixtureDir({ "instance.md": "关键决策: 三决策拍板" });
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, instance: "instance.md", loadCapability: mockLoadCapability });
+    assert.equal(r.stopReason, "completed");
+    const task = calls[0]!.task;
+    assert.ok(task.startsWith("单步任务"), "task 前缀保留");
+    assert.ok(task.includes("【任务实例上下文（--instance）】"), "task 含实例块标记");
+    assert.ok(task.includes("关键决策: 三决策拍板"), "task 含实例内容");
+  });
+
+  test("executeWorkflow inputs：delegate 收到的 task 含业务文件内容/路径上下文块", async () => {
+    const decl = parseWorkflow(
+      `---
+name: inputs-run
+description: inputs run
+---
+
+## step: a
+- capability: coder
+- task: 读业务文件任务
+- inputs: [docs/spec.md, docs/design.md]
+- pass → done / fail → abort
+`,
+      "inputs-run",
+    );
+    const dir = mkFixtureDir({ "docs/spec.md": "spec 结论", "docs/design.md": "design 终态" });
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, loadCapability: mockLoadCapability });
+    assert.equal(r.stopReason, "completed");
+    const task = calls[0]!.task;
+    assert.ok(task.includes("【步骤业务文件（inputs）】路径: docs/spec.md"), "spec 块路径");
+    assert.ok(task.includes("spec 结论"), "spec 内容注入");
+    assert.ok(task.includes("路径: docs/design.md"), "design 块路径");
+    assert.ok(task.includes("design 终态"), "design 内容注入");
+  });
+
+  test("executeWorkflow inputs 缺失 → throw ERR_WORKFLOW_INPUTS_MISSING（不进委派）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: inputs-missing
+description: inputs missing
+---
+
+## step: a
+- capability: coder
+- task: t
+- inputs: [docs/ghost.md]
+- pass → done / fail → abort
+`,
+      "inputs-missing",
+    );
+    const dir = mkFixtureDir({});
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, cwd: dir, loadCapability: mockLoadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INPUTS_MISSING);
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "inputs 缺失 fail-loud，不进委派");
+  });
+
+  test("executeWorkflow --instance 缺失 → throw ERR_WORKFLOW_INPUTS_MISSING（不进委派）", async () => {
+    const decl = parseWorkflow(SINGLE_FIXTURE, "single");
+    const dir = mkFixtureDir({});
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, cwd: dir, instance: "ghost-instance.md", loadCapability: mockLoadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INPUTS_MISSING);
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "实例文件缺失 fail-loud，不进委派");
+  });
+
+  test("executeWorkflow capability 声明不存在 → throw ERR_WORKFLOW_CAPABILITY_PREREQ（不进委派）", async () => {
+    const decl = parseWorkflow(SINGLE_FIXTURE, "single");
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, loadCapability: () => undefined }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ);
+        assert.ok((e as Error).message.includes("coder"), "消息含 capability 名");
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "断言失败不进委派");
+  });
+
+  test("executeWorkflow judge 判据 capability 缺 outputContract → throw ERR_WORKFLOW_CAPABILITY_PREREQ（不进委派）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: judge-contract
+description: judge contract missing
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      "judge-contract",
+    );
+    // coder 存在；verifier 存在但缺 outputContract → 断言失败（裁决 JSON 契约缺失）
+    const loadCapability = (name: string): CapabilityDeclaration | undefined =>
+      name === "coder" ? mockDecl("coder") : { ...mockDecl(name), outputContract: undefined };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, loadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ);
+        assert.ok((e as Error).message.includes("outputContract"), "消息指明契约缺失");
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "断言失败不进委派");
+  });
+
+  test("executeWorkflow 非 judge 判据（file/grep/cmd）不要求 outputContract → 正常委派（不抛 CAPABILITY_PREREQ）", async () => {
+    // mockLoadCapability 恒给 outputContract，未覆盖的正向路径：主委派 capability 存在但无 outputContract，
+    // 判据为 file/grep/cmd（非 judge）→ 断言只要求 capability 声明存在，不要求裁决契约 → 正常委派
+    const loadCapability = (name: string): CapabilityDeclaration | undefined => ({ ...mockDecl(name), outputContract: undefined });
+    const cases: Array<{ judgeLine: string; files: Record<string, string> }> = [
+      { judgeLine: "file: artifacts/out.txt", files: { "artifacts/out.txt": "done" } },
+      { judgeLine: 'grep: "核心" doc.md', files: { "doc.md": "核心结论" } },
+      { judgeLine: 'cmd: node -e "process.exit(0)"', files: {} },
+    ];
+    for (const c of cases) {
+      const decl = parseWorkflow(
+        `---
+name: no-contract
+description: no outputContract
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: ${c.judgeLine}
+- pass → done / fail → abort
+`,
+        "no-contract",
+      );
+      const dir = mkFixtureDir(c.files);
+      const { delegate, calls } = makeDelegate([{ ok: true }]);
+      const r = await executeWorkflow(decl, { delegate, cwd: dir, loadCapability });
+      assert.equal(r.stopReason, "completed", `判据 ${c.judgeLine} 正常委派（不抛 CAPABILITY_PREREQ）`);
+      assert.equal(r.steps[0]!.status, "pass");
+      assert.equal(calls.length, 1, "正常委派一次");
+    }
+  });
+
+  test("executeWorkflow judge 判据 capability 声明不存在 → throw ERR_WORKFLOW_CAPABILITY_PREREQ", async () => {
+    const decl = parseWorkflow(
+      `---
+name: judge-ghost
+description: judge capability ghost
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      "judge-ghost",
+    );
+    const loadCapability = (name: string): CapabilityDeclaration | undefined =>
+      name === "coder" ? mockDecl("coder") : undefined; // verifier 不存在
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, loadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ);
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "断言失败不进委派");
+  });
+
+  test("executeWorkflow 不传 instance/inputs → task 原样（回归）", async () => {
+    const decl = parseWorkflow(SINGLE_FIXTURE, "single");
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, loadCapability: mockLoadCapability });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(calls[0]!.task, "单步任务", "无 instance/inputs 时 task 不追加上下文块（行为与旧版一致）");
+  });
+
+  // ---------------------------------------------------------------------------
   // 4. CLI 契约
   // ---------------------------------------------------------------------------
 
@@ -595,6 +911,7 @@ description: loop
     workflowDir: mkFixtureDir({ "demo.md": LINEAR_FIXTURE, "jump.md": JUMP_FIXTURE }),
     projectRoot: "D:/proj",
     log: () => {},
+    loadCapability: mockLoadCapability, // plan 45：断言用 mock 声明（测试独立于真实 capability 目录）
     ...over,
   });
 
@@ -616,7 +933,10 @@ description: loop
     assert.deepEqual(d.commands.map((c) => c.name), ["help", "run", "list"]);
     const runCmd = d.commands.find((c) => c.name === "run")!;
     const props = Object.keys(runCmd.params.properties);
-    assert.ok(props.includes("file") && props.includes("step") && props.includes("timeout-ms"));
+    assert.ok(
+      props.includes("file") && props.includes("step") && props.includes("timeout-ms") && props.includes("instance"),
+      `params 含 file/step/timeout-ms/instance: ${props}`,
+    );
     assert.ok(!props.some((p) => p.startsWith("--")), "params 键无 -- 前缀");
     assert.deepEqual(runCmd.params.required, ["file"]);
   });
@@ -653,6 +973,23 @@ description: loop
     const saved = JSON.parse(readFileSync(join(d.data.runDir, "result.json"), "utf-8")) as { stopReason: string; ok: boolean };
     assert.equal(saved.ok, true);
     assert.equal(saved.stopReason, "completed");
+  });
+
+  test("run --instance：实例文件内容注入每步 delegate 收到的 task（CLI 层冒烟）", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "workflow-state-"));
+    const instanceDir = mkFixtureDir({ "instance.md": "实例关键信息: plan 45" });
+    const calls: Array<{ capability: string; task: string }> = [];
+    const delegate: DelegateFn = async (capability, task) => {
+      calls.push({ capability, task });
+      return { ok: true, output: "fake ok", sessionDir: "D:/s", exitCode: 0, elapsedMs: 1 };
+    };
+    const r = await runCli(["run", "--file", "demo", "--instance", join(instanceDir, "instance.md")], makeCliOptions({ delegate, stateDir }));
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls.length, 2, "a/b 两步各委派一次");
+    for (const c of calls) {
+      assert.ok(c.task.includes("【任务实例上下文（--instance）】"), `步骤 task 含实例上下文块: ${c.capability}`);
+      assert.ok(c.task.includes("实例关键信息: plan 45"), "实例内容注入");
+    }
   });
 
   test("run judge 判据：子 agent 裁决不达标但退出 0 → judge 判 fail → abort", async () => {

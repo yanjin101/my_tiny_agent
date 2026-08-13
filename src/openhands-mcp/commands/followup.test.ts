@@ -1,5 +1,5 @@
 // =============================================================================
-// 测试：steer 监督命令（steer_start/steer_status——openhands-mcp 内部托管 steer mcp）
+// 测试：followup 委派命令（followup_start/followup_status——openhands-mcp 内部托管 followup mcp）
 // 从 src/openhands-tools/steer-mcp/steer-mcp.test.ts 迁移（plan 27）：
 // 方式改为经 runCli → runCommand → makeClient（mock clientFactory 注入带 sessionOps 的 client）
 // 覆盖：help 契约注册 / start spawn·复用·校验·错误码 / status 状态映射·传输错误
@@ -83,28 +83,28 @@ export async function run() {
     tests.push({ name, fn });
   };
 
-  console.log("\n📦 openhands-mcp steer 命令（内部托管 steer mcp）");
+  console.log("\n📦 openhands-mcp followup 命令（内部托管 followup mcp）");
 
-  test("help --json 含 steer_start/steer_status（params 契约：task/task_id 必填）", async () => {
+  test("help --json 含 followup_start/followup_status（params 契约：task/task_id 必填）", async () => {
     const m = makeMockClient();
     const r = await runCli(["help"], m.options);
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as { commands: Array<{ name: string; params: { required?: string[]; properties: Record<string, unknown> } }> };
     const names = d.commands.map((c) => c.name);
-    assert.ok(names.includes("steer_start"), "含 steer_start");
-    assert.ok(names.includes("steer_status"), "含 steer_status");
-    const start = d.commands.find((c) => c.name === "steer_start")!;
-    assert.deepEqual(start.params.required, ["task"], "steer_start 必填 task");
+    assert.ok(names.includes("followup_start"), "含 followup_start");
+    assert.ok(names.includes("followup_status"), "含 followup_status");
+    const start = d.commands.find((c) => c.name === "followup_start")!;
+    assert.deepEqual(start.params.required, ["task"], "followup_start 必填 task");
     assert.ok(!(start.params.properties["session"] === undefined), "session 可选（有 schema 属性）");
     assert.ok(!(start.params.required as string[]).includes("session"), "session 非必填");
-    const status = d.commands.find((c) => c.name === "steer_status")!;
-    assert.deepEqual(status.params.required, ["task_id"], "steer_status 必填 task_id");
+    const status = d.commands.find((c) => c.name === "followup_status")!;
+    assert.deepEqual(status.params.required, ["task_id"], "followup_status 必填 task_id");
     assert.ok(!("timeout" in status.params.properties), "schema 无 timeout（plan 24 去挂起，对齐 {task_id} 契约）");
   });
 
-  test("steer_start：无 session → spawn（newSession + sendMessage）即返 task_id=session_id", async () => {
+  test("followup_start：无 session → spawn（newSession + sendMessage）即返 task_id=session_id", async () => {
     const m = makeMockClient();
-    const r = await runCli(["steer_start", "--task", "子验证：检查 trace 证据"], m.options);
+    const r = await runCli(["followup_start", "--task", "子验证：检查 trace 证据"], m.options);
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as { status: string; data: { task_id: string; session_id: string } };
     assert.equal(d.status, "ok");
@@ -115,9 +115,9 @@ export async function run() {
     assert.ok(m.calls.includes("close"), "命令完成后 close transport（call 级 client）");
   });
 
-  test("steer_start：有 session → 复用（无 newSession），任务书发到指定会话", async () => {
+  test("followup_start：有 session → 复用（无 newSession），任务书发到指定会话", async () => {
     const m = makeMockClient();
-    const r = await runCli(["steer_start", "--task", "任务书B", "--session", "judge-1"], m.options);
+    const r = await runCli(["followup_start", "--task", "任务书B", "--session", "judge-1"], m.options);
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as { data: { task_id: string } };
     assert.equal(d.data.task_id, "judge-1", "复用会话 id 即 task_id");
@@ -125,19 +125,19 @@ export async function run() {
     assert.ok(m.calls.some((c) => c.startsWith("sendMessage:judge-1:")), "任务书发到复用会话");
   });
 
-  test("steer_start：task 缺失/空 → ERR_MISSING_STEER_TASK", async () => {
+  test("followup_start：task 缺失/空 → ERR_MISSING_FOLLOWUP_TASK", async () => {
     const m = makeMockClient();
     for (const args of [[], ["--task", ""], ["--task", "   "]]) {
-      const r = await runCli(["steer_start", ...args], m.options);
+      const r = await runCli(["followup_start", ...args], m.options);
       assert.equal(r.exitCode, 1);
-      assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_STEER_TASK");
+      assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_FOLLOWUP_TASK");
     }
   });
 
-  test("steer_start：newSession 抛错 → ERR_SUBAGENT_BRIDGE_SPAWN", async () => {
+  test("followup_start：newSession 抛错 → ERR_SUBAGENT_BRIDGE_SPAWN", async () => {
     const m = makeMockClient();
     m.mock.newSessionError = new Error("壳不可达");
-    const r = await runCli(["steer_start", "--task", "x"], m.options);
+    const r = await runCli(["followup_start", "--task", "x"], m.options);
     assert.equal(r.exitCode, 1);
     const d = JSON.parse(r.out) as { status: string; code: string; message: string };
     assert.equal(d.status, "error");
@@ -145,20 +145,20 @@ export async function run() {
     assert.ok(d.message.includes("spawn"), "错误信息含 spawn 语义");
   });
 
-  test("steer_start：sendMessage 抛错 → ERR_SUBAGENT_BRIDGE_SEND（复用路径）", async () => {
+  test("followup_start：sendMessage 抛错 → ERR_SUBAGENT_BRIDGE_SEND（复用路径）", async () => {
     const m = makeMockClient();
     m.mock.sendError = new Error("任务书发送失败");
     // 复用路径（session 给）→ 跳过 newSession，sendError 只命中 sendMessage
-    const r = await runCli(["steer_start", "--task", "x", "--session", "judge-1"], m.options);
+    const r = await runCli(["followup_start", "--task", "x", "--session", "judge-1"], m.options);
     assert.equal(r.exitCode, 1);
     assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_SUBAGENT_BRIDGE_SEND");
   });
 
-  test("steer_status：finished → {status:'finished', output}（finalResponse 读最终输出）", async () => {
+  test("followup_status：finished → {status:'finished', output}（finalResponse 读最终输出）", async () => {
     const m = makeMockClient();
     m.mock.status = "finished";
     m.mock.output = "验证结论：trace 证据一致";
-    const r = await runCli(["steer_status", "--task_id", "judge-mock"], m.options);
+    const r = await runCli(["followup_status", "--task_id", "judge-mock"], m.options);
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as { status: string; data: { status: string; output: string; session_id: string } };
     assert.equal(d.status, "ok");
@@ -169,10 +169,10 @@ export async function run() {
     assert.ok(m.calls.some((c) => c === "finalResponse:judge-mock"), "finalResponse 读输出");
   });
 
-  test("steer_status：running（未完成）→ {status:'running'} 无 output", async () => {
+  test("followup_status：running（未完成）→ {status:'running'} 无 output", async () => {
     const m = makeMockClient();
     m.mock.status = "running";
-    const r = await runCli(["steer_status", "--task_id", "judge-mock"], m.options);
+    const r = await runCli(["followup_status", "--task_id", "judge-mock"], m.options);
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as { data: { status: string; session_id: string } };
     assert.equal(d.data.status, "running");
@@ -180,38 +180,38 @@ export async function run() {
     assert.ok(!("output" in d.data), "running 无 output");
   });
 
-  test("steer_status：终态非 finished（error）→ {status:'error'}", async () => {
+  test("followup_status：终态非 finished（error）→ {status:'error'}", async () => {
     const m = makeMockClient();
     m.mock.status = "error";
-    const r = await runCli(["steer_status", "--task_id", "judge-mock"], m.options);
+    const r = await runCli(["followup_status", "--task_id", "judge-mock"], m.options);
     assert.equal(r.exitCode, 0);
     const d = JSON.parse(r.out) as { data: { status: string; session_id: string } };
     assert.equal(d.data.status, "error");
     assert.equal(d.data.session_id, "judge-mock");
   });
 
-  test("steer_status：status 抛错 → ERR_SUBAGENT_BRIDGE_TRANSPORT", async () => {
+  test("followup_status：status 抛错 → ERR_SUBAGENT_BRIDGE_TRANSPORT", async () => {
     const m = makeMockClient();
     m.mock.statusError = new Error("壳查询失败");
-    const r = await runCli(["steer_status", "--task_id", "judge-mock"], m.options);
+    const r = await runCli(["followup_status", "--task_id", "judge-mock"], m.options);
     assert.equal(r.exitCode, 1);
     const d = JSON.parse(r.out) as { code: string; message: string };
     assert.equal(d.code, "ERR_SUBAGENT_BRIDGE_TRANSPORT");
     assert.ok(d.message.includes("状态查询失败"), "传输包装语义保留");
   });
 
-  test("steer_status：task_id 缺失/空 → ERR_MISSING_STEER_TASK_ID", async () => {
+  test("followup_status：task_id 缺失/空 → ERR_MISSING_FOLLOWUP_TASK_ID", async () => {
     const m = makeMockClient();
     for (const args of [[], ["--task_id", ""]]) {
-      const r = await runCli(["steer_status", ...args], m.options);
+      const r = await runCli(["followup_status", ...args], m.options);
       assert.equal(r.exitCode, 1);
-      assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_STEER_TASK_ID");
+      assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_MISSING_FOLLOWUP_TASK_ID");
     }
   });
 
-  test("steer_start 非法 JSON --json → ERR_OPENHANDS_MCP_INVALID_PARAMS（parseArgs 兜底）", async () => {
+  test("followup_start 非法 JSON --json → ERR_OPENHANDS_MCP_INVALID_PARAMS（parseArgs 兜底）", async () => {
     const m = makeMockClient();
-    const r = await runCli(["steer_start", "--json", "{bad"], m.options);
+    const r = await runCli(["followup_start", "--json", "{bad"], m.options);
     assert.equal(r.exitCode, 1);
     assert.equal((JSON.parse(r.out) as { code: string }).code, "ERR_OPENHANDS_MCP_INVALID_PARAMS");
   });
@@ -227,8 +227,8 @@ export async function run() {
     }
   }
 
-  console.log(`  steer 命令: ${passed} passed, ${failed} failed`);
-  if (failed > 0) throw new Error(`steer 命令: ${failed} failed`);
+  console.log(`  followup 命令: ${passed} passed, ${failed} failed`);
+  if (failed > 0) throw new Error(`followup 命令: ${failed} failed`);
 }
 
 // 主模块执行（run-all.ts --only steer 时直接跑）

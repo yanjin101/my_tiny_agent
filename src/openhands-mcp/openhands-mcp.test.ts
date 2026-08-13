@@ -152,8 +152,8 @@ export async function run() {
     assert.ok(d.description.length > 0);
     assert.equal(d.base_dir, "D:/proj");
     const names = d.commands.map((c) => c.name);
-    const expected = ["help", "run", "resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "navigate", "goal", "list", "result", "cleanup", "judge", "steer_start", "steer_status"];
-    assert.equal(names.length, 18, "命令表 18 项（含 help + judge + steer 内部托管）");
+    const expected = ["help", "run", "resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "navigate", "goal", "list", "result", "cleanup", "judge", "followup_start", "followup_status"];
+    assert.equal(names.length, 18, "命令表 18 项（含 help + judge + followup 内部托管）");
     for (const n of expected) assert.ok(names.includes(n), `含 ${n}`);
     // params properties 键无 -- 前缀（对齐 cli-harness scanner 契约）
     const runCmd = d.commands.find((c) => c.name === "run")!;

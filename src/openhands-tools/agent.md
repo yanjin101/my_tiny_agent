@@ -53,4 +53,4 @@
 - README: `src/openhands-tools/README.md`（外部认知——工具描述/API）
 - computer-use 封装: `src/openhands-tools/computer-use-user-interact.ts`（goal 注入模板 + 搭屏 workflow + 归一化解析；spec `project_develop_docs/specs/computer-use/computer-use-user-interact.md` + design `project_develop_docs/designs/computer-use/computer-use-user-interact.md`）
 - 审查专家: `.agents/agents/openhandstools-reviewer.md`（spec 决策表 + 已知坑）
-- 测试: `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts`（steer 测试已随实现移入 `src/openhands-mcp/commands/steer.test.ts`，plan 27）
+- 测试: `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts`（followup 测试已随实现移入 `src/openhands-mcp/commands/followup.test.ts`，plan 27；原 steer 2026-08-13 改名）

@@ -373,7 +373,7 @@ export async function run() {
       assert.equal(defs[0]?.args[defs[0]!.args.indexOf("--port") + 1], "8123", "端口参数 8123");
 
       const mcp = defs.find((d) => d.key === "openhands-mcp");
-      assert.ok(mcp !== undefined, "含 openhands-mcp（控制面 service，plan 27——内部托管 steer mcp）");
+      assert.ok(mcp !== undefined, "含 openhands-mcp（控制面 service，plan 27——内部托管 followup mcp）");
       assert.equal(mcp.port, 8130);
       assert.equal(mcp.command, process.execPath, "node 解释器");
       assert.ok(mcp.args.some((a) => a.includes("openhands-mcp") && a.includes("main.ts")), "openhands-mcp 入口脚本参数");

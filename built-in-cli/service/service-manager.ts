@@ -4,7 +4,7 @@
 //   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
 //   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
 //   - 服务注册表 6+1 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
-//     service，plan 27——内部托管 steer mcp，独立 steer-mcp 8127 已停用移除）/ brain-dashboard
+//     service，plan 27——内部托管 followup mcp，独立 steer-mcp 8127 已停用移除（steer→followup 改名 2026-08-13））/ brain-dashboard
 //     （观测页静态托管，plan 28——node:http 自包含 + 薄转发壳 REST）/ e2e-mcp（主 agent
 //     观测工具面，plan 33——e2e_spawn/observe/intervene/result + http 8126，主 agent 只挂
 //     e2e MCP）/ brain-link（约束 1 落地，plan 34——大脑会话挂 brain-link cu_* 工具面驱动
@@ -133,8 +133,8 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
       },
     },
     {
-      // openhands-mcp 控制面 service（plan 27：service 级 + HTTP JSON API + 内部托管 steer mcp；
-      // 原独立 steer-mcp server 8127 停用移除——steer_start/steer_status 注册进 openhands-mcp 工具面）
+      // openhands-mcp 控制面 service（plan 27：service 级 + HTTP JSON API + 内部托管 followup mcp；
+      // 原独立 steer-mcp server 8127 停用移除——followup_start/followup_status 注册进 openhands-mcp 工具面（steer→followup 改名 2026-08-13））
       key: "openhands-mcp",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
       args: [tsxCli, join(env.projectRoot, "src", "openhands-mcp", "main.ts"), "--http", "--port", String(PORTS.openhandsMcp)],

@@ -3,13 +3,13 @@
 > 创建日期: 2026-08-08 20:20
 > 场景: openhands-client 核心骨架落地后，首个消费方——控制面 CLI（CLI Harness 标准），主 agent（大脑）经命令行操控被管会话
 > 关联 spec: `project_develop_docs/specs/modules/openhands-mcp.md`
-> 更新: 2026-08-10 **v2 service 形态**（用户拍板：service 级 + HTTP JSON API + 内部托管 steer mcp + computer_use = goal 命令封装）——serve 移除后主 agent 会话操控入口回归本模块
+> 更新: 2026-08-10 **v2 service 形态**（用户拍板：service 级 + HTTP JSON API + 内部托管 followup mcp + computer_use = goal 命令封装）——serve 移除后主 agent 会话操控入口回归本模块
 
 ## 目标终态（v2）
 
 `src/openhands-mcp/` 是自包含的控制面模块，**双形态**：
 - **CLI 形态**（v1 保留）：大脑在终端敲 `openhands-mcp <command>`，命令经**注册表**分发到 handler，handler 经门面 `createOpenHandsClient` 执行，统一 JSON 输出
-- **service 形态**（v2 新增，用户拍板）：`--http --port` 长驻 HTTP 服务（service manager 托管 8130），暴露 **HTTP JSON API**（`POST /api/command {name,args}` → `{status,data}`）——**包 runCli 逻辑**（args 转 flags/positionals → 注册表 handler → JSON 输出，与 CLI 同一套 runCli，零逻辑分叉）；**内部托管 steer mcp**（steer_start/steer_status 注册进工具面，独立 8127 停用）；**computer_use 工具（主 agent 工具面）= goal 命令封装**（后端 openhands-mcp，不用保留 computer_use 名字）
+- **service 形态**（v2 新增，用户拍板）：`--http --port` 长驻 HTTP 服务（service manager 托管 8130），暴露 **HTTP JSON API**（`POST /api/command {name,args}` → `{status,data}`）——**包 runCli 逻辑**（args 转 flags/positionals → 注册表 handler → JSON 输出，与 CLI 同一套 runCli，零逻辑分叉）；**内部托管 followup mcp**（followup_start/followup_status 注册进工具面，独立 8127 停用）；**computer_use 工具（主 agent 工具面）= goal 命令封装**（后端 openhands-mcp，不用保留 computer_use 名字）
 
 ## v2 service 架构
 
@@ -19,11 +19,11 @@
 │ 工具（主 agent）│                            │  http-server.ts（长驻 HTTP）                   │
 └──────────────┘                              │    │ POST /api/command {name,args}           │
 ┌──────────────┐                              │    ▼                                        │
-│ 大脑          │ ── steer_start/status ─────► │  runCli 逻辑复用（args→flags→registry→JSON）  │
-│（被管会话）    │    （内部托管 steer）          │    │                                        │
+│ 大脑          │ ── followup_start/status ─────► │  runCli 逻辑复用（args→flags→registry→JSON）  │
+│（被管会话）    │    （内部托管 followup）          │    │                                        │
 └──────────────┘                              │    ▼                                        │
 │                                            │  registry.ts（命令注册表：lifecycle/judgment/  │
-│                                            │    goal/judge/steer）                         │
+│                                            │    goal/judge/followup）                         │
 │                                            │    │                                        │
 │                                            │    ▼                                        │
 │                                            │  makeClient(stateDir)                        │
@@ -44,10 +44,10 @@
 ```mermaid
 graph TD
     CU[computer_use 工具 主agent] -->|POST /api/command goal| HS[http-server]
-    BR[大脑 被管会话] -->|steer_start/steer_status| HS
+    BR[大脑 被管会话] -->|followup_start/followup_status| HS
     HS -->|args→flags| RC[runCli 复用]
     RC --> REG[registry 注册表]
-    REG --> H[handler: lifecycle/judgment/goal/judge/steer]
+    REG --> H[handler: lifecycle/judgment/goal/judge/followup]
     H --> MC[makeClient]
     MC -->|OPENHANDS_BASE_URL| T1[OpenHandsTransport App级]
     MC -->|默认| T2[InMemoryTransport]
@@ -190,12 +190,12 @@ export interface HttpApiServer { port: number; close(): Promise<void>; }
 
 **关键决策：runCli 复用**——抽 `runCommand(name, flags, positionals, options)` 纯函数（返回 `{status, data?} | {status, code, message}`），CLI 入口（bin.js）与 HTTP 入口（/api/command）都调它，**零逻辑分叉**。help 是 CLI 专属（help --json 顶层契约），HTTP 不暴露 help。
 
-### steer 内部托管
+### followup 内部托管（原 steer，2026-08-13 改名）
 
-- **steer 命令**（`commands/steer.ts` 新增，复用 openhands-tools/steer-mcp 的 steer_start/steer_status 实现逻辑——sessionOps 直连 + 任务书注入 + 状态查询）注册进 registry：`steer_start {task, session?}` / `steer_status {task_id}`
-- service 模式：`POST /api/command {name:"steer_start"|"steer_status", args}` 即大脑纠偏入口（术语表：openhands-mcp 托管 steer mcp）
-- 独立 `src/openhands-tools/steer-mcp/` server（http 8127）**停用移除**：service-manager 删 key，PORTS.steerMcp 删除，ORPHAN_PATTERNS 调整；steer-mcp 测试迁移到 openhands-mcp（steer 命令测试）
-- CLI 形态：`openhands-mcp steer_start --task "..." --session "..."` 也可用（主 agent 手动监督）
+- **followup 命令**（`commands/followup.ts` 新增，复用原 openhands-tools/steer-mcp 的委派实现逻辑（2026-08-13 改名）——sessionOps 直连 + 任务书注入 + 状态查询）注册进 registry：`followup_start {task, session?}` / `followup_status {task_id}`
+- service 模式：`POST /api/command {name:"followup_start"|"followup_status", args}` 即大脑纠偏入口（术语表：openhands-mcp 托管 followup mcp）
+- 独立 `src/openhands-tools/steer-mcp/` server（http 8127）**停用移除**：service-manager 删 key，PORTS.steerMcp 删除，ORPHAN_PATTERNS 调整；steer-mcp 测试迁移到 openhands-mcp（现 followup 命令测试）
+- CLI 形态：`openhands-mcp followup_start --task "..." --session "..."` 也可用（主 agent 手动监督）
 
 ### computer_use 工具改造（主 agent 工具面 = goal 封装）
 
@@ -230,7 +230,7 @@ sequenceDiagram
 | 模块职责 | 不属于本模块的 |
 |---------|---------------|
 | CLI 命令面（v1）+ HTTP JSON API（v2 service） | 命令执行逻辑（openhands-client 状态机/读写模型） |
-| 内部托管 steer（steer_start/steer_status） | steer 业务语义（监督者会话行为——supervisor.agent.md 角色定义） |
+| 内部托管 followup（followup_start/followup_status） | followup 委派语义（委派会话行为——supervisor.agent.md 角色定义） |
 | computer_use 工具改造为 goal 封装（OPENHANDS_MCP_URL） | 大脑侧工具面（cu_*/e2e_* 仍属 openhands-tools） |
 | service 注册（service-manager PORTS.openhandsMcp=8130） | agent-server 托管（壳，外部引用） |
 
@@ -238,5 +238,5 @@ sequenceDiagram
 
 - **runCli 复用零分叉**：HTTP 不重复实现命令逻辑——抽 runCommand 纯函数，CLI/HTTP 共享
 - **service 是 CLI 的超集形态**：同一注册表、同一 handler、同一 client 生命周期（call 级）；service 只是把命令面变成 HTTP JSON 契约
-- **steer 从 openhands-tools 移入 openhands-mcp**：术语表"openhands-mcp 托管 steer mcp"；openhands-tools 不再持有 steer server（独立 8127 移除）
+- **followup 从 openhands-tools 移入 openhands-mcp**（原 steer，2026-08-13 改名）：术语表"openhands-mcp 托管 followup mcp"；openhands-tools 不再持有 followup server（原独立 steer server 8127 移除）
 - **computer_use 不背 serve 债**：旧动作（events/OPENHANDS_SERVE_URL）删除，不留死代码；goal 语义 + OPENHANDS_MCP_URL

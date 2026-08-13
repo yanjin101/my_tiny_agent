@@ -39,7 +39,7 @@
         "test"
       ],
       "requireAgentMd": true,
- "requireDevlog": true,
+      "requireDevlog": true,
       "requireSpec": true,
       "specDir": "project_develop_docs/specs/modules",
       "requireUserDecision": true
@@ -444,6 +444,18 @@
     "module-structure/MODULE_SPEC_MISSING/helpers": "存量模块无独立 spec（通用工具函数集合），2026-08-10 模块名规则上线登记",
     "module-structure/MODULE_SPEC_MISSING/memory": "存量模块无独立 spec（AgentStore/EngramStore），2026-08-10 模块名规则上线登记",
     "module-structure/MODULE_SPEC_MISSING/tools": "存量模块无独立 spec（ToolRegistry 归 tool-system-v2.md 覆盖），2026-08-10 模块名规则上线登记",
-    "module-structure/MODULE_SPEC_MISSING/tui": "存量模块无独立 spec（纯展示层 AppTUI），2026-08-10 模块名规则上线登记"
+    "module-structure/MODULE_SPEC_MISSING/tui": "存量模块无独立 spec（纯展示层 AppTUI），2026-08-10 模块名规则上线登记",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/designs/computer-use/README.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/designs/computer-use/brain-dashboard.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/designs/computer-use/computer-use-user-interact.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/designs/computer-use/e2e-supervision.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/designs/computer-use/openhands-shell.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/designs/computer-use/session-reuse.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/specs/computer-use/architecture.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/specs/computer-use/brain-dashboard.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/specs/computer-use/computer-use-user-interact.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/specs/computer-use/e2e-supervision.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/specs/computer-use/screen-mcp.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）",
+    "term-consistency/TERM_VIOLATION/统一 agent runtime 抽象层（agent-server）/project_develop_docs/specs/computer-use/session-reuse.md": "存量文档历史引用（壳→统一 agent runtime 抽象层迁移中，2026-08-13 用户拍板禁用壳——新文档/新代码禁用，存量清理另立 plan）"
   }
 }

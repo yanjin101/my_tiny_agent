@@ -32,7 +32,7 @@
 workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 
 - **meta**（frontmatter）：`name` / `description` —— 身份/展示，只 shape 校验永不求值（dsh 原则）
-- **body**（步骤列表）：`## step: {id}` 块 —— `capability`（委派 capability 服务的 capability 名）/ `task`（任务书）/ `inputs`（可选，本步要读的业务文件路径列表——plan 45）/ `judge`（判据：file/grep/cmd 确定性 或 judge 委派验证）/ `pass → next|done` / `fail → retry(N)|abort`
+- **body**（步骤列表）：`## step: {id}` 块 —— `type`（可选，`self|delegate`——plan 48）/ `capability`（委派 capability 服务的 capability 名）/ `task`（任务书）/ `inputs`（可选，本步要读的业务文件路径列表——plan 45）/ `judge`（判据：file/grep/cmd 确定性 或 judge 委派验证）/ `pass → next|done` / `fail → retry(N)|abort`
 
 新增 workflow = 新增 .md 文件，不改代码。
 
@@ -40,7 +40,15 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 
 - **`--instance <实例文件路径>`**（run 参数，可选）：执行器读实例文件（如 `instance_workflow/develop/{slug}.md`），把任务关键信息（路径 + 内容）注入每步委派 task（上下文块拼接）——子 agent 拿到"具体是哪个 plan/模块"的确定性上下文；不传则行为与旧版一致
 - **`inputs:`**（step 字段，可选）：业务文件路径列表（相对 cwd）——执行器读这些文件把内容/路径注入该步 task；文件缺失 → `ERR_WORKFLOW_INPUTS_MISSING` fail-loud（声明即契约，不静默跳过）
-- **delegate 前能力断言**：每步委派前校验 capability 声明存在；`judge: judge:` 判据要求该 capability 有 `outputContract`——不满足 → `ERR_WORKFLOW_CAPABILITY_PREREQ` fail-loud（不进委派，对齐 dsh tool-ralph requireFreshProvider）
+- **判据能力断言（plan 45 + 48）**：委派前校验 capability 声明存在；`judge: judge:` 判据要求该 capability 有 `outputContract`——不满足 → `ERR_WORKFLOW_CAPABILITY_PREREQ` fail-loud（委派步骤进委派前断言，self 步骤进判据前断言——共用 assertJudgePrereq，对齐 dsh tool-ralph requireFreshProvider）
+
+### step 类型（plan 48——判据门禁混合型）
+
+- **`- type: self`** = 主 agent 步骤（**纯门禁**）：完全跳过委派，只跑 `judge` 判据（file/grep/cmd/judge 全支持）——判据不绿 → fail/abort 不前进。**capability 不能出现**，**judge 必填**（shape 校验强制）。场景：主 agent 职责的阶段（orient/design/test/verify——spec 要用户拍板，不是 coder 能干的）
+- **`- type: delegate`**（或缺省）= 委派步骤：委派 capability + 判据（现状行为）。capability 必填
+- **`- judge-timeout-ms: <毫秒>`**（step 字段，可选）：cmd 判据统一超时（仅对 cmd 判据生效；优先级 步骤级 > 判据级 > 缺省 60s）——`npm test`/`npm run verify` 等长命令须配置（如 300000），否则 60s 截断
+- **缺省 = delegate**：无 type 字段的存量声明行为不变（向后兼容）
+- **用途**：主 agent 每阶段干完跑 `workflow run --file develop --step <阶段>`——workflow 是阶段推进强制门禁（判据不绿不前进），主 agent 不能跳过/遗忘阶段；develop-workflow skill 降级为知识源（怎么写细则），推进走 workflow
 
 ## 判据表达式（确定性 + judge）
 

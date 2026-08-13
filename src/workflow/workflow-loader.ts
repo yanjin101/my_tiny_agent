@@ -4,14 +4,15 @@
 //   → WorkflowDeclaration（meta 只 shape 校验永不求值；body = 声明式控制流，非自由 JS）
 // frontmatter 解析 = 轻量 YAML 标量子集（仿 capability runtime/capability-loader 风格，独立实现
 //   ——workflow 不 import capability runtime/，只 import services + types，plan 44 模块边界）
-// shape 校验：capability 必填 / task 必填 / pass 必填（fail 与 pass 不能都缺）/ next 引用存在 /
+// shape 校验：type 合法（self/delegate，缺省 = delegate）/ capability（delegate 必填，self 不能出现）/
+//   task 必填 / pass 必填（fail 与 pass 不能都缺）/ self 必须有 judge（纯门禁依赖判据）/ next 引用存在 /
 //   retry 为正整数 / judge 前缀合法 / 步骤 id 唯一
 // =============================================================================
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { StepJudge, WorkflowDeclaration, WorkflowStep } from "./types.ts";
+import type { StepJudge, StepType, WorkflowDeclaration, WorkflowStep } from "./types.ts";
 
 /** 默认 workflow 声明目录（模块内 workflows/） */
 export const DEFAULT_WORKFLOWS_DIR = join(import.meta.dirname, "workflows");
@@ -155,10 +156,12 @@ function parseBranch(segment: string, source: string): { pass?: WorkflowStep["pa
 
 /** 解析一个步骤块（块内全部 `- key: value` 行 + 分支行） */
 function parseStepBlock(id: string, lines: string[], source: string): WorkflowStep {
+  let type: StepType | undefined;
   let capability: string | undefined;
   let task: string | undefined;
   let inputs: string[] | undefined;
   let judge: StepJudge | undefined;
+  let judgeTimeoutMs: number | undefined;
   let pass: WorkflowStep["pass"] | undefined;
   let next: string | undefined;
   let fail: WorkflowStep["fail"] | undefined;
@@ -170,6 +173,15 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
     const content = trimmed.slice(2).trim();
     if (content.length === 0) continue;
 
+    if (content.startsWith("type:")) {
+      // plan 48：步骤类型 self/delegate（缺省 = delegate——向后兼容存量声明）
+      const raw = parseScalar(content.slice("type:".length));
+      if (raw !== "self" && raw !== "delegate") {
+        throw new Error(`${source}: 步骤 ${id} 的 type 非法（${raw}）——只支持 self/delegate（缺省 = delegate）`);
+      }
+      type = raw;
+      continue;
+    }
     if (content.startsWith("capability:")) {
       capability = parseScalar(content.slice("capability:".length));
       continue;
@@ -186,6 +198,16 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
       judge = parseJudge(content.slice("judge:".length), source);
       continue;
     }
+    if (content.startsWith("judge-timeout-ms:")) {
+      // 步骤级 cmd 判据统一超时（毫秒，可选——所有 cmd 判据生效；缺省 judge-engine 60s）
+      const raw = parseScalar(content.slice("judge-timeout-ms:".length));
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        throw new Error(`${source}: 步骤 ${id} 的 judge-timeout-ms 非法（${raw}）——必须为正整数毫秒（如 300000）`);
+      }
+      judgeTimeoutMs = parsed;
+      continue;
+    }
     if (content.includes("pass →") || content.includes("fail →")) {
       // 分支行：单行合写（`pass → next(design) / fail → retry(3)`）或分离行
       for (const segment of content.split(" / ")) {
@@ -200,7 +222,17 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
   }
 
   // shape 校验（fail 与 pass 不能都缺——pass 必填）
-  if (capability === undefined || capability.length === 0) {
+  // plan 48：type 分流校验——self 纯门禁（capability 不能出现 + judge 必填——纯门禁依赖判据）；
+  // delegate（或缺省）委派步骤（capability 必填——向后兼容存量声明）
+  const stepType = type ?? "delegate";
+  if (stepType === "self") {
+    if (capability !== undefined && capability.length > 0) {
+      throw new Error(`${source}: 步骤 ${id} 是 self（纯门禁）不应声明 capability（${capability}）——self 步骤只跑判据不委派`);
+    }
+    if (judge === undefined) {
+      throw new Error(`${source}: 步骤 ${id} 是 self（纯门禁）必须有 judge（- judge: <判据>）——纯门禁依赖判据验证`);
+    }
+  } else if (capability === undefined || capability.length === 0) {
     throw new Error(`${source}: 步骤 ${id} 缺少 capability（- capability: <capability 服务的能力名>）`);
   }
   if (task === undefined || task.length === 0) {
@@ -226,7 +258,7 @@ function parseStepBlock(id: string, lines: string[], source: string): WorkflowSt
     }
   }
 
-  return { id, capability, task, ...(inputs !== undefined ? { inputs } : {}), ...(judge !== undefined ? { judge } : {}), pass, ...(next !== undefined ? { next } : {}), ...(fail !== undefined ? { fail } : {}) };
+  return { id, ...(type !== undefined ? { type } : {}), ...(capability !== undefined ? { capability } : {}), task, ...(inputs !== undefined ? { inputs } : {}), ...(judge !== undefined ? { judge } : {}), ...(judgeTimeoutMs !== undefined ? { judgeTimeoutMs } : {}), pass, ...(next !== undefined ? { next } : {}), ...(fail !== undefined ? { fail } : {}) };
 }
 
 // -----------------------------------------------------------------------------

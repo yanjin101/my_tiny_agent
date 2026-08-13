@@ -14,8 +14,8 @@
 // =============================================================================
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 
@@ -36,6 +36,8 @@ export interface JudgeEngineOptions {
   judgeTask?: string;
   /** plan 47 测试注入：judge 判据服务（默认经惰性 ctx 装配 ctx.judge——executor 路径透传注入替身） */
   judgeService?: JudgeService;
+  /** 步骤级 cmd 判据超时（毫秒，可选——executor 从步骤声明 judge-timeout-ms 透传；缺省 60s） */
+  judgeTimeoutMs?: number;
   /** 测试注入：spawnSync（默认 node:child_process spawnSync，cmd 判据用） */
   spawn?: typeof spawnSync;
 }
@@ -76,9 +78,24 @@ function splitCommand(command: string): string[] {
 }
 
 /**
- * Windows 兼容 spawnSync：先直连（node.exe 等 exe 正常执行，ENOENT = 命令不存在 → 异常穿透）；
- * EINVAL（npm 等 .cmd shim 无 shell spawn 的典型错误）→ cmd /c 兜底执行。
- * 命令不存在的判定 = 直连 ENOENT（error 字段），不依赖 stderr 文本（Windows cmd 输出 GBK，UTF-8 解码乱码）。
+ * Windows PATH 中是否存在 {cmd}.cmd/.bat shim（npm 等包管理器只装 .cmd shim、无同名 .exe）。
+ * 坑：shim 存在 ≠ 命令不存在——直连 ENOENT 不能直接判定"命令不存在"。
+ */
+function hasCmdShimOnPath(cmd: string): boolean {
+  const dirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d.length > 0);
+  for (const dir of dirs) {
+    if (existsSync(join(dir, `${cmd}.cmd`)) || existsSync(join(dir, `${cmd}.bat`))) return true;
+  }
+  return false;
+}
+
+/**
+ * Windows 兼容 spawnSync：先直连（node.exe 等 exe 正常执行）；
+ * EINVAL（.cmd shim 直连的典型错误）→ cmd /c 兜底；
+ * ENOENT 且 PATH 内存在 {cmd}.cmd/.bat shim（坑：npm 只有 npm.cmd 无 npm.exe，
+ *   直连报 ENOENT 而非 EINVAL——shim 存在 ≠ 命令不存在，不能误判穿透）→ cmd /c 兜底；
+ * 真命令不存在（ENOENT + PATH 无 shim）→ 异常穿透。
+ * 命令不存在的判定 = 直连 ENOENT + PATH 无 shim，不依赖 stderr 文本（Windows cmd 输出 GBK，UTF-8 解码乱码）。
  */
 function spawnCompat(
   spawn: typeof spawnSync,
@@ -89,8 +106,8 @@ function spawnCompat(
   const direct = spawn(cmd, args, opts);
   if (process.platform === "win32" && direct.error !== undefined) {
     const errno = (direct.error as NodeJS.ErrnoException).code;
-    if (errno === "EINVAL") {
-      // .cmd/.bat shim：直连 EINVAL → cmd /c 兜底（shim 文件必然存在，走 cmd 执行）
+    if (errno === "EINVAL" || (errno === "ENOENT" && hasCmdShimOnPath(cmd))) {
+      // .cmd/.bat shim（ENOENT 时 shim 文件已被 PATH 检查确认存在）→ cmd /c 兜底
       return spawn("cmd", ["/c", cmd, ...args], opts);
     }
   }
@@ -144,7 +161,10 @@ export async function evaluateJudge(judge: StepJudge, cwd: string, opts: JudgeEn
       const spawn = opts.spawn ?? spawnSync;
       // 分词执行 + Windows .cmd EINVAL → cmd /c 兜底（npm 等 shim 可执行）
       const [cmdName, ...cmdArgs] = splitCommand(judge.command);
-      const result = spawnCompat(spawn, cmdName!, cmdArgs, { cwd: base, encoding: "utf8", timeout: 60_000 });
+      // 超时优先级：opts.judgeTimeoutMs（步骤声明级 judge-timeout-ms）> judge.timeoutMs（cmd 判据级）> 缺省 60s——
+      // 全量验证命令（npm test/npm run verify）>60s，写死 60s 会 ETIMEDOUT 误报 fatal（bug 修复）
+      const timeoutMs = opts.judgeTimeoutMs ?? judge.timeoutMs ?? 60_000;
+      const result = spawnCompat(spawn, cmdName!, cmdArgs, { cwd: base, encoding: "utf8", timeout: timeoutMs });
       if (result.error !== undefined) {
         // 命令不可执行（ENOENT 等）= 判据本身出错 → 异常穿透
         throw new Error(`判据执行异常（cmd 不可执行: ${judge.command}）: ${result.error.message}`);

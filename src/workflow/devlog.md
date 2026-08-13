@@ -38,6 +38,9 @@
 | 2026-08-14 | **file 判据目录恒真**：`existsSync` 对目录 true，develop orient 判据验证不了产物（对抗式审查 🟡） | `statSync().isFile()` 判定，目录 fail 且 detail 区分 | 🔒 测试 |
 | 2026-08-14 | **JUDGE_FAILED 错误码空置**：judge-engine 抛裸 Error → CLI catch 落兜底 `ERR_WORKFLOW`（对抗式审查 🟡） | executor 对 `evaluate()` 包 `withCode(JUDGE_FAILED)` | 🔒 测试 |
 | 2026-08-14 | 整体超时测试用立即 resolve 的 async delegate 不触发（微任务 <1ms，Date.now() 精度内） | 测试用 30ms 延迟 delegate 制造真实时延 | 📖 测试注释 |
+| 2026-08-14 | **Windows .cmd shim 直连 ENOENT 非 EINVAL（pit85）**：cmd 判据 spawn npm 报 ENOENT（npm 只有 npm.cmd 无 npm.exe），spawnCompat 只对 EINVAL 兜底 → 误判命令不存在 → JUDGE_FAILED fatal——develop.md design/test/verify 三个 cmd 判据在生产入口全触发 | spawnCompat 兜底条件扩展 `EINVAL \|\| (ENOENT && hasCmdShimOnPath(cmd))`——shim 存在 ≠ 命令不存在（见 pit85） | 🔒 测试（2 用例）+ 📖 pit85 |
+| 2026-08-14 | **cmd 判据固定 60s 超时对长命令不够**：npm test/npm run verify 全量跑 >60s，cmd 判据 spawnSync timeout 写死 60_000 → ETIMEDOUT fatal——develop.md test/verify 判据真实运行必超时 | cmd 判据超时可配置——`judge: cmd: <命令>` 可选 timeoutMs（判据级）+ step 级 `- judge-timeout-ms: <ms>`（声明级统一，优先级 步骤级 > 判据级 > 缺省 60s）；develop.md test/verify 步加 300s | 🔒 测试（5 用例） |
+| 2026-08-14 | **self 步骤 judge 判据能力断言缺口（审查 🟡-1）**：self 分支跳过 assertJudgePrereq——`judge: judge: ghost` 被当业务失败反复 retry 而非 CAPABILITY_PREREQ | assertJudgePrereq 抽独立函数 self/delegate 共用——self 步骤 judge 判据前断言（不满足 fail-loud 不进判据） | 🔒 测试（2 用例） |
 | 2026-08-14 | 测试 mkFixtureDir 嵌套路径（`artifacts/out.txt`）writeFileSync 不建父目录 → ENOENT | mkdirSync(dirname, recursive) | 📖 测试夹具 |
 | 2026-08-14 | **CLI 注入点全链路遗漏（plan 45）**：初版只加 `CliOptions.loadCapability`，run handler 没传 `ctx.loadCapability` → 2 个存量 run judge 测试报 CAPABILITY_PREREQ（mock 未抵达 executor） | 注入点必须全链路贯通（Options → Context → handler → 执行器），缺一环测试注入即失效 | 🔒 测试（新增用例覆盖全链路） |
 | 2026-08-14 | **inputs 行内注释剥除（plan 45）**：develop.md 写 `- inputs: [...] # 注释` 使 `endsWith("]")` 判假 → parseInputsList 解析失败 | 与 parseScalar 一致剥 ` #` 行内注释（仅未引号包裹时） | 🔒 测试 |
@@ -50,6 +53,7 @@
 - 2026-08-14：**已知局限登记**——workflow 声明不支持变量 `{slug}` → develop.md orient 判据硬编码 `workflow-orchestration.md`（当前真实产物路径），slug 化留待后续
 - 2026-08-14（plan 44）：**委派通道改造**——executor/judge-engine 从 spawn agent-gateway CLI 改为同进程 cordis ctx 装配 + `ctx.capabilities.delegate`（agent-gateway 迁入 capability/runtime/）；CLI 层 gatewayBin 选项移除，delegate 注入 seam 保留；38 测试全绿（agent-158 实现 + agent-159 审查确认）
 - 2026-08-14（plan 45）：**任务实例上下文注入**——`--instance` 注入 + step `inputs:` 业务文件声明 + delegate 前能力断言（CAPABILITY_PREREQ/INPUTS_MISSING 新错误码）；38 → 51 测试全绿（agent-162 实现）；develop.md design 步声明稳定模板路径，任务级文件由 --instance 注入（inputs=通用声明、instance=任务上下文分工）
+- 2026-08-14（plan 48）：**step 类型化（判据门禁混合型）**——显式 `type: self|delegate`（self 纯门禁跳过委派只跑判据 / delegate 委派+判据，缺省 delegate 向后兼容）；develop.md 五步按真实职责标注（orient/design/test/verify = self + implement = delegate）；51 → 70 测试全绿（agent-171 实现 + agent-172/173 修 2 坑 + agent-175 修审查 🟡-1）；**生产入口五步全链路真实跑通**（self 门禁 + 真实 coder 委派 305s + npm test/verify 判据）；skill 降级知识源 + workflow 负责阶段推进强制
 
 ## 未决与 TODO
 

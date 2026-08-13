@@ -5,6 +5,7 @@
 > 关联 spec: `project_develop_docs/specs/modules/workflow.md`
 > 更新（2026-08-14, plan 44）：委派通道已改——agent-gateway 迁入 capability/runtime/，workflow 委派 = 同进程 `ctx.capabilities.delegate()`（本设计正文的 agent-gateway CLI 引用均指历史决策，实际以 capability 服务为准）。
 > 更新（2026-08-14, plan 45）：**委派注入任务实例上下文**——`--instance` 显式注入实例文件上下文 + step `inputs:` 业务文件声明 + delegate 前 capability 能力前提断言（三决策拍板，见 spec §核心决策 7-9）。正文已按终态更新（含 plan 45 增量）。
+> 更新（2026-08-14, plan 48）：**step 类型化（判据门禁混合型）**——显式 `- type: self|delegate`（self = 主 agent 步骤纯门禁：跳过委派只跑判据；delegate = 委派 capability，缺省）；develop.md 五步按真实职责标注（orient/design/test/verify = self，implement = delegate）。正文已按终态更新（含 plan 48 增量）。
 
 ## 目标终态
 
@@ -25,15 +26,16 @@ graph TD
         REG --> RUN[commands/run.ts 执行器]
         REG --> LIST[commands/list.ts 声明列表]
         REG --> HELP[commands/help.ts help --json]
-        RUN --> LOAD[workflow-loader.ts<br/>读声明 md frontmatter + 步骤 + inputs]
+        RUN --> LOAD[workflow-loader.ts<br/>读声明 md frontmatter + 步骤 + type + inputs]
         RUN --> EXEC[workflow-executor.ts<br/>逐步骤推进 + 分支路由 + 注入]
+        EXEC --> TYPECHECK[step type 分流<br/>self = 纯门禁 / delegate = 委派+判据]
         EXEC --> PREREQ[delegate 前能力断言<br/>capability 存在 + 契约满足]
         EXEC --> JUDGE[judge-engine.ts<br/>确定性判据 + judge 委派]
         EXEC --> DELEGATE[委派 capability 服务<br/>ctx.capabilities.delegate]
         EXEC --> INJECT[task 注入<br/>--instance 实例上下文 + step inputs 内容]
     end
     subgraph "声明（workflows/ 目录）"
-        LOAD --> D1[develop.md<br/>meta + 5 步骤 + inputs]
+        LOAD --> D1[develop.md<br/>meta + 5 步骤 + type + inputs]
     end
     subgraph "执行底座（capability 模块）"
         DELEGATE --> CAP[capability 服务<br/>ctx.capabilities.delegate]
@@ -54,20 +56,25 @@ export interface WorkflowMeta {
 export type DeterministicJudge =
   | { kind: "file"; path: string }                        // 文件存在
   | { kind: "grep"; pattern: string; path: string }       // grep 命中
-  | { kind: "cmd"; command: string };                     // 命令退出码 0 = pass
+  | { kind: "cmd"; command: string; timeoutMs?: number }; // 命令退出码 0 = pass（timeoutMs 可选——缺省沿用 60s，plan 48 超时配置）
 
 /** 判据：确定性 或 LLM judge（委派验证 capability） */
 export type StepJudge =
   | DeterministicJudge
   | { kind: "judge"; capability: string };                // 委派验证 capability，结构化结论 ok/error
 
+/** workflow 步骤类型（plan 48——self = 主 agent 步骤纯门禁 / delegate = 委派 capability） */
+export type StepType = "self" | "delegate";
+
 /** workflow 步骤（body——声明式控制流，非自由 JS） */
 export interface WorkflowStep {
   id: string;                // 步骤名（如 orient/design/implement/test/verify）
-  capability: string;        // 委派 capability 服务的 capability 名
-  task: string;              // 任务书（子 agent 要执行的目标 + 边界）
+  type?: StepType;           // plan 48：步骤类型（缺省 = delegate——向后兼容存量声明）
+  capability?: string;       // 委派 capability 名（type=delegate 时必填；type=self 时不能出现）
+  task: string;              // 任务书（子 agent 要执行的目标 + 边界；self 步骤 = 主 agent 的该阶段动作描述）
   inputs?: string[];         // plan 45：本步要读的业务文件路径列表（相对 cwd——声明式接线，执行器读内容注入 task）
-  judge?: StepJudge;         // 判据（缺省 = 委派成功即 pass）
+  judge?: StepJudge;         // 判据（缺省 = 委派成功即 pass；self 步骤必须有 judge——纯门禁依赖判据）
+  judgeTimeoutMs?: number;   // plan 48：步骤声明级 cmd 判据统一超时（优先级 步骤级 > 判据级 > 缺省 60s）
   pass: "next" | "done";     // 判据通过 → 下一步 / 结束
   next?: string;             // pass=next 时指向的步骤 id
   fail?: { action: "retry" | "abort"; retries?: number };  // 失败 → 重试 N 次 / 终止
@@ -140,31 +147,36 @@ sequenceDiagram
     participant JE as judge-engine
     participant DISK as .mypi/workflow/
 
-    MA->>CLI: workflow run --file <decl> --instance <实例文件> (bash 后台)
-    CLI->>LOAD: 解析声明（meta + 步骤 + inputs）
+    MA->>CLI: workflow run --file <decl> --step <阶段> --instance <实例文件> (bash 后台)
+    CLI->>LOAD: 解析声明（meta + 步骤 + type + inputs）
     alt 声明不存在/校验不过
         LOAD-->>CLI: ERR_WORKFLOW_UNKNOWN_WORKFLOW / INVALID_DECLARATION
     else 存在
         loop 每个步骤（next 引用覆盖顺序）
-            PREREQ->>PREREQ: delegate 前断言（capability 存在 + judge 契约）
-            alt 断言不过
-                PREREQ-->>CLI: ERR_WORKFLOW_CAPABILITY_PREREQ（fail-loud，不进委派）
-            else 通过
-                EXEC->>EXEC: task 注入（--instance 实例上下文 + step inputs 内容）
-                EXEC->>CAP: ctx.capabilities.delegate(task, {capability, cwd})
-                CAP-->>EXEC: 委派结果（ok/output/sessionDir/exitCode）
-                alt 步骤有 judge
-                    EXEC->>JE: 求值判据（file/grep/cmd/judge）
-                    JE-->>EXEC: passed/failed + detail
-                end
-                alt pass
-                    EXEC->>EXEC: 记录 pass → next 或 done
-                else fail
-                    alt fail.action = retry 且 retries 未耗尽
-                        EXEC->>EXEC: 重试该步骤
-                    else
-                        EXEC-->>CLI: ERR_WORKFLOW_ABORTED
+            alt step.type = self（plan 48 纯门禁——主 agent 步骤）
+                EXEC->>JE: 只求值判据（file/grep/cmd/judge——不委派）
+                JE-->>EXEC: passed/failed + detail
+            else step.type = delegate（或缺省）
+                PREREQ->>PREREQ: delegate 前断言（capability 存在 + judge 契约）
+                alt 断言不过
+                    PREREQ-->>CLI: ERR_WORKFLOW_CAPABILITY_PREREQ（fail-loud，不进委派）
+                else 通过
+                    EXEC->>EXEC: task 注入（--instance 实例上下文 + step inputs 内容）
+                    EXEC->>CAP: ctx.capabilities.delegate(task, {capability, cwd})
+                    CAP-->>EXEC: 委派结果（ok/output/sessionDir/exitCode）
+                    alt 步骤有 judge
+                        EXEC->>JE: 求值判据（file/grep/cmd/judge）
+                        JE-->>EXEC: passed/failed + detail
                     end
+                end
+            end
+            alt pass
+                EXEC->>EXEC: 记录 pass → next 或 done
+            else fail
+                alt fail.action = retry 且 retries 未耗尽
+                    EXEC->>EXEC: 重试该步骤
+                else
+                    EXEC-->>CLI: ERR_WORKFLOW_ABORTED
                 end
             end
         end
@@ -175,7 +187,7 @@ sequenceDiagram
 
 ### workflow 声明 → 执行映射
 
-声明 frontmatter（meta）只做 shape 校验，永不求值（dsh 原则）；body 步骤列表 = 声明式控制流。每步：`capability` 委派 agent-gateway + `judge` 判据（确定性优先，judge 兜底动态判断）+ `pass`/`fail` 分支。执行器按 `next` 引用推进（缺省按声明顺序），纯编排不直接执行业务。
+声明 frontmatter（meta）只做 shape 校验，永不求值（dsh 原则）；body 步骤列表 = 声明式控制流。每步：`type` 分流（plan 48）——`self` 纯门禁（跳过委派只跑判据）/ `delegate` 委派 capability + 判据（确定性优先，judge 兜底动态判断）+ `pass`/`fail` 分支。执行器按 `next` 引用推进（缺省按声明顺序），纯编排不直接执行业务。
 
 ## 设计原则
 
@@ -188,3 +200,5 @@ sequenceDiagram
 7. **Scope 归属**——执行结果落盘 `.mypi/workflow/`（Workspace 级）；网关自身无状态（App 级纯函数 + 本地一次性进程）
 8. **任务实例上下文确定性注入**（plan 45，dsh"业务文件以数据形式进入"）——task 文本不做自由变量渲染，改为上下文块拼接：`--instance` 实例文件 + step `inputs` 业务文件 → 执行器读内容/路径，追加入委派 task；子 agent 拿到的是"具体任务 + 业务文件内容"，不是模板占位符
 9. **委派前断言（fail-loud，不进委派）**（plan 45，对齐 dsh tool-ralph requireFreshProvider）——delegate 前校验 capability 声明存在 + step 契约满足（judge 判据需 outputContract）——不满足直接报 `ERR_WORKFLOW_CAPABILITY_PREREQ`，不进入委派（防止"委派了才发现形态不对"的晚失败）
+10. **step 类型分流（plan 48）**——self = 主 agent 步骤纯门禁（跳过委派只跑判据，不绿 → fail/abort 不前进）；delegate = 委派 capability + 判据——执行器按 type 分流，两类步骤共用判据/分支路由（无逻辑分叉）
+11. **skill 知识源 + workflow 强制**（plan 48）——develop-workflow skill 降级为知识源（怎么写 spec/design 细则），workflow 负责阶段推进强制（每阶段跑 step 判据门禁）——两存并行职责分工明确

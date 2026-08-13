@@ -1,19 +1,25 @@
 // =============================================================================
 // 测试：workflow 编排层（plan 43 Step 2-5；plan 44 Step 5 委派通道改造——judge 判据从
-// spawn agent-gateway 改为注入 delegate）
+// spawn agent-gateway 改为注入 delegate；plan 48 Step 2-3——step type 解析/校验 + self 纯门禁分流）
 // 覆盖：
 //   1 声明解析/装配（frontmatter + 步骤块 + shape 校验：缺字段/坏 next 引用/非法 retry/重复 id/无步骤）
-//   2 develop.md 真实声明加载（默认声明目录）
+//     + type 解析（plan 48：self/delegate/缺省/非法值）+ type shape 校验（self 带 capability / self 缺 judge / delegate 缺 capability）
+//   2 develop.md 真实声明加载（默认声明目录；plan 48：五步 type 标注——4 self + 1 delegate）
 //   3 判据四类型（file/grep/cmd/judge，judge 用注入 delegate）
 //      + 异常穿透（grep 文件不可读/正则非法、cmd 命令不存在、judge 裁决契约破坏/委派异常）
 //   4 分支路由（正常线性流 / pass→next 跳转 / fail→retry→pass / retry 耗尽→abort /
 //      judge 决定 pass/fail / 整体超时 / 环检测 / startStep 起始 / UNKNOWN_STEP）
+//   3.5 plan 45：任务上下文注入（--instance/inputs）+ 能力前提断言（CAPABILITY_PREREQ/INPUTS_MISSING）
+//   3.6 plan 48：step type 分流——self 纯门禁（零委派 + judge pass/fail/retry + judge 类型判据 + inputs 契约
+//       + judge 判据能力断言：声明不存在/缺 outputContract → CAPABILITY_PREREQ，存在 → 正常求值）
+//       + 缺省 delegate 向后兼容回归
 //   5 CLI 契约（help --json CLIHelpResponse + list + run 正常/错误路径 + 落盘）
 // 全部走注入（delegate / evaluate / spawnSync），零真实 kimi 调用。
 // 测试串行模式（{name, fn} 注册 + 末尾逐 await——plan Step 6 纪律，不 Promise.all 交错）。
 // =============================================================================
 
 import { strict as assert } from "node:assert";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -223,6 +229,40 @@ description: all judge kinds
     assert.deepEqual(d.steps[3]!.judge, { kind: "judge", capability: "verifier" });
   });
 
+  test("parseWorkflow：judge-timeout-ms 解析（合法值 / 非法值报错 / 未声明字段不存在）", () => {
+    const d = parseWorkflow(
+      `---
+name: timeout-demo
+description: judge timeout
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: cmd: npm test
+- judge-timeout-ms: 300000
+- pass → done / fail → abort
+`,
+      "timeout-demo",
+    );
+    assert.equal(d.steps[0]!.judgeTimeoutMs, 300000, "judge-timeout-ms 解析为正整数毫秒");
+    // 未声明 → 字段不存在（缺省 60s 由 judge-engine 兜底，向后兼容）
+    assert.equal(parseWorkflow(LINEAR_FIXTURE, "demo").steps[0]!.judgeTimeoutMs, undefined, "未声明 judgeTimeoutMs 字段不存在");
+    // 非法值（非正整数/负值/小数）→ 报错
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- judge: cmd: npm test\n- judge-timeout-ms: abc\n- pass → done\n", "x"),
+      /judge-timeout-ms 非法/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- judge: cmd: npm test\n- judge-timeout-ms: -1\n- pass → done\n", "x"),
+      /judge-timeout-ms 非法/,
+    );
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- judge: cmd: npm test\n- judge-timeout-ms: 0\n- pass → done\n", "x"),
+      /judge-timeout-ms 非法/,
+    );
+  });
+
   test("parseWorkflow：inputs 列表解析（合法列表/空列表/未声明/空项非法/非方括号非法）", () => {
     const d = parseWorkflow(
       `---
@@ -338,6 +378,59 @@ description: retry default
     );
   });
 
+  test("parseWorkflow：type 解析（self/delegate/缺省/非法值）", () => {
+    // 显式 self / delegate
+    const d = parseWorkflow(
+      `---
+name: typed
+description: typed steps
+---
+
+## step: self-step
+- type: self
+- task: t
+- judge: file: out.txt
+- pass → done / fail → abort
+
+## step: delegate-step
+- type: delegate
+- capability: coder
+- task: t
+- pass → done / fail → abort
+`,
+      "typed",
+    );
+    assert.equal(d.steps[0]!.type, "self");
+    assert.equal(d.steps[0]!.capability, undefined, "self 步骤无 capability 字段");
+    assert.equal(d.steps[1]!.type, "delegate");
+    // 缺省 type → 字段不存在（执行器按 delegate 处理——向后兼容）
+    const legacy = parseWorkflow(LINEAR_FIXTURE, "demo");
+    assert.equal(legacy.steps[0]!.type, undefined, "无 type 字段的存量声明 type 字段不存在");
+    // 非法 type 值 → 报错
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- type: hybrid\n- capability: coder\n- task: t\n- pass → done\n", "x"),
+      /type 非法.*self\/delegate/,
+    );
+  });
+
+  test("parseWorkflow：type shape 校验——self 带 capability 报错 / self 缺 judge 报错 / delegate 缺 capability 报错", () => {
+    // self + capability → 报错（同一个活两个人干，语义重复）
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- type: self\n- capability: coder\n- task: t\n- judge: file: out.txt\n- pass → done\n", "x"),
+      /self.*不应声明 capability/,
+    );
+    // self 缺 judge → 报错（纯门禁依赖判据）
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- type: self\n- task: t\n- pass → done\n", "x"),
+      /self.*必须有 judge/,
+    );
+    // delegate 缺 capability → 报错（委派步骤必填）
+    assert.throws(
+      () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- type: delegate\n- task: t\n- pass → done\n", "x"),
+      /缺少 capability/,
+    );
+  });
+
   test("parseWorkflow：shape 校验——坏 next 引用 / pass=done 带 next / 非法 retry / 重复 id / 无步骤", () => {
     assert.throws(
       () => parseWorkflow("---\nname: n\ndescription: d\n---\n## step: a\n- capability: coder\n- task: t\n- pass → next(ghost) / fail → abort\n", "x"),
@@ -387,12 +480,29 @@ description: retry default
     assert.equal(d!.meta.name, "develop");
     assert.deepEqual(d!.steps.map((s) => s.id), ["orient", "design", "implement", "test", "verify"]);
     for (const s of d!.steps) {
-      assert.ok(s.capability.length > 0, `步骤 ${s.id} 有 capability`);
       assert.ok(s.task.length > 0, `步骤 ${s.id} 有 task`);
       assert.ok(s.pass === "next" || s.pass === "done", `步骤 ${s.id} 有 pass 分支`);
       if (s.pass === "next") assert.ok(d!.steps.some((x) => x.id === s.next), `步骤 ${s.id} next 引用存在`);
     }
     assert.equal(d!.steps[4]!.pass, "done", "verify 为末步（pass → done）");
+    // plan 48：五步类型标注——orient/design/test/verify = self（纯门禁，无 capability）+ implement = delegate（coder）
+    assert.deepEqual(
+      d!.steps.map((s) => [s.id, s.type ?? "delegate"]),
+      [["orient", "self"], ["design", "self"], ["implement", "delegate"], ["test", "self"], ["verify", "self"]],
+      "五步 type 标注（缺省 = delegate）",
+    );
+    for (const s of d!.steps) {
+      if (s.type === "self") {
+        assert.equal(s.capability, undefined, `self 步骤 ${s.id} 无 capability`);
+        assert.ok(s.judge !== undefined, `self 步骤 ${s.id} 有 judge（纯门禁依赖判据）`);
+      } else {
+        assert.ok((s.capability ?? "").length > 0, `delegate 步骤 ${s.id} 有 capability`);
+      }
+    }
+    // cmd 判据长命令超时（bug 修复）：test（npm test）/verify（npm run verify）步声明 300s 判据超时
+    assert.equal(d!.steps[3]!.judgeTimeoutMs, 300_000, "test 步 judge-timeout-ms=300000（npm test >60s）");
+    assert.equal(d!.steps[4]!.judgeTimeoutMs, 300_000, "verify 步 judge-timeout-ms=300000（npm run verify 更久）");
+    assert.equal(d!.steps[0]!.judgeTimeoutMs, undefined, "orient 步不声明（check 较快，缺省 60s）");
   });
 
   // ---------------------------------------------------------------------------
@@ -430,6 +540,86 @@ description: retry default
     assert.equal(r.passed, false);
     assert.ok(r.detail.includes("退出码 1"));
     await assert.rejects(() => evaluateJudge({ kind: "cmd", command: "workflow-ghost-cmd-xyz" }, dir), /cmd 不可执行/);
+  });
+
+  test("judge cmd：Windows 直连 ENOENT + PATH 内 .cmd shim 存在 → cmd /c 兜底（npm 只有 npm.cmd 无 npm.exe）", async () => {
+    const dir = mkFixtureDir({});
+    const shimDir = mkdtempSync(join(tmpdir(), "workflow-shim-"));
+    writeFileSync(join(shimDir, "npm.cmd"), "@echo off\r\n", "utf-8");
+    const origPath = process.env.PATH;
+    process.env.PATH = shimDir; // PATH 仅含 shim 目录（含 npm.cmd，无 npm.exe）
+    const origPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const calls: Array<[string, string[]]> = [];
+      const mockSpawn = ((c: string, args: string[]) => {
+        calls.push([c, args]);
+        if (c === "npm") {
+          // 复现 bug：只有 npm.cmd 无 npm.exe，直连 spawnSync('npm') 报 ENOENT（不是 EINVAL）
+          return { error: Object.assign(new Error("spawn npm ENOENT"), { code: "ENOENT" }) };
+        }
+        return { status: 0, stdout: "", stderr: "" };
+      }) as unknown as typeof spawnSync;
+      const r = await evaluateJudge({ kind: "cmd", command: "npm run check -- --strict" }, dir, { spawn: mockSpawn });
+      assert.equal(r.passed, true, "shim 存在 → cmd /c 兜底执行成功");
+      assert.equal(calls.length, 2, "先直连失败后走 cmd /c 兜底");
+      assert.equal(calls[1]![0], "cmd", `兜底以 cmd 为命令: ${calls[1]![0]}`);
+      assert.deepEqual(calls[1]![1], ["/c", "npm", "run", "check", "--", "--strict"], "兜底参数 = /c + 原命令分词");
+    } finally {
+      process.env.PATH = origPath;
+      if (origPlatform !== undefined) Object.defineProperty(process, "platform", origPlatform);
+    }
+  });
+
+  test("judge cmd：Windows 直连 ENOENT + PATH 内无 .cmd → 异常穿透（真命令不存在，保持原行为）", async () => {
+    const dir = mkFixtureDir({});
+    const origPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const calls: Array<[string, string[]]> = [];
+      const mockSpawn = ((c: string, args: string[]) => {
+        calls.push([c, args]);
+        return { error: Object.assign(new Error(`spawn ${c} ENOENT`), { code: "ENOENT" }) };
+      }) as unknown as typeof spawnSync;
+      await assert.rejects(() => evaluateJudge({ kind: "cmd", command: "workflow-ghost-cmd-xyz" }, dir, { spawn: mockSpawn }), /cmd 不可执行/);
+      assert.equal(calls.length, 1, "PATH 无 shim → 不兜底，单次直连后异常穿透");
+    } finally {
+      if (origPlatform !== undefined) Object.defineProperty(process, "platform", origPlatform);
+    }
+  });
+
+  test("judge cmd：判据级 timeoutMs 生效（mock spawnSync 断言 timeout 传入非缺省值）", async () => {
+    const dir = mkFixtureDir({});
+    let capturedTimeout: number | undefined;
+    const mockSpawn = ((_c: string, _args: string[], opts: { timeout?: number }) => {
+      capturedTimeout = opts.timeout;
+      return { status: 0, stdout: "", stderr: "" };
+    }) as unknown as typeof spawnSync;
+    const r = await evaluateJudge({ kind: "cmd", command: "npm test", timeoutMs: 300_000 }, dir, { spawn: mockSpawn });
+    assert.equal(r.passed, true);
+    assert.equal(capturedTimeout, 300_000, "judge.timeoutMs 传入 spawnSync timeout（长命令不被 60s 截断）");
+  });
+
+  test("judge cmd：缺省超时 60s（无 timeoutMs 字段 → 现有行为不破）", async () => {
+    const dir = mkFixtureDir({});
+    let capturedTimeout: number | undefined;
+    const mockSpawn = ((_c: string, _args: string[], opts: { timeout?: number }) => {
+      capturedTimeout = opts.timeout;
+      return { status: 0, stdout: "", stderr: "" };
+    }) as unknown as typeof spawnSync;
+    await evaluateJudge({ kind: "cmd", command: "npm test" }, dir, { spawn: mockSpawn });
+    assert.equal(capturedTimeout, 60_000, "无 timeoutMs 缺省 60s");
+  });
+
+  test("judge cmd：opts.judgeTimeoutMs（步骤级声明）优先于 judge.timeoutMs（判据级）", async () => {
+    const dir = mkFixtureDir({});
+    let capturedTimeout: number | undefined;
+    const mockSpawn = ((_c: string, _args: string[], opts: { timeout?: number }) => {
+      capturedTimeout = opts.timeout;
+      return { status: 0, stdout: "", stderr: "" };
+    }) as unknown as typeof spawnSync;
+    await evaluateJudge({ kind: "cmd", command: "npm test", timeoutMs: 60_000 }, dir, { spawn: mockSpawn, judgeTimeoutMs: 300_000 });
+    assert.equal(capturedTimeout, 300_000, "步骤级声明覆盖判据级");
   });
 
   test("judge judge：裁决 JSON 二次解析（ok=true → pass / ok=false → fail）+ 委派 error → fail + 契约破坏穿透", async () => {
@@ -901,6 +1091,280 @@ description: judge capability ghost
     const r = await executeWorkflow(decl, { delegate, loadCapability: mockLoadCapability });
     assert.equal(r.stopReason, "completed");
     assert.equal(calls[0]!.task, "单步任务", "无 instance/inputs 时 task 不追加上下文块（行为与旧版一致）");
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3.6 plan 48：step type 分流（self 纯门禁 / delegate 委派 / 缺省 delegate 回归）
+  // ---------------------------------------------------------------------------
+
+  test("executeWorkflow self 纯门禁：judge pass → completed，零委派（calls.length===0 + 无 delegation 字段）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: self-gate
+description: self gate
+---
+
+## step: gate
+- type: self
+- task: 主 agent 干完跑验证
+- judge: file: artifacts/gate-passed.txt
+- pass → done / fail → abort
+`,
+      "self-gate",
+    );
+    const dir = mkFixtureDir({ "artifacts/gate-passed.txt": "done" });
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.delegation, undefined, "self 步骤无委派字段");
+    assert.equal(r.steps[0]!.judge!.passed, true, "judge 判据通过");
+    assert.equal(calls.length, 0, "self 步骤不委派");
+  });
+
+  test("executeWorkflow self 纯门禁：judge fail → abort（判据不绿不前进）+ 零委派", async () => {
+    const decl = parseWorkflow(
+      `---
+name: self-gate-fail
+description: self gate fail
+---
+
+## step: gate
+- type: self
+- task: t
+- judge: file: artifacts/gate-passed.txt
+- pass → done / fail → abort
+`,
+      "self-gate-fail",
+    );
+    const dir = mkFixtureDir({}); // 判据文件缺失 → 不通过
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, false);
+    assert.equal(r.stopReason, "aborted");
+    assert.equal(r.error?.code, WORKFLOW_ERROR_CODES.ABORTED);
+    assert.equal(r.steps[0]!.status, "fail");
+    assert.equal(r.steps[0]!.judge!.passed, false);
+    assert.equal(r.steps[0]!.delegation, undefined, "self 步骤无委派字段");
+    assert.equal(calls.length, 0, "self 步骤不委派");
+  });
+
+  test("executeWorkflow self 纯门禁：judge fail → retry → pass（判据重试，仍零委派）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: self-retry
+description: self retry
+---
+
+## step: gate
+- type: self
+- task: t
+- judge: file: out.txt
+- pass → done / fail → retry(2) → abort
+`,
+      "self-retry",
+    );
+    const dir = mkFixtureDir({});
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    // evaluate 注入：第一次不 pass，第二次 pass → 重试后通过
+    let evalCount = 0;
+    const evaluate = async (): Promise<JudgeResult> => {
+      evalCount++;
+      return evalCount === 1 ? { passed: false, detail: "文件未出现" } : { passed: true, detail: "文件已出现" };
+    };
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: dir,
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability,
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.retryCount, 1, "判据重试 1 次");
+    assert.equal(calls.length, 0, "self 重试也不委派");
+  });
+
+  test("executeWorkflow self 纯门禁：judge judge 类型（LLM 判据）经注入 evaluate 同样支持（无主委派）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: self-llm
+description: self llm judge
+---
+
+## step: gate
+- type: self
+- task: 主 agent 阶段产物
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      "self-llm",
+    );
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const evaluate = async (): Promise<JudgeResult> => ({ passed: true, detail: "达标" });
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: mkFixtureDir({}),
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability,
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.kind, "judge");
+    assert.equal(calls.length, 0, "self 步骤零主委派（judge 判据经注入 evaluate 求值）");
+  });
+
+  test("executeWorkflow self 纯门禁：judge 判据 capability 声明不存在（judge: judge: ghost）→ throw CAPABILITY_PREREQ（不进判据求值）", async () => {
+    // plan 48 🟡-1 修复：self 分支跑 judge 前同样断言 judge 判据能力前提——mock loadCapability 返回 undefined
+    // → CAPABILITY_PREREQ fail-loud（此前跳过断言 → 不存在的验证 capability 被当业务失败反复 retry）
+    const decl = parseWorkflow(
+      `---
+name: self-judge-ghost
+description: self judge capability ghost
+---
+
+## step: gate
+- type: self
+- task: t
+- judge: judge: ghost
+- pass → done / fail → abort
+`,
+      "self-judge-ghost",
+    );
+    let evalCount = 0;
+    const evaluate = async (): Promise<JudgeResult> => {
+      evalCount++;
+      return { passed: true, detail: "不应被调用" };
+    };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () =>
+        executeWorkflow(decl, {
+          delegate,
+          cwd: mkFixtureDir({}),
+          evaluate: evaluate as unknown as typeof evaluateJudge,
+          loadCapability: () => undefined, // ghost 声明不存在
+        }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.CAPABILITY_PREREQ);
+        assert.ok((e as Error).message.includes("ghost"), "消息含 judge 判据 capability 名");
+        return true;
+      },
+    );
+    assert.equal(evalCount, 0, "断言失败不进 judge 求值");
+    assert.equal(calls.length, 0, "self 步骤零主委派");
+  });
+
+  test("executeWorkflow self 纯门禁：judge 判据 capability 存在 + outputContract → 正常求值（不抛 CAPABILITY_PREREQ）", async () => {
+    // plan 48 🟡-1 修复：判据 capability 存在 + outputContract 非空 → 断言通过，进 judge 求值正常推进
+    const decl = parseWorkflow(
+      `---
+name: self-judge-ok
+description: self judge capability ok
+---
+
+## step: gate
+- type: self
+- task: t
+- judge: judge: verifier
+- pass → done / fail → abort
+`,
+      "self-judge-ok",
+    );
+    let evalCount = 0;
+    const evaluate = async (): Promise<JudgeResult> => {
+      evalCount++;
+      return { passed: true, detail: "达标" };
+    };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: mkFixtureDir({}),
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability, // verifier 存在 + outputContract 非空
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.kind, "judge");
+    assert.equal(evalCount, 1, "判据正常求值一次（断言通过不进 CAPABILITY_PREREQ）");
+    assert.equal(calls.length, 0, "self 步骤零主委派");
+  });
+
+  test("executeWorkflow self 步骤 inputs 缺失 → throw ERR_WORKFLOW_INPUTS_MISSING（声明即契约，不进判据）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: self-inputs
+description: self inputs
+---
+
+## step: gate
+- type: self
+- task: t
+- inputs: [docs/ghost.md]
+- judge: file: out.txt
+- pass → done / fail → abort
+`,
+      "self-inputs",
+    );
+    const dir = mkFixtureDir({});
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, cwd: dir, loadCapability: mockLoadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INPUTS_MISSING);
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "inputs 缺失 fail-loud，不跑判据");
+  });
+
+  test("executeWorkflow 缺省 type（无 type 字段）→ 按 delegate 委派（向后兼容回归）", async () => {
+    const decl = parseWorkflow(LINEAR_FIXTURE, "demo"); // 存量声明无 type 字段
+    const { delegate, calls } = makeDelegate([{ ok: true }, { ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, loadCapability: mockLoadCapability });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(calls.length, 2, "无 type 字段 = delegate，委派发生");
+    assert.deepEqual(calls.map((c) => c.capability), ["coder", "coder"]);
+  });
+
+  test("executeWorkflow：step 级 judgeTimeoutMs 透传到 evaluate（self 与 delegate 两分支都生效）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: timeout-run
+description: judge timeout run
+---
+
+## step: gate
+- type: self
+- task: t
+- judge: cmd: npm test
+- judge-timeout-ms: 300000
+- pass → next(work) / fail → abort
+
+## step: work
+- capability: coder
+- task: t2
+- judge: cmd: npm run typecheck
+- judge-timeout-ms: 120000
+- pass → done / fail → abort
+`,
+      "timeout-run",
+    );
+    const captured: Array<number | undefined> = [];
+    const evaluate = async (_j: unknown, _cwd: string, opts: { judgeTimeoutMs?: number }): Promise<JudgeResult> => {
+      captured.push(opts.judgeTimeoutMs);
+      return { passed: true, detail: "达标" };
+    };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: mkFixtureDir({}),
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability,
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.deepEqual(captured, [300000, 120000], "self 与 delegate 分支都透传各自的 step.judgeTimeoutMs 到 evaluate");
+    assert.equal(calls.length, 1, "delegate 步骤委派一次（self 不委派）");
   });
 
   // ---------------------------------------------------------------------------

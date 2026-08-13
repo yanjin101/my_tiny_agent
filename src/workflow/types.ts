@@ -18,20 +18,25 @@ export interface WorkflowMeta {
 export type DeterministicJudge =
   | { kind: "file"; path: string }                        // 文件存在
   | { kind: "grep"; pattern: string; path: string }       // grep 命中
-  | { kind: "cmd"; command: string };                     // 命令退出码 0 = pass
+  | { kind: "cmd"; command: string; timeoutMs?: number }; // 命令退出码 0 = pass（timeoutMs 可选——cmd 判据级超时，缺省 60s）
 
 /** 判据：确定性 或 LLM judge（委派验证 capability） */
 export type StepJudge =
   | DeterministicJudge
   | { kind: "judge"; capability: string };                // 委派验证 capability，结构化结论 ok/error
 
+/** workflow 步骤类型（plan 48——self = 主 agent 步骤纯门禁 / delegate = 委派 capability） */
+export type StepType = "self" | "delegate";
+
 /** workflow 步骤（body——声明式控制流，非自由 JS） */
 export interface WorkflowStep {
   id: string;                // 步骤名（如 orient/design/implement/test/verify）
-  capability: string;        // 委派 capability 服务的 capability 名
-  task: string;              // 任务书（子 agent 要执行的目标 + 边界）
+  type?: StepType;           // plan 48：步骤类型（缺省 = delegate——向后兼容存量声明）
+  capability?: string;       // 委派 capability 名（type=delegate 时必填；type=self 时不能出现）
+  task: string;              // 任务书（子 agent 要执行的目标 + 边界；self 步骤 = 主 agent 的该阶段动作描述）
   inputs?: string[];         // plan 45：本步要读的业务文件路径列表（相对 cwd——声明式接线，执行器读内容/路径注入 task；缺文件 fail-loud）
-  judge?: StepJudge;         // 判据（缺省 = 委派成功即 pass）
+  judge?: StepJudge;         // 判据（缺省 = 委派成功即 pass；self 步骤必须有 judge——纯门禁依赖判据，loader shape 校验强制）
+  judgeTimeoutMs?: number;   // 判据级 cmd 超时（毫秒，可选——步骤声明级统一超时，所有 cmd 判据生效；缺省 60s）
   pass: "next" | "done";     // 判据通过 → 下一步 / 结束
   next?: string;             // pass=next 时指向的步骤 id
   fail?: { action: "retry" | "abort"; retries?: number };  // 失败 → 重试 N 次 / 终止

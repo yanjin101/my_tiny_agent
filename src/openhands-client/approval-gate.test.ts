@@ -12,13 +12,20 @@
 // =============================================================================
 
 import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   APPROVAL_GATE_ALLOW_PREFIXES,
+  BASH_DANGEROUS,
+  BASH_FILE_OPS,
   BASH_TOOL_NAMES,
   LAYOUT_GUARD_PATTERNS,
   approvalGatePatchCode,
   decideApprovalGate,
+  decideBashSandbox,
+  extractBashCommand,
   guardrailDecision,
 } from "./approval-gate.ts";
 
@@ -121,20 +128,42 @@ export async function run() {
     assert.equal(guardrailDecision({ tool: "bash", args: "echo ok" }, custom), null);
   });
 
-  // ---- decideApprovalGate（约束 3 Bash 门控三态：布局 reject / Bash reject / 白名单 approve / 其他 pass）----
-  test("decideApprovalGate：Bash → reject（bash-gate，物理禁脚本捷径）", () => {
-    const d = decideApprovalGate({ tool: "bash", args: "echo hello" });
+  // ---- decideApprovalGate（Bash 沙箱门控 plan 38：workspace 内文件读写 approve / 其他 reject / 白名单 approve / 其他 pass）----
+  test("decideApprovalGate：Bash 沙箱内文件写 → approve（plan 38——echo 重定向到 workspace 内）", () => {
+    const root = process.cwd();
+    const d = decideApprovalGate({ tool: "bash", args: "echo hello > notes.md" }, { workspaceRoot: root });
+    assert.equal(d.action, "approve", "workspace 内文件写放行");
+  });
+
+  test("decideApprovalGate：Bash 沙箱外路径 → reject（bash-sandbox，fail-closed）", () => {
+    const d = decideApprovalGate({ tool: "bash", args: "echo hello > /tmp/out.txt" });
     assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.ok(d.reason.includes("bash-gate"), `理由含门控标识（${d.reason}）`);
+    if (d.action === "reject") assert.ok(d.reason.includes("bash-sandbox"), `理由含门控标识（${d.reason}）`);
   });
 
-  test("decideApprovalGate：Bash 大小写不敏感（tool 名归一防御）", () => {
-    assert.equal(decideApprovalGate({ tool: "Bash" }).action, "reject");
-    assert.equal(decideApprovalGate({ tool: "BASH" }).action, "reject");
+  test("decideApprovalGate：Bash 非文件操作命令（npm/python）→ reject（bash-sandbox）", () => {
+    const d = decideApprovalGate({ tool: "bash", args: "npm run build" });
+    assert.equal(d.action, "reject");
+    if (d.action === "reject") assert.ok(d.reason.includes("bash-sandbox"), `理由含门控标识（${d.reason}）`);
+    assert.equal(decideApprovalGate({ tool: "bash", args: "python -c 'print(1)'" }).action, "reject");
   });
 
-  test("decideApprovalGate：bash 无 args（纯工具名）→ 仍 reject", () => {
+  test("decideApprovalGate：Bash 空命令（无 args）→ reject（fail-closed）", () => {
     assert.equal(decideApprovalGate({ tool: "bash" }).action, "reject");
+  });
+
+  test("decideApprovalGate：Bash 命令 JSON 形态（args 含 command 字段）→ 提取命令后沙箱判定", () => {
+    const root = process.cwd();
+    const d = decideApprovalGate(
+      { tool: "bash", args: JSON.stringify({ command: "echo hi > a.md", timeout: 10 }) },
+      { workspaceRoot: root },
+    );
+    assert.equal(d.action, "approve", "JSON command 字段提取后判定");
+    const reject = decideApprovalGate(
+      { tool: "bash", args: JSON.stringify({ command: "echo hi > /tmp/x" }) },
+      { workspaceRoot: root },
+    );
+    assert.equal(reject.action, "reject", "JSON command 沙箱外路径 reject");
   });
 
   test("decideApprovalGate：白名单 screen_* → approve（程序化秒批）", () => {
@@ -149,10 +178,10 @@ export async function run() {
     assert.equal(decideApprovalGate({ tool: "screen_layout_windows", args: "target=left" }).action, "approve");
   });
 
-  test("decideApprovalGate：bash 参数含布局 API → Bash 门控 reject（bash-gate 而非 layout-win32）", () => {
+  test("decideApprovalGate：bash 参数含布局 API → 沙箱 reject（bash-sandbox 而非 layout-win32——powershell 非文件操作命令）", () => {
     const d = decideApprovalGate({ tool: "bash", args: 'powershell -Command "SetWindowPos(hwnd,0,0)"' });
     assert.equal(d.action, "reject");
-    if (d.action === "reject") assert.ok(d.reason.includes("bash-gate"), `理由含 bash-gate（${d.reason}）`);
+    if (d.action === "reject") assert.ok(d.reason.includes("bash-sandbox"), `理由含门控标识（${d.reason}）`);
   });
 
   test("decideApprovalGate：观测面板（brain-dashboard）→ 布局保护 reject（保留 layout-observe）", () => {
@@ -186,6 +215,161 @@ export async function run() {
     assert.deepEqual([...APPROVAL_GATE_ALLOW_PREFIXES], ["screen_"], "白名单前缀常量");
   });
 
+  // ---- decideBashSandbox（plan 38 沙箱门控纯函数：文件白名单 + 路径 workspace 检查 + fail-closed）----
+  const wsRoot = mkdtempSync(join(tmpdir(), "sandbox-test-"));
+
+  test("decideBashSandbox：白名单命令 workspace 内 approve（读写/目录/查找）", () => {
+    assert.equal(decideBashSandbox("echo hello > notes.md", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("cat src/a.ts", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("mkdir -p dir/sub", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("rm -rf dist", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("grep foo file.txt", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("sed -i 's/a/b/' file", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("find . -name '*.md'", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("ls -la", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("wc -l src/index.ts", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("touch .mypi/x", wsRoot).action, "approve");
+  });
+
+  test("decideBashSandbox：workspace 外路径 reject（绝对路径 / .. 逃逸）", () => {
+    const r1 = decideBashSandbox("echo x > /tmp/out", wsRoot);
+    assert.equal(r1.action, "reject");
+    if (r1.action === "reject") assert.ok(r1.reason.includes("bash-sandbox-path"), `路径逃逸理由（${r1.reason}）`);
+    assert.equal(decideBashSandbox("cat /etc/passwd", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("echo x > ../out", wsRoot).action, "reject", ".. 逃逸 reject");
+    assert.equal(decideBashSandbox("cp a b && echo x > ../../secret", wsRoot).action, "reject");
+  });
+
+  test("decideBashSandbox：非文件操作命令 reject（python/npm/网络/git/node）", () => {
+    assert.equal(decideBashSandbox("python -c 'print(1)'", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("npm install", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("curl http://example.com", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("git status", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("node script.js", wsRoot).action, "reject");
+  });
+
+  test("decideBashSandbox：危险命令黑名单 reject（即使路径在 workspace 内）", () => {
+    const r = decideBashSandbox("dd if=/dev/zero of=x bs=1M count=1", wsRoot);
+    assert.equal(r.action, "reject");
+    if (r.action === "reject") assert.ok(r.reason.includes("bash-dangerous"), `危险命令理由（${r.reason}）`);
+    assert.equal(decideBashSandbox("mkfs /dev/sda", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("shutdown now", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("reboot", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("echo a && dd if=/dev/zero of=x", wsRoot).action, "reject", "组合命令中危险命令 → 全拒");
+  });
+
+  test("decideBashSandbox：变量路径 fail-closed reject（$HOME/$VAR 无法 resolve）", () => {
+    const r1 = decideBashSandbox("echo x > $HOME/out", wsRoot);
+    assert.equal(r1.action, "reject");
+    if (r1.action === "reject") assert.ok(r1.reason.includes("bash-sandbox-path"), `变量路径理由（${r1.reason}）`);
+    assert.equal(decideBashSandbox('cat "$HOME/foo"', wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("echo $VAR > out", wsRoot).action, "reject");
+  });
+
+  test("decideBashSandbox：&> 重定向家族 fail-closed reject（审查 🔴-1——曾当位置参数误判 workspace 内）", () => {
+    assert.equal(decideBashSandbox("echo hi &>/tmp/x", wsRoot).action, "reject", "&> 写 workspace 外");
+    assert.equal(decideBashSandbox("echo hi &>>/tmp/x", wsRoot).action, "reject", "&>> 追加 workspace 外");
+    assert.equal(decideBashSandbox("echo hi >&/tmp/x", wsRoot).action, "reject", ">& workspace 外");
+  });
+
+  test("decideBashSandbox：~ 波浪线 fail-closed reject（审查 🔴-2——曾当 workspace 内路径放行）", () => {
+    assert.equal(decideBashSandbox("echo x > ~/out.txt", wsRoot).action, "reject", "~ 写 HOME");
+    assert.equal(decideBashSandbox("cat ~/.ssh/authorized_keys", wsRoot).action, "reject", "~ 读 HOME");
+  });
+
+  test("decideBashSandbox：进程替换 <(...) fail-closed reject（审查 🟡-2——任意子命令执行）", () => {
+    assert.equal(decideBashSandbox("cat <(echo hi) > out", wsRoot).action, "reject", "进程替换子命令");
+    assert.equal(decideBashSandbox("cat out < <(echo hi)", wsRoot).action, "reject", "重定向进程替换");
+  });
+
+  test("双端行为等价：生成 patch 的 _bash_sandbox_decide 与 TS decideBashSandbox 用例一致（审查 🟡-1 锁双端）", async () => {
+    // 沙箱安全依赖双端一致（TS 判定源 + Python 运行时副本）——行为级断言锁定
+    const { execSync } = await import("node:child_process");
+    const { writeFileSync } = await import("node:fs");
+    const patch = approvalGatePatchCode({ workspaceRoot: wsRoot });
+    const cases = [
+      "echo hello > notes.md",       // 沙箱内写 → approve
+      "cat src/a.ts",                 // 沙箱内读 → approve
+      "echo hi &>/tmp/x",            // &> workspace 外 → reject（🔴-1）
+      "echo x > ~/out.txt",          // ~ HOME → reject（🔴-2）
+      "cat <(echo hi) > out",        // 进程替换 → reject（🟡-2）
+      "rm -rf ../x",                 // .. 逃逸 → reject
+      "echo $VAR > out",             // 变量 → reject
+      "python -c 'print(1)'",        // 非文件操作 → reject
+    ];
+    const tmpPy = join(tmpdir(), `p38-equi-${Date.now()}.py`);
+    writeFileSync(
+      tmpPy,
+      patch + `\nimport json\nws = ${JSON.stringify(wsRoot)}\nout = [_bash_sandbox_decide(c, ws)[0] for c in ${JSON.stringify(cases)}]\nprint(json.dumps(out))\n`,
+    );
+    let pyResults: string[] = [];
+    try {
+      const pyOut = execSync(`python ${tmpPy}`, { encoding: "utf-8", timeout: 15000 }).trim();
+      pyResults = JSON.parse(pyOut) as string[];
+    } finally {
+      rmSync(tmpPy, { force: true });
+    }
+    const tsResults = cases.map((c) => decideBashSandbox(c, wsRoot).action);
+    assert.deepEqual(pyResults, tsResults, "Python 运行时副本与 TS 判定源结果一致");
+  });
+
+  test("decideBashSandbox：通配符基座 workspace 内 approve / 基座逃逸 reject", () => {
+    assert.equal(decideBashSandbox("rm -rf *.md", wsRoot).action, "approve", "*.md 基座 = 当前目录（workspace）");
+    assert.equal(decideBashSandbox("cat src/*.ts", wsRoot).action, "approve", "src/*.ts 基座 = src（workspace 内）");
+    assert.equal(decideBashSandbox("rm -rf /tmp/*.md", wsRoot).action, "reject", "绝对路径通配符基座出 workspace");
+    assert.equal(decideBashSandbox("rm -rf ../x/*.md", wsRoot).action, "reject", ".. 通配符基座逃逸");
+  });
+
+  test("decideBashSandbox：组合命令（&&/;/|/||）逐段全检", () => {
+    assert.equal(decideBashSandbox("echo a && cat b.txt", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("echo a; cat b.txt", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("cat a.txt | grep foo", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("cat a.txt || echo b", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("echo a && cat /etc/passwd", wsRoot).action, "reject", "组合命令中一段逃逸 → 全拒");
+    assert.equal(decideBashSandbox("echo a | npm run build", wsRoot).action, "reject", "管道一段非文件操作 → 全拒");
+  });
+
+  test("decideBashSandbox：重定向路径检查（> >> < 2> 及 fd 重定向跳过）", () => {
+    assert.equal(decideBashSandbox("echo x > out.txt", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("echo x >> log.md", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("cat < in.txt", wsRoot).action, "approve");
+    assert.equal(decideBashSandbox("echo x 2> err.txt", wsRoot).action, "approve", "2>err.txt 提取 err.txt 检查");
+    assert.equal(decideBashSandbox("echo x > /etc/passwd", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("cat < /etc/passwd", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("echo x >> ../log", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("echo x 2>&1 > out.txt", wsRoot).action, "approve", "fd 重定向 2>&1 跳过（非文件路径）");
+  });
+
+  test("decideBashSandbox：空命令 / 无有效段 → reject（fail-closed）", () => {
+    assert.equal(decideBashSandbox("", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("   ", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox(";", wsRoot).action, "reject");
+    assert.equal(decideBashSandbox("&&", wsRoot).action, "reject", "只有分隔符无命令");
+  });
+
+  test("decideBashSandbox：fileOps/dangerous 可配注入（测试）", () => {
+    assert.equal(decideBashSandbox("touch x", wsRoot, { fileOps: ["touch"] }).action, "approve");
+    assert.equal(decideBashSandbox("echo x", wsRoot, { fileOps: ["touch"] }).action, "reject", "echo 不在注入白名单");
+    assert.equal(decideBashSandbox("echo x", wsRoot, { dangerous: ["echo"] }).action, "reject", "危险黑名单注入生效");
+  });
+
+  test("decideBashSandbox：BASH_FILE_OPS / BASH_DANGEROUS 常量内容", () => {
+    assert.ok(BASH_FILE_OPS.includes("echo"), "白名单含 echo");
+    assert.ok(BASH_FILE_OPS.includes("rm"), "白名单含 rm");
+    assert.ok((BASH_DANGEROUS as readonly string[]).includes("dd"), "黑名单含 dd");
+    assert.ok(BASH_DANGEROUS.includes("mkfs"), "黑名单含 mkfs");
+    assert.ok(!(BASH_FILE_OPS as readonly string[]).includes("dd"), "危险命令不在白名单");
+  });
+
+  test("extractBashCommand：命令字符串 / JSON command / 非 command JSON / 空", () => {
+    assert.equal(extractBashCommand({ tool: "bash", args: "echo hi" }), "echo hi");
+    assert.equal(extractBashCommand({ tool: "bash", args: '{"command":"echo hi","timeout":5}' }), "echo hi");
+    assert.equal(extractBashCommand({ tool: "bash", args: '{"x":1}' }), '{"x":1}', "非 command JSON → 原样返回");
+    assert.equal(extractBashCommand({ tool: "bash" }), "");
+  });
+
+  rmSync(wsRoot, { recursive: true, force: true });
+
   // ---- approvalGatePatchCode：monkey-patch 关键段 ----
   test("approvalGatePatchCode：包含 monkey-patch 关键段（_OpenHandsACPBridge/request_permission/reject/开关）", () => {
     const code = approvalGatePatchCode();
@@ -201,13 +385,16 @@ export async function run() {
     assert.ok(code.includes("_apply_approval_gate()"), "patch 自执行");
   });
 
-  test("approvalGatePatchCode：三态门控关键段（Bash reject / 白名单 approve / SelectedOutcome）", () => {
+  test("approvalGatePatchCode：三态门控关键段（Bash 沙箱 / 白名单 approve / SelectedOutcome）", () => {
     const code = approvalGatePatchCode();
-    // Bash 规则
+    // Bash 沙箱（plan 38）
     assert.ok(code.includes('_BASH_TOOL_NAMES = ['), "含 Bash 工具名列表");
     assert.ok(code.includes('"bash"'), "含默认 Bash 工具名 bash");
-    assert.ok(code.includes("bash 工具被门控拒绝"), "含 Bash reject 理由");
-    assert.ok(code.includes("bash-gate"), "含门控标识 bash-gate");
+    assert.ok(code.includes("def _bash_sandbox_decide"), "含沙箱判定函数（镜像 TS decideBashSandbox）");
+    assert.ok(code.includes("def _bash_command"), "含 Bash 命令提取函数");
+    assert.ok(code.includes("bash 非文件操作命令被拒绝"), "含非文件操作 reject 理由");
+    assert.ok(code.includes("bash-sandbox"), "含沙箱门控标识 bash-sandbox");
+    assert.ok(code.includes("bash-dangerous"), "含危险命令标识 bash-dangerous");
     // 白名单
     assert.ok(code.includes('_ALLOW_PREFIXES = ['), "含白名单前缀列表");
     assert.ok(code.includes('"screen_"'), "含默认白名单前缀 screen_");
@@ -216,11 +403,43 @@ export async function run() {
     // approve 响应（SelectedOutcome(selected)——ACP 协议 outcome 判别值）
     assert.ok(code.includes("SelectedOutcome(outcome=\"selected\")"), "approve 响应用 SelectedOutcome(selected)");
     assert.ok(code.includes("def _approve_response"), "含 approve 响应构造函数");
-    // 三态判定函数（布局 → Bash → 白名单 → pass）
+    // 三态判定函数（布局 → Bash 沙箱 → 白名单 → pass）
     assert.ok(code.includes("def _decide(tool_call)"), "含三态判定函数 _decide");
     assert.ok(code.includes('return ("pass", None)'), "含 pass 兜底分支");
     assert.ok(code.includes('return ("approve", None)'), "含 approve 分支");
     assert.ok(code.includes('return ("reject", reason)'), "含 reject 分支");
+  });
+
+  test("approvalGatePatchCode：Bash 沙箱数据内嵌（fileOps/dangerous/workspaceRoot——方案 A 生成）", () => {
+    const ws = join("workspace", "root");
+    const code = approvalGatePatchCode({ workspaceRoot: ws });
+    assert.ok(code.includes("_BASH_FILE_OPS = ["), "含文件操作白名单列表");
+    assert.ok(code.includes("_BASH_DANGEROUS = ["), "含危险黑名单列表");
+    assert.ok(code.includes('"echo"'), "白名单默认含 echo");
+    assert.ok(code.includes('"dd"'), "黑名单默认含 dd");
+    assert.ok(code.includes(`_WORKSPACE_ROOT = "${ws.replace(/\\/g, "\\\\")}"`), "workspaceRoot 生成时内嵌（pyStr 转义）");
+    // 自定义注入
+    const custom = approvalGatePatchCode({
+      workspaceRoot: join("x", "y"),
+      fileOps: ["touch", "echo"],
+      dangerous: ["mkfs"],
+    });
+    assert.ok(custom.includes("_BASH_FILE_OPS = ["), "自定义白名单列表");
+    assert.ok(custom.includes('"touch"'), "自定义白名单含 touch");
+    assert.ok(!custom.includes('"rm"'), "自定义白名单不含默认 rm");
+    assert.ok(custom.includes('"mkfs"'), "自定义黑名单含 mkfs");
+    assert.ok(custom.includes('_WORKSPACE_ROOT = "x\\\\y"'), "自定义 workspaceRoot 内嵌（pyStr 转义）");
+  });
+
+  test("approvalGatePatchCode：Bash 命令提取函数（raw_input.command / title -c / 字符串参数）", () => {
+    const code = approvalGatePatchCode();
+    assert.ok(code.includes('raw.get("command")'), "raw_input dict 形态提取 command");
+    assert.ok(code.includes('getattr(raw, "command", None)'), "raw_input 对象形态提取 command");
+    assert.ok(code.includes("def _bash_command_from_title"), "含 title 命令提取函数");
+    assert.ok(code.includes("(?:-c|--command)"), "title 提取支持 bash -c 形态");
+    assert.ok(code.includes("_bash_command(tool_call)"), "_decide 调 _bash_command 提取命令");
+    assert.ok(code.includes("_bash_sandbox_decide(cmd, _WORKSPACE_ROOT)"), "_decide 沙箱判定用内嵌 workspaceRoot");
+    assert.ok(!code.includes("bash 工具被门控拒绝"), "旧无条件 Bash reject 文案已移除（沙箱替代）");
   });
 
   test("approvalGatePatchCode：默认布局保护模式 1 条内嵌（观测面板；窗口移动类已移除——plan 36）", () => {
@@ -242,9 +461,10 @@ export async function run() {
     assert.ok(code.includes("enabled=false"), "注明禁用原因");
     assert.ok(!code.includes("def _apply_approval_gate"), "不含 patch 主体（no-op 不注入）");
     assert.ok(!code.includes("def _decide"), "不含三态判定函数");
+    assert.ok(!code.includes("def _bash_sandbox_decide"), "不含沙箱判定函数（no-op）");
     assert.ok(!code.includes("DeniedOutcome"), "不含 reject 响应构造（no-op）");
     assert.ok(!code.includes("SelectedOutcome"), "不含 approve 响应构造（no-op）");
-    assert.ok(!code.includes("bash-gate"), "不含 Bash 门控（no-op）");
+    assert.ok(!code.includes("bash-sandbox"), "不含 Bash 沙箱门控（no-op）");
   });
 
   test("approvalGatePatchCode：自定义 layoutPatterns 注入到生成的 Python", () => {
@@ -275,9 +495,10 @@ export async function run() {
     assert.ok(code.includes("command.strip().split()[0]"), "raw_input 命令首词提取");
   });
 
-  test("approvalGatePatchCode：生成代码无盘符硬编码（no-user-path）", () => {
-    const code = approvalGatePatchCode();
+  test("approvalGatePatchCode：生成代码无盘符硬编码（no-user-path——传逻辑路径 workspaceRoot 不引入盘符）", () => {
+    const code = approvalGatePatchCode({ workspaceRoot: join("workspace", "root") });
     assert.equal(/\b[A-Za-z]:[\\/]/.test(code), false, "无盘符路径");
+    assert.ok(code.includes('_WORKSPACE_ROOT = "workspace\\\\root"'), "逻辑路径内嵌无盘符");
   });
 
   // 顺序执行（真正串行——沿用本项目模式）

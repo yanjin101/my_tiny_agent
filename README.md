@@ -56,7 +56,7 @@
 
 ## 壳侧审批门控（approval-gate，2026-08-12 接线结论）
 
-**定位**：约束大脑/小脑（kimi ACP 子进程）的 built-in 工具（bash/read）。**Bash 物理禁用**（大脑/小脑禁 bash，走捷径行为根除——三分屏操作面走 screen_* 点图标）+ 布局保护 + 白名单秒批。模块 `src/openhands-client/approval-gate.ts`（曾用名 `acp-hook`，2026-08-12 改名）。
+**定位**：约束大脑/小脑（kimi ACP 子进程）的 built-in 工具（bash/read）。**Bash 沙箱门控**（大脑/小脑 bash 只允许 workspace 内文件读写——复盘迭代底座，其他 reject，plan 38）+ 布局保护 + 白名单秒批。模块 `src/openhands-client/approval-gate.ts`（曾用名 `acp-hook`，2026-08-12 改名）。
 
 **接线结论（源码取证，2026-08-12）**——ACP 协议 wire 细节由 agent-server 壳内处理，消费层只定义审批决策：
 
@@ -80,7 +80,7 @@ kimi acp-server（大脑 runtime）                 agent-server 进程（壳）
 **关键结论**：
 1. **kimi 侧权限链路完整**——不是"kimi 不支持 acp 审批"：policy 链 fallback-ask 保证任何工具必然产 ask，interaction-bridge 必然发 `session/request_permission`。
 2. **壳侧唯一决策端 = `_OpenHandsACPBridge.request_permission` 回调**（`openhands-sdk/.../acp_agent.py:1410`，ACP client SDK `acp/client/router.py` 自动路由）——当前 openhands 实现**硬编码 auto-approve**，这是 Bash 能执行的根本原因。
-3. **approval-gate = monkey-patch 该回调**（Bash reject + 白名单 approve + 布局保护），agent-server 进程内裁决，不经协议传递、对 kimi 透明不可绕过。
+3. **approval-gate = monkey-patch 该回调**（Bash 沙箱门控 + 白名单 approve + 布局保护），agent-server 进程内裁决，不经协议传递、对 kimi 透明不可绕过。
 4. **归属分层**：ACP 协议 wire 由 agent-server 处理，不暴露消费层——openhands-client 只定义审批决策 + 生成 patch 指令，由 service-manager 注入（wrapper 先 exec patch 再 runpy 起 agent-server，`APPROVAL_GATE_ENABLED=false` 可关）。
 
 > **取证注意（防误判）**：ACP 协议层 JSON-RPC 往返走 stdio 通道，**不落盘 events 目录**——查"kimi 是否发 request_permission"不能用 events 文件 grep（会得到假阴性），要看壳进程日志或直接测壳回调。

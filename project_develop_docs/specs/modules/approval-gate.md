@@ -117,3 +117,30 @@ export function approvalGatePatchCode(opts?: ApprovalGateOptions): string;
 - monkey-patch 实际注入（agent-server 启动入口 patch）——端到端验证：ACP 会话 manual → 大脑调 bash（布局命中）→ 被 reject
 - 布局保护规则初始内容（复用归档模式）——端到端场景设计时定
 - ~~guardrail LLM 真实接入（env GUARDRAIL_MODEL）~~ ✅ 归档（2026-08-10，用户拍板待办冻结；hook 保持确定性规则，spec 保留 guardrail 设计结论）
+
+## 落地登记（2026-08-13 plan 38：沙箱门控——Bash 从无条件 reject → workspace 内文件读写放行）
+
+> 背景：大脑自治闭环需要读写自己的文件（复盘迭代：workflow/坑记录/审计）。当前 Bash 无条件 reject（plan 35）——大脑无法脚本操作文件。用户拍板：**只运行对自身 workspace 内文件读写的 bash，其他 bash 全 reject**（沙箱门控——底座功能）。
+
+**沙箱判定规则（用户拍板 + 讨论定稿）**：
+
+```
+decideBashSandbox(command, workspaceRoot):
+  ① 拆分：&& / ; / | 分隔子命令，逐段检查（组合命令全检）
+  ② 每段判定：
+     a. 命令名 ∈ 文件操作白名单（echo/printf/cat/tee/touch/mkdir/mv/cp/rm/ls/head/tail/wc/grep/sed/find/chmod 等文件类）
+     b. 提取路径 token（重定向 > >> < 后 + 命令参数中的路径）
+     c. resolve → 必须在 workspace 前缀内（项目根 + .mypi + goal_memory）
+  ③ 全部满足 → approve（沙箱内文件读写）
+     任一不满足 / 无法解析 → reject（fail-closed 安全优先——沙箱是安全底座，漏判代价 > 误拦）
+```
+
+**判定边界**：
+- 通配符（`*.md`）：基座目录在 workspace 内 → 允许；否则 reject
+- 变量路径（`$HOME`/`$VAR`）：无法 resolve → fail-closed reject（大脑改绝对路径）
+- 非文件操作（python -c / npm install / 网络）：不在白名单 → reject
+- **kimi bash 前提**（源码取证）：命令执行 = `cd <cwd> && <command>`（cwd = 会话 working_dir = workspace）——相对路径默认在沙箱内
+
+**落点**：approval-gate.ts（TS `decideApprovalGate` Bash 分支 + Python patch `_decide` 双端同步）；`workspaceRoot` = env 注入（`OH_PROJECT_ROOT` / wrapper 配置）；`decideBashSandbox` 纯函数 + 测试。
+
+**设计原则**：确定性工程（文件操作白名单 + 路径检查 = 程序化强制，不靠 LLM 自觉）；fail-closed（无法解析 reject——安全底座）。

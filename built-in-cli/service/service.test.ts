@@ -351,7 +351,9 @@ export async function run() {
       assert.ok(wrapper.includes("exec(compile(_f.read(), _patch_file, \"exec\"))"), "wrapper exec patch");
       assert.ok(wrapper.includes("APPROVAL_GATE_PATCH_FILE"), "wrapper 读 env patch 路径");
       const patch = readFileSync(patchPath, "utf-8");
-      assert.ok(patch.includes("bash-gate"), "patch 含 Bash 门控规则（约束 3）");
+      assert.ok(patch.includes("bash-sandbox"), "patch 含 Bash 沙箱门控规则（plan 38——workspace 内文件读写放行）");
+      assert.ok(patch.includes("def _bash_sandbox_decide"), "patch 含沙箱判定函数（TS 生成内嵌）");
+      assert.ok(patch.includes(tmp.replace(/\\/g, "\\\\")), "patch 内嵌 workspaceRoot = projectRoot（pyStr 转义）");
       assert.ok(patch.includes('"screen_"'), "patch 含白名单前缀");
       assert.ok(patch.includes("SelectedOutcome(outcome=\"selected\")"), "patch 含 approve 响应");
       // 门控规则 = 单一事实源（approvalGatePatchCode 生成，非 service 内嵌复制）

@@ -8,9 +8,10 @@
 // 机制：每次工具执行前**程序化判定**（非主 agent/LLM 自觉）——大脑/小脑（kimi
 //   acp 子进程）调工具 → kimi 权限门（manual → fallback-ask）→ ACP
 //   request_permission → **壳 _OpenHandsACPBridge.request_permission 回调（决策端，
-//   当前 auto-approve）**。本模块定义门控判定（约束 3 Bash 门控，plan 35）：
+//   当前 auto-approve）**。本模块定义门控判定（约束 3 Bash 门控，plan 35 → plan 38 沙箱门控）：
 //     - 观测面板保护命中（LAYOUT_GUARD_PATTERNS）→ reject（拒绝执行）
-//     - Bash 工具 → reject（物理禁 bash——走捷径行为根除，三分屏操作面走 screen_* 点图标）
+//     - Bash 工具 → decideBashSandbox（沙箱门控 plan 38：workspace 内文件读写 approve，
+//       其他（workspace 外路径/非文件操作/危险命令/无法解析）→ reject——fail-closed 安全底座）
 //     - 白名单工具（screen_* MCP 等）→ approve（程序化秒批，不卡审批）
 //     - 其他 → 调原方法放行
 // 本模块是**纯定义**（判定函数 + monkey-patch 指令字符串），不改 openhands-sdk
@@ -21,6 +22,8 @@
 // 依赖方向：零业务模块依赖（纯函数 + 字符串生成）；无盘符硬编码。
 // =============================================================================
 
+import path from "node:path";
+
 /** 审批门控选项（对齐 spec 接口定义） */
 export interface ApprovalGateOptions {
   /** 布局保护规则（[regex, desc, id]——复用归档 LAYOUT_GUARD_PATTERNS 模式） */
@@ -29,6 +32,11 @@ export interface ApprovalGateOptions {
   bashToolNames?: string[];
   /** 白名单工具名前缀（默认 ["screen_"]——小脑 screen_* MCP 工具，程序化秒批不卡审批） */
   allowPrefixes?: string[];
+  /** Bash 沙箱 workspaceRoot（patch 生成时内嵌——默认 env OH_PROJECT_ROOT ?? process.cwd()） */
+  workspaceRoot?: string;
+  /** Bash 沙箱白名单/黑名单可配（patch 生成时内嵌；默认 BASH_FILE_OPS / BASH_DANGEROUS） */
+  fileOps?: readonly string[];
+  dangerous?: readonly string[];
   /** 开关（默认 true；false = 生成的 patch 为 no-op，恢复壳原生 auto-approve） */
   enabled?: boolean;
 }
@@ -53,6 +61,172 @@ export interface DecideApprovalGateOptions {
   layoutPatterns?: Array<[string, string, string]>;
   bashToolNames?: string[];
   allowPrefixes?: string[];
+  /** Bash 沙箱 workspaceRoot（默认 env OH_PROJECT_ROOT ?? process.cwd()） */
+  workspaceRoot?: string;
+  /** Bash 沙箱白名单/黑名单可配（测试注入；默认 BASH_FILE_OPS / BASH_DANGEROUS） */
+  bashFileOps?: readonly string[];
+  bashDangerous?: readonly string[];
+}
+
+// ---------------------------------------------------------------------------
+// 沙箱门控（plan 38：Bash 从无条件 reject → workspace 内文件读写放行）
+// 确定性工程：文件操作白名单 + 路径 workspace 检查 + fail-closed（无法解析 reject）
+// ---------------------------------------------------------------------------
+
+/** 文件操作命令白名单（命令名——bash 子命令首词；不在白名单的命令 → reject 非文件操作） */
+export const BASH_FILE_OPS = [
+  "echo", "printf", "cat", "tee", "touch", "mkdir", "mv", "cp", "rm",
+  "ls", "head", "tail", "wc", "grep", "sed", "find", "chmod", "chown",
+] as const;
+
+/** 危险命令黑名单（绝对禁止——即使路径在 workspace 内也 reject） */
+export const BASH_DANGEROUS = ["mkfs", "format", "shutdown", "reboot", "dd"] as const;
+
+/** Bash 沙箱判定选项（workspaceRoot 注入 + 白名单可配——测试注入） */
+export interface BashSandboxOptions {
+  workspaceRoot: string;
+  fileOps?: readonly string[];
+  dangerous?: readonly string[];
+}
+
+/** fd 重定向 token（2>&1 / 1 / &1——非文件路径） */
+const FD_REDIRECT_RE = /^\d*&?\d*$/;
+
+/** 重定向前缀（> / >> / < / 2> / 2>&1 / &> / &>> / >&——匹配后取剩余路径部分；
+ *   &> 家族（审查 🔴-1：&>/tmp/x 曾落入位置参数误判 workspace 内） */
+const REDIRECT_RE = /^(?:\d+)?[&<>]+/;
+
+/** 通配符字符（* ? [——取基座目录解析） */
+const GLOB_CHARS_RE = /[*?[]/;
+
+/** 拆分组合命令（&& / || / | / ; 分隔子命令——逐段全检） */
+function splitBashSegments(command: string): string[] {
+  return command
+    .split(/\s*(?:&&|\|\||\||;)\s*/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/** 剥外层引号（"..." / '...'，支持嵌套剥多层） */
+function stripQuotes(token: string): string {
+  let t = token.trim();
+  while (
+    t.length >= 2 &&
+    ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))
+  ) {
+    t = t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+/** 提取候选路径 token（重定向 > >> < 2> 后 + 位置参数；跳过选项 / fd 重定向） */
+function extractPathCandidates(tokens: string[]): string[] {
+  const candidates: string[] = [];
+  for (const tok of tokens.slice(1)) {
+    if (FD_REDIRECT_RE.test(tok)) continue; // fd 重定向（2>&1 等）非文件路径
+    const rm = REDIRECT_RE.exec(tok);
+    if (rm) {
+      const rest = tok.slice(rm[0].length);
+      if (rest.length > 0) candidates.push(rest); // >out.txt → out.txt
+      continue;
+    }
+    if (tok.startsWith("-") && tok !== "-") continue; // 选项（-r/--force；单独 "-" = stdin 位置参数）
+    candidates.push(tok);
+  }
+  return candidates;
+}
+
+/** 候选路径 → 归一化绝对路径（相对 workspace 解析）；无法解析 → null（fail-closed） */
+function resolveSandboxPath(token: string, workspaceRoot: string): string | null {
+  const p = stripQuotes(token);
+  if (p.length === 0) return null;
+  if (p.includes("$") || p.includes("`")) return null; // 变量/命令替换无法解析（fail-closed）
+  if (p.startsWith("~")) return null; // ~ 波浪线展开（HOME——审查 🔴-2：曾当 workspace 内路径放行，fail-closed）
+  if (p.startsWith("(")) return null; // 进程替换 <(...)/>(...)（审查 🟡-2：rest 以 ( 开头 = 括号内任意子命令执行，fail-closed）
+  let target = p;
+  const globIdx = p.search(GLOB_CHARS_RE);
+  if (globIdx >= 0) {
+    // 通配符：取基座目录（通配符前的目录部分）——*.md → 当前目录；sub/*.md → sub
+    const base = p.slice(0, globIdx);
+    const slashIdx = base.lastIndexOf("/");
+    target = slashIdx >= 0 ? base.slice(0, slashIdx) || "." : ".";
+  }
+  return path.normalize(path.resolve(workspaceRoot, target));
+}
+
+/** 归一化前缀检查（Windows 大小写不敏感；root + sep 防根前缀误匹配同前缀兄弟目录） */
+function isWithinWorkspace(resolved: string, workspaceRoot: string): boolean {
+  const root = path.normalize(workspaceRoot);
+  const r = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const rt = process.platform === "win32" ? root.toLowerCase() : root;
+  return r === rt || r.startsWith(rt + path.sep);
+}
+
+/**
+ * Bash 沙箱判定（纯函数，plan 38）：只放行"对 workspace 内文件读写"的 bash，其他 reject（fail-closed）。
+ * 判定流程（确定性工程——程序化强制，非 LLM 自觉）：
+ *   ① 拆分组合命令（&& / || / | / ; 分隔子命令）——逐段全检（任一不满足 → reject）
+ *   ② 每段：
+ *      a. 命令名 ∈ 文件操作白名单（BASH_FILE_OPS）；命中危险黑名单（BASH_DANGEROUS）→ reject
+ *      b. 提取候选路径 token（重定向 > >> < 2> 后 + 命令参数）→ resolve → 必须在 workspace 前缀内
+ *   ③ 全部满足 → approve；任一不满足 / 无法解析 → reject（fail-closed——沙箱是安全底座，漏判代价 > 误拦）
+ * 判定边界：通配符（*.md）取基座目录检查（基座在 workspace 内 → 允许）；变量路径（$HOME/$VAR）
+ *   无法 resolve → fail-closed reject；非文件操作（python -c / npm / 网络）不在白名单 → reject；
+ *   危险命令即使路径在 workspace 内 → reject；`..` 逃逸 resolve 后出 workspace → reject。
+ * kimi bash 前提（源码取证）：命令执行 = cd <cwd> && <command>（cwd = workspace）——相对路径默认在沙箱内。
+ */
+export function decideBashSandbox(
+  command: string,
+  workspaceRoot: string,
+  opts: Pick<BashSandboxOptions, "fileOps" | "dangerous"> = {},
+): { action: "approve" } | { action: "reject"; reason: string } {
+  const fileOps = opts.fileOps ?? BASH_FILE_OPS;
+  const dangerous = opts.dangerous ?? BASH_DANGEROUS;
+  const segments = splitBashSegments(command ?? "");
+  if (segments.length === 0) {
+    return { action: "reject", reason: "bash 命令为空（fail-closed）（bash-sandbox）" };
+  }
+  for (const seg of segments) {
+    const tokens = seg.split(/\s+/);
+    const cmd = tokens[0];
+    if (dangerous.includes(cmd)) {
+      return { action: "reject", reason: `bash 危险命令被拒绝（${cmd}）（bash-dangerous）` };
+    }
+    if (!fileOps.includes(cmd)) {
+      return { action: "reject", reason: `bash 非文件操作命令被拒绝（${cmd}）（bash-sandbox）` };
+    }
+    for (const cand of extractPathCandidates(tokens)) {
+      const resolved = resolveSandboxPath(cand, workspaceRoot);
+      if (resolved === null) {
+        return { action: "reject", reason: `bash 路径无法解析被拒绝（${cand}）（bash-sandbox-path）` };
+      }
+      if (!isWithinWorkspace(resolved, workspaceRoot)) {
+        return { action: "reject", reason: `bash 路径超出工作区被拒绝（${cand}）（bash-sandbox-path）` };
+      }
+    }
+  }
+  return { action: "approve" };
+}
+
+/**
+ * 提取 Bash 完整命令（tool_call → 命令字符串）。形态：
+ *   - args 直接为命令字符串（"echo hi"）——kimi Bash 工具 args
+ *   - args 为 JSON 对象（{"command": "..."}）——取 command 字段
+ * 注：ACP 形态下壳回调收到 ToolCallUpdate（title/raw_input），TS 侧 decideApprovalGate
+ *   主要消费 args；title/raw_input 提取由 Python patch 侧 _bash_command 承担（同源逻辑）。
+ */
+export function extractBashCommand(toolCall: { tool: string; args?: string }): string {
+  const raw = (toolCall.args ?? "").trim();
+  if (raw.length === 0) return "";
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { command?: unknown };
+      if (typeof parsed.command === "string") return parsed.command.trim();
+    } catch {
+      // 非 JSON → 原样返回
+    }
+  }
+  return raw;
 }
 
 /** 布局保护模式（仅观测面板——窗口移动类已移除，plan 36 决策 5：小脑可执行，
@@ -89,9 +263,10 @@ export function guardrailDecision(
 }
 
 /**
- * 门控决策（三态，约束 3 Bash 门控——plan 35）。判定顺序（优先级从高到低）：
+ * 门控决策（三态，约束 3 Bash 门控——plan 35 → plan 38 沙箱门控）。判定顺序（优先级从高到低）：
  *   1. 观测面板保护命中（guardrailDecision）→ reject（观测面板干扰观测，最严格）
- *   2. Bash 工具名匹配 → reject（物理禁 bash——无脚本捷径，三分屏操作面走 screen_* 点图标）
+ *   2. Bash 工具名匹配 → decideBashSandbox 沙箱判定（workspace 内文件读写 → approve；
+ *      workspace 外路径/非文件操作/危险命令/无法解析 → reject——fail-closed 安全底座）
  *   3. 白名单前缀匹配 → approve（程序化秒批，不卡正常 screen_* 操作审批）
  *   4. 其他 → pass（调原方法放行，壳原生 auto-approve）
  * - tool 名大小写不敏感（kimi tool 名恒小写，防御性 toLowerCase——对齐 guardrailDecision
@@ -106,14 +281,18 @@ export function decideApprovalGate(
   // 1 布局保护（默认 LAYOUT_GUARD_PATTERNS）
   const reason = guardrailDecision(toolCall, opts.layoutPatterns);
   if (reason !== null) return { action: "reject", reason };
-  // 2 Bash → reject
+  // 2 Bash → 沙箱门控（plan 38：workspace 内文件读写 approve；其他 reject——fail-closed）
   const name = (toolCall.tool ?? "").trim().toLowerCase();
   const bashNames = opts.bashToolNames ?? [...BASH_TOOL_NAMES];
   if (bashNames.includes(name)) {
-    return {
-      action: "reject",
-      reason: `bash 工具被门控拒绝（Bash 门控——无脚本捷径，三分屏操作面走 screen_* 点图标）（bash-gate）`,
-    };
+    const command = extractBashCommand(toolCall);
+    const workspaceRoot = opts.workspaceRoot ?? process.env.OH_PROJECT_ROOT ?? process.cwd();
+    const verdict = decideBashSandbox(command, workspaceRoot, {
+      fileOps: opts.bashFileOps,
+      dangerous: opts.bashDangerous,
+    });
+    if (verdict.action === "approve") return { action: "approve" };
+    return { action: "reject", reason: verdict.reason };
   }
   // 3 白名单前缀 → approve
   const allowPrefixes = opts.allowPrefixes ?? [...APPROVAL_GATE_ALLOW_PREFIXES];
@@ -144,8 +323,8 @@ function pyPatterns(patterns: Array<[string, string, string]>): string {
     .join("\n");
 }
 
-/** 生成 Python 字符串列表源码（Bash 工具名 / 白名单前缀） */
-function pyStrList(items: string[]): string {
+/** 生成 Python 字符串列表源码（Bash 工具名 / 白名单前缀 / 沙箱白名单黑名单） */
+function pyStrList(items: readonly string[]): string {
   return items.map((s) => `    "${pyStr(s)}",`).join("\n");
 }
 
@@ -154,8 +333,11 @@ const _PATCH_BODY_TEMPLATE = (
   patterns: Array<[string, string, string]>,
   bashNames: string[],
   allowPrefixes: string[],
+  fileOps: readonly string[],
+  dangerous: readonly string[],
+  workspaceRoot: string,
 ) => `import logging
-import os
+import os as _os
 import re as _re
 
 _LOG = logging.getLogger("approval_gate")
@@ -165,7 +347,7 @@ _LAYOUT_GUARD_PATTERNS = [
 ${pyPatterns(patterns)}
 ]
 
-# Bash 工具名（与 TS 侧 BASH_TOOL_NAMES 同源——Bash → reject，物理禁脚本捷径）
+# Bash 工具名（与 TS 侧 BASH_TOOL_NAMES 同源——Bash → 沙箱判定，plan 38）
 _BASH_TOOL_NAMES = [
 ${pyStrList(bashNames)}
 ]
@@ -175,6 +357,24 @@ ${pyStrList(bashNames)}
 _ALLOW_PREFIXES = [
 ${pyStrList(allowPrefixes)}
 ]
+
+# Bash 沙箱（plan 38——与 TS 侧 BASH_FILE_OPS / BASH_DANGEROUS 同源，生成时内嵌数据）
+# 文件操作白名单（命令名——不在白名单的命令 → reject 非文件操作）
+_BASH_FILE_OPS = [
+${pyStrList(fileOps)}
+]
+
+# 危险命令黑名单（绝对禁止——即使路径在 workspace 内也 reject）
+_BASH_DANGEROUS = [
+${pyStrList(dangerous)}
+]
+
+# 沙箱根（workspaceRoot——与 TS decideApprovalGate 的 workspaceRoot 同源，生成时内嵌）
+_WORKSPACE_ROOT = "${pyStr(workspaceRoot)}"
+
+_FD_REDIRECT_RE = _re.compile(r"^\\d*&?\\d*$")
+_REDIRECT_RE = _re.compile(r"^(?:\\d+)?[&<>]+")
+_GLOB_CHARS_RE = _re.compile(r"[*?[]")
 
 _PATCH_MARKER = "_approval_gate_patched"
 
@@ -247,17 +447,140 @@ def _layout_reject(tool_call):
     return None
 
 
+def _bash_command(tool_call):
+    """提取 Bash 完整命令（镜像 TS extractBashCommand）：raw_input/arguments/args 的 command 字段
+    → 字符串参数 → title 兜底。ACP ToolCallUpdate 形态：raw_input.command（dict 兼容 arguments/args/command）。"""
+    if tool_call is None:
+        return ""
+    if isinstance(tool_call, dict):
+        raw = tool_call.get("raw_input") or tool_call.get("rawInput")
+        if isinstance(raw, dict) and raw.get("command"):
+            return str(raw["command"])
+        for key in ("arguments", "args", "command"):
+            val = tool_call.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+            if isinstance(val, dict) and val.get("command"):
+                return str(val["command"])
+        return _bash_command_from_title(str(tool_call.get("title") or ""))
+    raw = getattr(tool_call, "raw_input", None)
+    if isinstance(raw, dict) and raw.get("command"):
+        return str(raw["command"])
+    cmd_attr = getattr(raw, "command", None) if raw is not None else None
+    if cmd_attr:
+        return str(cmd_attr)
+    for attr in ("arguments", "args", "command"):
+        val = getattr(tool_call, attr, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        if isinstance(val, dict) and val.get("command"):
+            return str(val["command"])
+    return _bash_command_from_title(str(getattr(tool_call, "title", None) or ""))
+
+
+def _bash_command_from_title(title):
+    """title 形态 "Running: bash -c <command>" → 提取 -c 后命令；无 -c → 去前缀取余。"""
+    text = str(title or "").strip()
+    for prefix in ("running:", "bash:", "tool:"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    m = _re.match(r"^bash(?:\s+(?:-c|--command))?\s*", text, _re.S)
+    if m:
+        text = text[m.end():].strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\\\"":
+        text = text[1:-1].strip()
+    return text
+
+
+def _bash_path_candidates(tokens):
+    """提取候选路径 token（镜像 TS extractPathCandidates）：重定向（> >> < 2>）后 + 位置参数（跳过选项 / fd 重定向）。"""
+    candidates = []
+    for tok in tokens:
+        if _FD_REDIRECT_RE.match(tok):
+            continue
+        m = _REDIRECT_RE.match(tok)
+        if m:
+            rest = tok[m.end():]
+            if rest:
+                candidates.append(rest)
+            continue
+        if tok.startswith("-") and tok != "-":
+            continue
+        candidates.append(tok)
+    return candidates
+
+
+def _resolve_sandbox_path(cand, workspace_root):
+    """候选路径 → 归一化绝对路径（相对 workspace 解析）；无法解析 → None（fail-closed）。"""
+    p = str(cand).strip()
+    while len(p) >= 2 and p[0] == p[-1] and p[0] in "'\\\"":
+        p = p[1:-1].strip()
+    if not p:
+        return None
+    if "$" in p or "\`" in p:
+        return None
+    if p.startswith("~"):
+        return None  # ~ 波浪线展开（HOME——与 TS 侧一致 fail-closed）
+    if p.startswith("("):
+        return None  # 进程替换 <(...)/>(...)（与 TS 侧一致 fail-closed）
+    glob_m = _GLOB_CHARS_RE.search(p)
+    if glob_m:
+        base = p[:glob_m.start()]
+        slash = base.rfind("/")
+        if slash >= 0:
+            base = base[:slash] or "."
+        else:
+            base = "."
+        p = base
+    if _os.path.isabs(p):
+        resolved = _os.path.abspath(p)
+    else:
+        resolved = _os.path.abspath(_os.path.join(workspace_root, p))
+    return _os.path.normpath(resolved).lower()
+
+
+def _bash_sandbox_decide(command, workspace_root):
+    """镜像 TS decideBashSandbox：拆分 → 逐段（命令名白名单/危险黑名单 + 路径 workspace 检查）→ fail-closed。
+    返回 (action, reason)：("approve", None) / ("reject", 理由)。"""
+    if command is None:
+        return ("reject", "bash 命令为空（fail-closed）（bash-sandbox）")
+    segments = [s.strip() for s in _re.split(r"\\s*(?:&&|\\|\\||;)\\s*", str(command))]
+    segments = [s for s in segments if s]
+    if not segments:
+        return ("reject", "bash 命令为空（fail-closed）（bash-sandbox）")
+    root_norm = _os.path.normpath(workspace_root).lower()
+    for seg in segments:
+        tokens = seg.split()
+        cmd = tokens[0]
+        if cmd in _BASH_DANGEROUS:
+            return ("reject", "bash 危险命令被拒绝（%s）（bash-dangerous）" % cmd)
+        if cmd not in _BASH_FILE_OPS:
+            return ("reject", "bash 非文件操作命令被拒绝（%s）（bash-sandbox）" % cmd)
+        for cand in _bash_path_candidates(tokens[1:]):
+            resolved = _resolve_sandbox_path(cand, workspace_root)
+            if resolved is None:
+                return ("reject", "bash 路径无法解析被拒绝（%s）（bash-sandbox-path）" % cand)
+            if resolved != root_norm and not resolved.startswith(root_norm + _os.sep):
+                return ("reject", "bash 路径超出工作区被拒绝（%s）（bash-sandbox-path）" % cand)
+    return ("approve", None)
+
+
 def _decide(tool_call):
-    """三态门控判定（镜像 TS decideApprovalGate，判定顺序：观测面板保护 → Bash → 白名单 → pass）。
+    """三态门控判定（镜像 TS decideApprovalGate，判定顺序：观测面板保护 → Bash 沙箱 → 白名单 → pass）。
     返回 (action, reason)：("reject", 理由) / ("approve", None) / ("pass", None)。"""
     # 1 观测面板保护（最严格——干扰观测仍拒）
     reason = _layout_reject(tool_call)
     if reason is not None:
         return ("reject", reason)
     name = _tool_name(tool_call)
-    # 2 Bash → reject（物理禁 bash——无脚本捷径）
+    # 2 Bash → 沙箱门控（plan 38：workspace 内文件读写 approve；其他 reject——fail-closed）
     if name in _BASH_TOOL_NAMES:
-        return ("reject", "bash 工具被门控拒绝（Bash 门控——无脚本捷径，三分屏操作面走 screen_* 点图标）（bash-gate）")
+        cmd = _bash_command(tool_call)
+        action, reason = _bash_sandbox_decide(cmd, _WORKSPACE_ROOT)
+        if action == "approve":
+            return ("approve", None)
+        return ("reject", reason)
     # 3 白名单前缀 → approve（程序化秒批）
     for prefix in _ALLOW_PREFIXES:
         if name.startswith(prefix.lower()):
@@ -303,14 +626,14 @@ def _apply_approval_gate():
 
     async def _hooked(self, options, session_id, tool_call, **kwargs):
         # 可开关：env APPROVAL_GATE_ENABLED（默认 true；false = 恢复壳原生 auto-approve）
-        if os.environ.get("APPROVAL_GATE_ENABLED", "true").strip().lower() != "false":
+        if _os.environ.get("APPROVAL_GATE_ENABLED", "true").strip().lower() != "false":
             try:
                 action, reason = _decide(tool_call)
                 if action == "reject":
                     _LOG.warning("approval_gate reject: %s", reason)
                     return _reject_response(reason)
                 if action == "approve":
-                    _LOG.info("approval_gate approve（白名单）: %s", _tool_name(tool_call))
+                    _LOG.info("approval_gate approve（白名单/Bash 沙箱）: %s", _tool_name(tool_call))
                     return _approve_response()
             except Exception as exc:
                 # hook 内部异常 → 放行（fail-open：hook bug 不误伤正常工具，记日志）
@@ -320,7 +643,7 @@ def _apply_approval_gate():
     _hooked.__name__ = "request_permission"  # 保持壳可观测性（自省时名字一致）
     setattr(_OpenHandsACPBridge, _PATCH_MARKER, True)
     _OpenHandsACPBridge.request_permission = _hooked
-    _LOG.info("approval_gate: _OpenHandsACPBridge.request_permission 已注入门控（%d 条布局保护 + Bash 门控 + %d 条白名单前缀）", len(_LAYOUT_GUARD_PATTERNS), len(_ALLOW_PREFIXES))
+    _LOG.info("approval_gate: _OpenHandsACPBridge.request_permission 已注入门控（%d 条布局保护 + Bash 沙箱门控 + %d 条白名单前缀）", len(_LAYOUT_GUARD_PATTERNS), len(_ALLOW_PREFIXES))
     return True
 
 
@@ -345,6 +668,11 @@ _LOG.info("approval_gate: disabled（enabled=false），未注入 guardrail—�
  * - opts.layoutPatterns 注入自定义布局模式（默认 LAYOUT_GUARD_PATTERNS）
  * - opts.bashToolNames 注入 Bash 工具名（默认 ["bash"]）；opts.allowPrefixes 注入
  *   白名单前缀（默认 ["screen_"]）
+ * - **沙箱门控（plan 38）**：opts.workspaceRoot 内嵌为 _WORKSPACE_ROOT（默认 env
+ *   OH_PROJECT_ROOT ?? process.cwd()）；opts.fileOps / opts.dangerous 内嵌为
+ *   _BASH_FILE_OPS / _BASH_DANGEROUS（默认 BASH_FILE_OPS / BASH_DANGEROUS）——
+ *   判定逻辑（_bash_sandbox_decide）由本函数生成（镜像 TS decideBashSandbox），
+ *   规则数据单一事实源 = TS 常量/参数
  * - 幂等（_approval_gate_patched 标记防重复叠加）；patch 失败记日志不阻断启动
  */
 export function approvalGatePatchCode(opts: ApprovalGateOptions = {}): string {
@@ -352,18 +680,22 @@ export function approvalGatePatchCode(opts: ApprovalGateOptions = {}): string {
   const patterns = opts.layoutPatterns ?? LAYOUT_GUARD_PATTERNS;
   const bashNames = opts.bashToolNames ?? [...BASH_TOOL_NAMES];
   const allowPrefixes = opts.allowPrefixes ?? [...APPROVAL_GATE_ALLOW_PREFIXES];
+  const fileOps = opts.fileOps ?? [...BASH_FILE_OPS];
+  const dangerous = opts.dangerous ?? [...BASH_DANGEROUS];
+  const workspaceRoot = opts.workspaceRoot ?? process.env.OH_PROJECT_ROOT ?? process.cwd();
   const header = [
     "# =============================================================================",
     "# approval-gate monkey-patch（由 my_tiny_agent src/openhands-client/approval-gate.ts 生成）",
     "# 门控语义：每次工具执行前程序化判定（非主 agent/LLM）——kimi 权限门 ask →",
     "#   ACP request_permission → 壳 ACPAgent.request_permission 回调（决策端）。",
     "#   本 patch 把壳 auto-approve 替换为三态门控：布局保护命中 → reject；",
-    "#   Bash → reject（物理禁脚本捷径）；白名单（screen_*）→ approve 秒批；",
-    "#   否则调原方法放行。不改 openhands-sdk 源码（monkey-patch 运行时覆盖）。",
+    "#   Bash → 沙箱门控（plan 38：workspace 内文件读写 approve，其他 reject——fail-closed）；",
+    "#   白名单（screen_*）→ approve 秒批；否则调原方法放行。不改 openhands-sdk 源码",
+    "#   （monkey-patch 运行时覆盖）。",
     "# 可开关：env APPROVAL_GATE_ENABLED（默认 true；false = 恢复壳原生 auto-approve）。",
     "# 幂等：已注入不重复叠加；失败记日志不阻断启动。参考源 = MYPI_REF。",
     "# =============================================================================",
   ].join("\n");
-  const body = enabled ? _PATCH_BODY_TEMPLATE(patterns, bashNames, allowPrefixes) : _DISABLED_BODY;
+  const body = enabled ? _PATCH_BODY_TEMPLATE(patterns, bashNames, allowPrefixes, fileOps, dangerous, workspaceRoot) : _DISABLED_BODY;
   return `${header}\n${body}`;
 }

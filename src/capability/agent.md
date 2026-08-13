@@ -18,7 +18,7 @@
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）
 
-- 新增 capability profile → `src/capability/runtime/capabilities/{name}.md`（声明文件，不改代码）
+- 新增 capability profile → `src/capability/runtime/capabilities/{name}.md`（声明文件，不改代码）——现有 profile：`coder.md`（开发 agent，写代码）+ `verifier.md`（验证裁决 agent，只读——judge 判据 `judge: judge: verifier` 委派目标，plan 50）
 - 新增 cordis 服务 → `src/capability/services/{name}.ts`（Service 子类）+ `index.ts` apply 注册
 - 新增插件模板 → `src/capability/templates/{name}.ts`（coder 复制源）
 - 新增 agent runtime 后端（如 agent-core）→ `runtime/` 实现 `DelegationProvider` seam（换 Provider = 换执行世界）

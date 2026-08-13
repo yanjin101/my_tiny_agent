@@ -43,6 +43,9 @@
 | 2026-08-14 | **self 步骤 judge 判据能力断言缺口（审查 🟡-1）**：self 分支跳过 assertJudgePrereq——`judge: judge: ghost` 被当业务失败反复 retry 而非 CAPABILITY_PREREQ | assertJudgePrereq 抽独立函数 self/delegate 共用——self 步骤 judge 判据前断言（不满足 fail-loud 不进判据） | 🔒 测试（2 用例） |
 | 2026-08-14 | **--step 现状 = 起始步骤连锁跑（plan 48 落地发现）**：`--step orient` 沿 next 链跑到 done（真实委派 coder 305s + npm test/verify）——每阶段全跑很重，主 agent 每阶段跑 step 不可用 | --step 语义改为**单步门禁**：`{startStep, singleStep: true}` 跑完该步即停不连锁（plan 49）；缺省连锁向后兼容 | 🔒 测试（6 用例） |
 | 2026-08-14 | **develop.stage 不透传 singleStep（plan 49 隐含）**：CLI `--step` 名字形式绕开 develop.stage 直连 executor（develop-service 不可改）——stage 变 CLI 零消费方，服务级 API 保留 | 名字/路径形式统一 executor 直连；develop-service 未来如需单步门禁给 DevelopRunOptions 加 singleStep 透传 | 📖 本 devlog + develop-service 文档标注 |
+| 2026-08-14 | **win32 join 不重置绝对路径（plan 50 坑）**：`--instance` 传绝对路径时 `{instance_file}` 替换出的判据路径经 evaluateJudge join(cwd, path) 拼成 `cwd\C:\...` 假阴性"文件不存在" | executor 层 toJudgePath 把替换出的绝对路径转相对 cwd（同盘修复）；**跨盘绝对路径无法相对化仍假阴性**——约定 --instance 用项目内相对路径（彻底解需 judge-engine 支持绝对路径判据，超任务边界） | 📖 本 devlog + README 约定 |
+| 2026-08-14 | **{instance_file} 绑定错误码 + 检查时机（plan 50 决策）**：绑定错误复用 INVALID_DECLARATION（非新码）；绑定检查放执行前全声明（所有步骤共用同一 --instance，早报错不跑一半才报）；替换点 = file path/grep path/cmd command/task 文本（grep pattern 不替换） | executor 执行前 assertVariablesBound + 逐字段替换 | 📖 本 devlog |
+| 2026-08-14 | **全声明绑定检查与单步门禁冲突（审查 🟡-1，用户拍板 A）**：`--step design` 也因 orient 引用 {instance_file} 报错（与 plan 49"只验证该步"冲突） | 单步模式只查将执行的那一步（assertVariablesBound 加 scope.fromIndex）；连锁模式保持全声明早报错 | 🔒 测试（5 用例，含 💭-4/5 补测） |
 | 2026-08-14 | 测试 mkFixtureDir 嵌套路径（`artifacts/out.txt`）writeFileSync 不建父目录 → ENOENT | mkdirSync(dirname, recursive) | 📖 测试夹具 |
 | 2026-08-14 | **CLI 注入点全链路遗漏（plan 45）**：初版只加 `CliOptions.loadCapability`，run handler 没传 `ctx.loadCapability` → 2 个存量 run judge 测试报 CAPABILITY_PREREQ（mock 未抵达 executor） | 注入点必须全链路贯通（Options → Context → handler → 执行器），缺一环测试注入即失效 | 🔒 测试（新增用例覆盖全链路） |
 | 2026-08-14 | **inputs 行内注释剥除（plan 45）**：develop.md 写 `- inputs: [...] # 注释` 使 `endsWith("]")` 判假 → parseInputsList 解析失败 | 与 parseScalar 一致剥 ` #` 行内注释（仅未引号包裹时） | 🔒 测试 |
@@ -57,6 +60,7 @@
 - 2026-08-14（plan 45）：**任务实例上下文注入**——`--instance` 注入 + step `inputs:` 业务文件声明 + delegate 前能力断言（CAPABILITY_PREREQ/INPUTS_MISSING 新错误码）；38 → 51 测试全绿（agent-162 实现）；develop.md design 步声明稳定模板路径，任务级文件由 --instance 注入（inputs=通用声明、instance=任务上下文分工）
 - 2026-08-14（plan 48）：**step 类型化（判据门禁混合型）**——显式 `type: self|delegate`（self 纯门禁跳过委派只跑判据 / delegate 委派+判据，缺省 delegate 向后兼容）；develop.md 五步按真实职责标注（orient/design/test/verify = self + implement = delegate）；51 → 70 测试全绿（agent-171 实现 + agent-172/173 修 2 坑 + agent-175 修审查 🟡-1）；**生产入口五步全链路真实跑通**（self 门禁 + 真实 coder 委派 305s + npm test/verify 判据）；skill 降级知识源 + workflow 负责阶段推进强制
 - 2026-08-14（plan 49）：**--step 单步门禁**——`--step <阶段>` 只验证该步（跑完即停不连锁），主 agent 干完一阶段跑一次轻量门禁；缺省连锁向后兼容；70 → 76 测试全绿（agent-176 实现）；生产入口验证 `--step orient` 只跑 orient 即停；develop.stage 不透传 singleStep（CLI 直连 executor，stage 服务级 API 保留）
+- 2026-08-14（plan 50）：**声明变量 {instance_file} + orient 判据 slug 化**——`{instance_file}` = --instance 实例文件路径（file/grep/cmd/task 替换，未绑定 fail-loud INVALID_DECLARATION）；develop.md orient 判据 `file: {instance_file}` 替代硬编码 workflow-orchestration.md（plan 43 局限关闭）；76 → 82 测试全绿（agent-178 实现）；生产入口验证 `--step orient --instance <当前 plan>` 判据验证当前任务文件；verifier.md 声明落盘（capability 侧，judge 判据真实委派可落）
 
 ## 未决与 TODO
 

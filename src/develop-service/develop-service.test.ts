@@ -133,9 +133,18 @@ description: demo linear workflow
 
   test("run：缺省 workflow=develop（默认声明目录加载五步，注入 evaluate 替身防真跑 cmd 判据）", async () => {
     const calls: Array<{ capability: string; task: string }> = [];
+    // plan 50：orient 判据 = file: {instance_file}——run 需传 --instance（实例文件）绑定变量
+    // （声明引用 {instance_file} 但无 --instance → 执行前 INVALID_DECLARATION fail-loud，新语义）
+    // cwd 缺省项目根（design 步 inputs 声明真实模板相对路径）；instance 用绝对路径（临时文件）
+    const dir = mkFixtureDir({ "instance.md": "## 实例\n- plan: 50" });
     const ctx = new Context();
     await ctx.plugin(DevelopService);
-    const r = await ctx.develop.run({ delegate: makeDelegate(calls), loadCapability: mockLoadCapability, evaluate: mockEvaluate });
+    const r = await ctx.develop.run({
+      delegate: makeDelegate(calls),
+      loadCapability: mockLoadCapability,
+      evaluate: mockEvaluate,
+      instance: join(dir, "instance.md"),
+    });
     assert.equal(r.meta.name, "develop", "workflow 缺省 develop");
     assert.equal(r.ok, true);
     assert.equal(r.stopReason, "completed");

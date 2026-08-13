@@ -2,6 +2,7 @@
 
 > 创建日期: 2026-08-14 01:55
 > 场景: 用户提出"workflow 重构不够彻底，需要更 AI-native 的开发范式"——引入 Cordis 插件框架（@deepseek-ai/cordis v4.0.1），capability 成为依赖 cordis 的独立模块（原 agent-gateway 迁入其 runtime 子模块），给 coding agent 提供模板代码/框架代码，让它理解业务后用有限模板代价快速开发。对齐 kimi align.md（DI×Scope 模板）+ dsh cordis-tutorial（插件模板）。
+> 更新（2026-08-14, plan 50）：**verifier capability 声明**——新增 `src/capability/runtime/capabilities/verifier.md`（验证裁决 agent profile：正文写裁决纪律只输出 JSON {ok, reason} + outputContract 声明裁决契约），judge 判据（`judge: judge: verifier`）真实委派它（此前 capabilities/ 只有 coder.md，judge 判据测试全 mock）。见 §功能范围 7 / §成功标准 9。
 
 ## 业务场景
 
@@ -21,6 +22,7 @@
 4. **workflow 委派通道改造**：执行器从 spawn agent-gateway CLI → 同进程 cordis ctx 装配 capability 插件 → 调 `ctx.capabilities.delegate()`（仅改委派通道，不整体插件化）
 5. **插件骨架模板**（`src/capability/templates/`）：apply 函数模板 / Service 子类模板 / 消费 inject 模板——coder 复制填业务（对齐 align.md/cordis-tutorial）
 6. **测试**：capability 服务注册/消费闭环 + workflow 委派改造（mock）+ 迁移后原测试仍绿
+7. **verifier capability 声明（plan 50）**：`src/capability/runtime/capabilities/verifier.md`——验证裁决 agent profile：正文写裁决纪律（只输出一行 JSON `{ok, reason}`，不输出其他文本/围栏/说明）+ `outputContract` 声明裁决契约；judge 判据（`judge: judge: verifier`）真实委派它（不再全 mock）
 
 ### 什么不做（Out of Scope，必填）
 
@@ -111,6 +113,7 @@ const result = await ctx.capabilities.delegate(task, { capability, cwd });
 6. 插件骨架模板 3 份落盘（templates/：apply/Service/consumer）
 7. 迁移后原 agent-gateway 测试仍绿（runtime/ 下）+ 全量 `npm run verify` 全绿 + check --strict 全绿
 8. 术语表登记 capability/cordis 词条 + AGENTS 树同步 + module-boundaries 新红线登记
+9. **verifier 声明可用（plan 50）**：`ctx.capabilities.load("verifier")` 成功（outputContract 非空）；judge 判据 `judge: judge: verifier` delegate 前能力断言通过（不再 CAPABILITY_PREREQ）
 
 ## 待办/开放问题
 

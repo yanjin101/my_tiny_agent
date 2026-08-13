@@ -13,6 +13,8 @@
 //   3.6 plan 48：step type 分流——self 纯门禁（零委派 + judge pass/fail/retry + judge 类型判据 + inputs 契约
 //       + judge 判据能力断言：声明不存在/缺 outputContract → CAPABILITY_PREREQ，存在 → 正常求值）
 //       + 缺省 delegate 向后兼容回归
+//   3.55 plan 50：声明变量 {instance_file}——替换（task/file path/grep path/cmd command；grep pattern 不替换，💭-4 补测）+
+//       unbound fail-loud（连锁全声明早报错——后续步骤引用也拦截，💭-5；单步门禁只查执行步 🟡-1 修复）+ 绝对路径规范化
 //   3.7 plan 49：单步门禁（--step）——startStep + singleStep 只执行该步（后续步骤不委派）+ 之前步骤
 //       skipped + completed；pass=next 单步也 completed；判据不绿单步 abort；缺省（无 singleStep）
 //       连锁回归（存量用例不破）+ CLI --step 接线（路径/名字形式只跑该步）
@@ -29,7 +31,7 @@ import { dirname, join } from "node:path";
 
 import { loadWorkflow, listWorkflows, parseWorkflow, DEFAULT_WORKFLOWS_DIR } from "./workflow-loader.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
-import { buildTaskContext, executeWorkflow } from "./workflow-executor.ts";
+import { buildTaskContext, executeWorkflow, resolveInstanceFile } from "./workflow-executor.ts";
 import type { DelegationResult, DelegateFn } from "./workflow-executor.ts";
 import { runCli } from "./cli.ts";
 import { WORKFLOW_ERROR_CODES, type WorkflowDeclaration } from "./types.ts";
@@ -539,6 +541,8 @@ description: typed steps
     assert.equal(d!.steps[3]!.judgeTimeoutMs, 300_000, "test 步 judge-timeout-ms=300000（npm test >60s）");
     assert.equal(d!.steps[4]!.judgeTimeoutMs, 300_000, "verify 步 judge-timeout-ms=300000（npm run verify 更久）");
     assert.equal(d!.steps[0]!.judgeTimeoutMs, undefined, "orient 步不声明（check 较快，缺省 60s）");
+    // plan 50：orient 判据 slug 化——file: {instance_file}（替代硬编码 workflow-orchestration.md，{instance_file} 由 run --instance 替换）
+    assert.deepEqual(d!.steps[0]!.judge, { kind: "file", path: "{instance_file}" }, "orient 判据 = file: {instance_file}（plan 50）");
   });
 
   // ---------------------------------------------------------------------------
@@ -1173,6 +1177,275 @@ description: judge capability ghost
     const r = await executeWorkflow(decl, { delegate, loadCapability: mockLoadCapability });
     assert.equal(r.stopReason, "completed");
     assert.equal(calls[0]!.task, "单步任务", "无 instance/inputs 时 task 不追加上下文块（行为与旧版一致）");
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3.55 plan 50：声明变量 {instance_file}（替换 + 未绑定 fail-loud + task/判据替换全链路）
+  // ---------------------------------------------------------------------------
+
+  /** {instance_file} 判据声明（a 有 file 判据引用实例文件路径） */
+  const INSTANCE_JUDGE_FIXTURE = `---
+name: instance-judged
+description: instance file judge
+---
+
+# workflow: instance-judged
+
+## step: a
+
+- capability: coder
+- task: 任务实例文件判据
+- judge: file: {instance_file}
+- pass → done / fail → abort
+`;
+
+  test("resolveInstanceFile：{instance_file} → instance 路径替换 / 无变量原样返回（零回归）", () => {
+    assert.equal(resolveInstanceFile("file: {instance_file}", "instance_workflow/develop/x.md"), "file: instance_workflow/develop/x.md", "单次替换");
+    assert.equal(resolveInstanceFile("file: {instance_file} 与 {instance_file}", "a/b.md"), "file: a/b.md 与 a/b.md", "多处替换");
+    assert.equal(resolveInstanceFile("普通文本", undefined), "普通文本", "无变量不检查绑定（原样返回）");
+    assert.equal(resolveInstanceFile("普通文本", "i.md"), "普通文本", "无变量不替换");
+  });
+
+  test("resolveInstanceFile：instance 未定义 + 引用变量 → throw ERR_WORKFLOW_INVALID_DECLARATION（消息含 {instance_file} + --instance）", () => {
+    assert.throws(() => resolveInstanceFile("file: {instance_file}", undefined), (e: unknown) => {
+      assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INVALID_DECLARATION);
+      assert.ok((e as Error).message.includes("{instance_file}"), "消息含未绑定变量名");
+      assert.ok((e as Error).message.includes("--instance"), "消息指明 run 需 --instance");
+      return true;
+    });
+  });
+
+  test("executeWorkflow file 判据 {instance_file}：--instance 路径 → 验证该文件存在（真实 evaluateJudge 求值）", async () => {
+    const decl = parseWorkflow(INSTANCE_JUDGE_FIXTURE, "instance-judged");
+    const dir = mkFixtureDir({ "instance_workflow/develop/x.md": "实例内容" });
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, instance: "instance_workflow/develop/x.md", loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.passed, true, "{instance_file} 替换为实例路径后 file 判据验证该文件存在");
+    assert.ok((r.steps[0]!.judge!.detail ?? "").includes("instance_workflow/develop/x.md"), `判据 detail 展示替换后路径: ${r.steps[0]!.judge!.detail}`);
+    assert.equal(calls.length, 1, "正常委派一次");
+  });
+
+  test("executeWorkflow grep 判据 {instance_file}：path 替换 + pattern 不替换（最小面——resolveJudgeVariables 只改 grep path）", async () => {
+    // 💭-4 补测：resolveJudgeVariables 覆盖 file/grep/cmd 三判据，此前只有 file 判据有替换用例——
+    // grep path 含 {instance_file} → 替换；grep pattern 含 {instance_file} → 不替换（plan 50 最小面）
+    const decl = parseWorkflow(
+      `---
+name: grep-var
+description: grep var
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: grep: "{instance_file}" {instance_file}
+- pass → done / fail → abort
+`,
+      "grep-var",
+    );
+    let captured: { kind: string; path?: string; pattern?: string } | undefined;
+    const evaluate = async (judge: unknown): Promise<JudgeResult> => {
+      captured = judge as typeof captured;
+      return { passed: true, detail: "达标" };
+    };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const dir = mkFixtureDir({ "instance_workflow/develop/x.md": "内容" }); // --instance 文件必须存在（buildTaskContext 读）
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: dir,
+      instance: "instance_workflow/develop/x.md",
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability,
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(captured?.kind, "grep");
+    assert.equal(captured?.path, "instance_workflow/develop/x.md", "grep path 替换 {instance_file}（判据求值前）");
+    assert.equal(captured?.pattern, "{instance_file}", "grep pattern 不替换（最小面——pattern 是匹配文本非路径）");
+    assert.equal(calls.length, 1, "正常委派一次");
+  });
+
+  test("executeWorkflow cmd 判据 {instance_file}：command 替换（--instance → 实例路径进命令）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: cmd-var
+description: cmd var
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: cmd: node -e "console.log('{instance_file}')"
+- pass → done / fail → abort
+`,
+      "cmd-var",
+    );
+    let captured: { kind: string; command?: string } | undefined;
+    const evaluate = async (judge: unknown): Promise<JudgeResult> => {
+      captured = judge as typeof captured;
+      return { passed: true, detail: "达标" };
+    };
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const dir = mkFixtureDir({ "instance.md": "内容" });
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: dir,
+      instance: "instance.md",
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability,
+    });
+    assert.equal(r.stopReason, "completed");
+    assert.equal(captured?.kind, "cmd");
+    assert.equal(captured?.command, `node -e "console.log('instance.md')"`, "cmd command 替换 {instance_file}（判据求值前）");
+    assert.equal(calls.length, 1, "正常委派一次");
+  });
+
+  test("executeWorkflow 无 --instance 但声明引用 {instance_file} → throw ERR_WORKFLOW_INVALID_DECLARATION（fail-loud，不进委派）", async () => {
+    const decl = parseWorkflow(INSTANCE_JUDGE_FIXTURE, "instance-judged");
+    const dir = mkFixtureDir({});
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, cwd: dir, loadCapability: mockLoadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INVALID_DECLARATION);
+        assert.ok((e as Error).message.includes("未绑定"), "消息指明变量未绑定");
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "未绑定 fail-loud，不进委派（执行前全声明检查）");
+  });
+
+  test("executeWorkflow 连锁模式：无 --instance 但变量只在后面步骤引用 → 执行前全声明检查拦截（早报错不跑一半才报）", async () => {
+    // 💭-5 补测：存量用例（INSTANCE_JUDGE_FIXTURE 单步）只证明"首个步骤引用即拦截"；核心主张 =
+    // 全声明早报错——前面步骤不引用变量也会在委派前拦截，错误消息指向实际引用步骤（后续步骤 b）
+    const decl = parseWorkflow(
+      `---
+name: late-var
+description: var in later step
+---
+
+## step: a
+- capability: coder
+- task: 第一步无变量
+- pass → next(b) / fail → abort
+
+## step: b
+- capability: coder
+- task: 第二步引用 {instance_file}
+- pass → done / fail → abort
+`,
+      "late-var",
+    );
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, loadCapability: mockLoadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INVALID_DECLARATION);
+        assert.ok((e as Error).message.includes("步骤 b"), "错误消息指向后续步骤 b（全声明早报错的核心主张）");
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "a 未执行——全声明检查在第一步委派前拦截（不跑一半才报）");
+  });
+
+  test("executeWorkflow task 含 {instance_file}：--instance 时 task 中变量替换为实例路径（delegate 收到的 task）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: task-var
+description: task var
+---
+
+# workflow: task-var
+
+## step: a
+
+- capability: coder
+- task: 读实例文件 {instance_file}
+- pass → done / fail → abort
+`,
+      "task-var",
+    );
+    const dir = mkFixtureDir({ "instance.md": "实例内容" });
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, instance: "instance.md", loadCapability: mockLoadCapability });
+    assert.equal(r.stopReason, "completed");
+    const task = calls[0]!.task;
+    assert.ok(task.startsWith("读实例文件 instance.md"), `task 中 {instance_file} 替换为实例路径: ${task}`);
+  });
+
+  test("executeWorkflow file 判据 {instance_file}：--instance 传绝对路径 → 判据正确求值（绝对路径转相对 cwd，防 join 拼接假阴性）", async () => {
+    const decl = parseWorkflow(INSTANCE_JUDGE_FIXTURE, "instance-judged");
+    const dir = mkFixtureDir({ "instance.md": "实例内容" });
+    const absInstance = join(dir, "instance.md"); // 绝对路径（win32 join(cwd, 绝对路径) 不重置——不规范化会拼成 cwd\C:\... 假阴性）
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: dir, instance: absInstance, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.passed, true, "绝对路径 --instance 替换后 file 判据正确求值");
+    assert.equal(calls.length, 1, "正常委派一次");
+  });
+
+  test("executeWorkflow 单步门禁 + 变量只在前面步骤（未执行）引用 + 无 --instance → 不报错（只查目标步）", async () => {
+    // 🟡-1 修复验证：单步模式只检查将执行的那一步（从 startIdx 起）——前面步骤引用 {instance_file}
+    // 不影响本次运行（develop.md 仅 orient 引用 {instance_file}，--step design 不带 --instance 不应报 orient 错误）
+    const decl = parseWorkflow(
+      `---
+name: step-var-ahead
+description: var in earlier step
+---
+
+## step: a
+- capability: coder
+- task: 前面步骤引用 {instance_file}
+- pass → next(b) / fail → abort
+
+## step: b
+- capability: coder
+- task: 目标步骤无变量
+- pass → done / fail → abort
+`,
+      "step-var-ahead",
+    );
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, startStep: "b", singleStep: true, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.deepEqual(r.steps.map((s) => [s.stepId, s.status]), [["a", "skipped"], ["b", "pass"]], "a skipped，b 正常执行（前面步骤变量不拦截单步）");
+    assert.equal(calls.length, 1, "仅委派目标步 b");
+    assert.deepEqual(calls.map((c) => c.task), ["目标步骤无变量"]);
+  });
+
+  test("executeWorkflow 单步门禁 + 目标步自身引用 {instance_file} + 无 --instance → throw INVALID_DECLARATION（消息指向目标步）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: step-var-self
+description: var in target step
+---
+
+## step: a
+- capability: coder
+- task: 前面步骤无变量
+- pass → next(b) / fail → abort
+
+## step: b
+- capability: coder
+- task: 目标步引用 {instance_file}
+- pass → done / fail → abort
+`,
+      "step-var-self",
+    );
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    await assert.rejects(
+      () => executeWorkflow(decl, { delegate, startStep: "b", singleStep: true, loadCapability: mockLoadCapability }),
+      (e: unknown) => {
+        assert.equal((e as { code?: string }).code, WORKFLOW_ERROR_CODES.INVALID_DECLARATION);
+        assert.ok((e as Error).message.includes("步骤 b"), "错误消息指向目标步 b（单步只查执行步）");
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, "目标步未绑定 fail-loud，不进委派");
   });
 
   // ---------------------------------------------------------------------------

@@ -20,17 +20,24 @@
 //   （不执行 currentId = step.next!，后续步骤不连锁）；起始步骤仍由 startStep 指定（之前步骤标 skipped）；
 //   缺省（无 singleStep）= 从起始步沿 next 链连锁跑到 done（向后兼容存量）。单步/连锁共用同一
 //   单步执行逻辑（self 跑 judge / delegate 委派+判据），无逻辑分叉。
+// plan 50：声明变量 {instance_file}——{instance_file} 替换为 --instance 传的实例文件路径
+//   （file 判据 path/grep path/cmd command/task 文本都替换，最小面）；instance 未定义且声明引用该变量
+//   → INVALID_DECLARATION fail-loud（执行前 assertVariablesBound 检查 + 执行时逐字段
+//   resolveInstanceFile 替换——buildTaskContext（task）/ resolveJudgeVariables（判据））。
+//   plan 50 🟡-1 修复（对抗式审查处置，用户拍板 A 单步只查执行步）：assertVariablesBound 检查范围按模式——
+//   连锁模式全声明检查（早报错不跑一半才报）/ 单步门禁（singleStep）只查将执行的那一步（从 startIdx 起——
+//   前面步骤引用变量不影响本次运行，--step 排障指向实际运行步骤）。
 // =============================================================================
 
 import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 
 import { CapabilitiesService } from "../capability/index.ts";
 import type { JudgeService } from "../judge-service/types.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
-import { WORKFLOW_ERROR_CODES, type DelegateFn, type LoadCapabilityFn, type StepResult, type WorkflowDeclaration, type WorkflowResult, type WorkflowStep } from "./types.ts";
+import { WORKFLOW_ERROR_CODES, type DelegateFn, type LoadCapabilityFn, type StepJudge, type StepResult, type WorkflowDeclaration, type WorkflowResult, type WorkflowStep } from "./types.ts";
 
 export type { DelegateFn, DelegationResult } from "./types.ts";
 
@@ -96,13 +103,86 @@ function readContextFile(path: string, cwd: string): string {
   }
 }
 
+/** plan 50：声明变量 {instance_file}（唯一变量——run --instance 传的当前任务实例文件路径；最小面不做通用变量机制） */
+const INSTANCE_FILE_VAR = "{instance_file}";
+
+/**
+ * {instance_file} 变量替换（plan 50，纯函数）：把文本中的 {instance_file} 替换为 instance 路径。
+ * 文本未引用变量 → 原样返回（零回归）；instance 未定义且文本引用变量 → throw INVALID_DECLARATION
+ * （变量未绑定 fail-loud，不静默吞——错误消息指明 run 需 --instance）。
+ * where = 错误消息定位（如 "步骤 orient 的 task"）。
+ */
+export function resolveInstanceFile(text: string, instance: string | undefined, where?: string): string {
+  if (!text.includes(INSTANCE_FILE_VAR)) return text;
+  if (instance === undefined || instance.trim().length === 0) {
+    throw withCode(
+      WORKFLOW_ERROR_CODES.INVALID_DECLARATION,
+      `变量 {instance_file} 未绑定（${where ?? "声明"}）——声明引用了 {instance_file} 但 run 未传 --instance（fail-loud，请用 workflow run --instance <实例文件路径>）`,
+    );
+  }
+  return text.split(INSTANCE_FILE_VAR).join(instance.trim());
+}
+
+/** 收集步骤声明中可能引用 {instance_file} 的文本字段（task + 判据：file path/grep path/cmd command——最小面，grep pattern 不替换） */
+function collectVariableRefs(step: WorkflowStep): Array<{ text: string; where: string }> {
+  const refs: Array<{ text: string; where: string }> = [{ text: step.task, where: `步骤 ${step.id} 的 task` }];
+  const judge = step.judge;
+  if (judge !== undefined) {
+    if (judge.kind === "file") refs.push({ text: judge.path, where: `步骤 ${step.id} 的 judge file 判据` });
+    else if (judge.kind === "grep") refs.push({ text: judge.path, where: `步骤 ${step.id} 的 judge grep 判据` });
+    else if (judge.kind === "cmd") refs.push({ text: judge.command, where: `步骤 ${step.id} 的 judge cmd 判据` });
+  }
+  return refs;
+}
+
+/**
+ * plan 50：{instance_file} 绑定检查（执行前 fail-loud——所有步骤共用同一 --instance，早报错不跑一半才报；执行时逐字段替换）。
+ * plan 50 🟡-1 修复（对抗式审查处置，用户拍板 A 单步只查执行步）：检查范围由 scope 控制——
+ *   连锁模式（scope undefined）= 全声明检查（早报错不跑一半才报）；单步门禁（scope = { fromIndex }）=
+ *   只查将执行的那一步（从 startIdx 起）——前面步骤引用变量不影响本次运行（develop.md 仅 orient 引用
+ *   {instance_file}，--step design 不带 --instance 不应报指向 orient 的错误，排障不误导）。
+ */
+function assertVariablesBound(decl: WorkflowDeclaration, instance: string | undefined, scope?: { fromIndex: number }): void {
+  if (instance !== undefined && instance.trim().length > 0) return; // 已绑定——执行时逐字段替换
+  const steps = scope === undefined ? decl.steps : decl.steps.slice(scope.fromIndex);
+  for (const step of steps) {
+    for (const ref of collectVariableRefs(step)) {
+      if (ref.text.includes(INSTANCE_FILE_VAR)) {
+        throw withCode(
+          WORKFLOW_ERROR_CODES.INVALID_DECLARATION,
+          `变量 {instance_file} 未绑定（${ref.where}）——声明引用了 {instance_file} 但 run 未传 --instance（fail-loud，请用 workflow run --instance <实例文件路径>）`,
+        );
+      }
+    }
+  }
+}
+
+/** plan 50：判据字段 {instance_file} 替换（file path/grep path/cmd command——judge 类型 capability 名不替换）——判据求值前调用。
+ *  判据路径规范化：{instance_file} 替换出的绝对路径 → 相对 cwd（evaluateJudge 的 file/grep 判据
+ *  join(cwd, path) 语义 = 相对路径；win32 join(cwd, 绝对路径) 不重置拼接成「cwd + 绝对路径」直接进判据假阴性"文件不存在"——
+ *  而 --instance 文件内容读取（readContextFile）已支持绝对路径，行为不对称会迷惑。绝对 → 相对 cwd 后 join 还原原路径）。 */
+function resolveJudgeVariables(judge: StepJudge, instance: string | undefined, cwd: string): StepJudge {
+  if (judge.kind === "file") return { ...judge, path: toJudgePath(resolveInstanceFile(judge.path, instance, "judge file 判据"), cwd) };
+  if (judge.kind === "grep") return { ...judge, path: toJudgePath(resolveInstanceFile(judge.path, instance, "judge grep 判据"), cwd) };
+  if (judge.kind === "cmd") return { ...judge, command: resolveInstanceFile(judge.command, instance, "judge cmd 判据") };
+  return judge;
+}
+
+/** 判据路径规范化：绝对路径 → 相对 cwd（evaluateJudge 的 file/grep 判据 join(cwd, path)——相对路径语义） */
+function toJudgePath(path: string, cwd: string): string {
+  return isAbsolute(path) ? relative(cwd, path) : path;
+}
+
 /**
  * 任务上下文注入（plan 45，纯函数）：task + 上下文块拼接（不做模板变量渲染——dsh"业务文件以数据形式进入"）。
+ * plan 50：task 文本先做 {instance_file} 变量替换（→ --instance 路径；无 --instance 引用 → INVALID_DECLARATION——
+ *   执行前 assertVariablesBound 已全声明检查，此处兜底直接调用场景）。
  * 上下文块：--instance 实例文件（所有步骤共享）+ step inputs 业务文件（每步独立）——各文件路径 + 内容追加到 task。
  * 无 instance/inputs → 原样返回 task（行为与旧版一致，回归）。
  * 文件读取失败（ENOENT）→ throw INPUTS_MISSING（fail-loud）。
  */
 export function buildTaskContext(task: string, opts: { instance?: string; inputs?: string[]; cwd: string }): string {
+  const taskText = resolveInstanceFile(task, opts.instance, "task");
   const blocks: string[] = [];
   if (opts.instance !== undefined && opts.instance.trim().length > 0) {
     const path = opts.instance.trim();
@@ -111,8 +191,8 @@ export function buildTaskContext(task: string, opts: { instance?: string; inputs
   for (const rel of opts.inputs ?? []) {
     blocks.push(`【步骤业务文件（inputs）】路径: ${rel}\n文件内容:\n${readContextFile(rel, opts.cwd)}`);
   }
-  if (blocks.length === 0) return task;
-  return `${task}\n\n---\n\n${blocks.join("\n\n---\n\n")}`;
+  if (blocks.length === 0) return taskText;
+  return `${taskText}\n\n---\n\n${blocks.join("\n\n---\n\n")}`;
 }
 
 /**
@@ -175,6 +255,13 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
     throw withCode(WORKFLOW_ERROR_CODES.UNKNOWN_STEP, `起始步骤不存在: ${startId}（list 查看步骤）`);
   }
 
+  // plan 50：声明变量 {instance_file} 绑定检查（执行前 fail-loud——所有步骤共用同一 --instance，
+  // 早报错不跑一半才报；执行时逐字段替换在 buildTaskContext（task）+ resolveJudgeVariables（判据））
+  // plan 50 🟡-1 修复（对抗式审查处置，用户拍板 A 单步只查执行步）：单步门禁（singleStep）只查将执行的
+  // 那一步（从 startIdx 起）——前面步骤引用变量不影响本次运行（--step 排障指向实际运行步骤）；
+  // 连锁模式保持全声明检查（早报错不跑一半才报）
+  assertVariablesBound(decl, opts.instance, opts.singleStep ? { fromIndex: startIdx } : undefined);
+
   const results: StepResult[] = [];
   // 起始步骤之前（声明顺序）标 skipped（未执行）
   for (const step of steps.slice(0, startIdx)) {
@@ -229,7 +316,8 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
         }
         let judgeOutcome: JudgeResult;
         try {
-          judgeOutcome = await evaluate(step.judge!, cwd, {
+          // plan 50：判据字段 {instance_file} 替换（file path/grep path/cmd command——判据求值前）
+          judgeOutcome = await evaluate(resolveJudgeVariables(step.judge!, opts.instance, cwd), cwd, {
             delegate,
             judgeTask: buildJudgeTask(step.id, taskWithContext),
             // plan 47：judge 判据服务注入（测试透传替身；undefined → judge-engine 惰性 ctx 装配 ctx.judge）
@@ -288,7 +376,8 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
           try {
             // plan 45 审查（agent-163 🟡-1）：judge 验证委派用注入后的 taskWithContext（含 --instance/inputs 上下文块），
             // 与主委派一致——验证子 agent 拿得到任务实例上下文（此前用原始 step.task 会丢失）
-            judgeOutcome = await evaluate(step.judge, cwd, {
+            // plan 50：判据字段 {instance_file} 替换（file path/grep path/cmd command——判据求值前）
+            judgeOutcome = await evaluate(resolveJudgeVariables(step.judge, opts.instance, cwd), cwd, {
               delegate,
               judgeTask: buildJudgeTask(step.id, taskWithContext),
               // plan 47：judge 判据服务注入（测试透传替身；undefined → judge-engine 惰性 ctx 装配 ctx.judge）

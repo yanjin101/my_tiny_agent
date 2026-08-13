@@ -6,6 +6,7 @@
 > 更新（2026-08-14, plan 45）：**委派注入任务实例上下文**——研究两个模块（develop-workflow skill + capability）+ dsh 源码取证（agent-161）后确认：协同机制 80% 就位，缺"任务实例上下文的确定性接线"（develop.md task 是通用模板文本，子 agent 不知道具体是哪个 plan/模块）。三决策拍板：① CLI `--instance` 显式传参注入 ② workflow step `inputs:` 声明业务文件路径列表 ③ workflow 层 delegate 前 capability 能力前提断言。见 §功能范围 8-10 / §核心决策 7-9 / §接口定义。
 > 更新（2026-08-14, plan 48）：**step 类型化（判据门禁混合型）**——端到端验证闭环后用户发现"插件覆盖开发流程"三缺口，选缺口 3（强制主 agent 走 workflow 链路）。对齐暴露根本矛盾：develop.md 现五步全委派 coder，但 orient/design/test/verify 实际是主 agent 职责（spec 要用户拍板）——语义错位。三决策拍板：① 显式 `- type: self|delegate` 字段（delegate 时 capability 必填，self 无）② self 纯门禁（完全跳过委派，只跑 judge 判据，不绿 → fail/abort 不前进）③ skill 降级知识源 + workflow 负责阶段推进强制。见 §功能范围 11-12 / §核心决策 10-12 / §接口定义。
 > 更新（2026-08-14, plan 49）：**`--step` 单步门禁**——plan 48 落地时发现 `--step` 现状 = 起始步骤（会沿 next 链连锁跑到 done，每阶段全跑很重）。用户拍板：`--step <阶段>` 只验证该步判据，不连锁跑后续——主 agent 干完一阶段跑一次门禁，轻量。见 §功能范围 13 / §核心决策 13 / §接口定义。
+> 更新（2026-08-14, plan 50）：**声明变量 `{instance_file}`**——workflow 声明支持 `{instance_file}` 变量（run `--instance` 传的实例文件路径），判据/步骤可引用（如 orient 判据 `file: {instance_file}` 验证当前任务实例文件存在，解决 plan 43 硬编码旧文件局限）；只加这一个变量（最小面，不做通用变量机制）。见 §功能范围 14 / §核心决策 14 / §接口定义。
 
 ## 业务场景
 
@@ -30,6 +31,7 @@
 11. **step 类型化（plan 48）**：workflow step 增加显式 `type: self|delegate` 字段——`self` = 主 agent 步骤（**纯门禁**：完全跳过委派，只跑 judge 判据 file/grep/cmd/judge，不绿 → fail/abort 不前进）；`delegate` = 委派 capability（capability 必填，委派 + 判据）。向后兼容：无 type 字段默认 delegate（存量声明不破）
 12. **develop.md 五步按真实职责标注类型（plan 48）**：orient/design/test/verify = `self`（主 agent 干：认领 plan/写 spec/验收/提交决策——judge 判据门禁），implement = `delegate`（委派 coder）——主 agent 每阶段干完跑 `workflow run --file develop --step <阶段>`，判据不绿不前进（强制流程，skill 降级知识源）
 13. **`--step` 单步门禁（plan 49）**：`run --step <阶段>` 只验证该步判据（self 纯门禁跑 judge / delegate 委派+判据），跑完即停**不沿 next 链连锁跑后续**——主 agent 干完一阶段跑一次门禁，轻量；缺省（无 --step）保持现状从第一步连锁跑到 done（向后兼容）
+14. **声明变量 `{instance_file}`（plan 50）**：workflow 声明支持 `{instance_file}` 变量（run `--instance` 传的实例文件路径）——判据/步骤可引用（如 orient 判据 `file: {instance_file}`）；**只加这一个变量**（最小面解决 orient 判据 slug 化，不做通用变量机制）；无 --instance 时引用 `{instance_file}` 的判据报错（变量未绑定 fail-loud）
 
 ### 什么不做（Out of Scope，必填）
 
@@ -65,6 +67,7 @@
 | self 步骤语义（plan 48） | self 纯门禁——完全跳过委派，只跑 judge 判据，不绿 → fail/abort 不前进 | AskUserQuestion 拍板"self 纯门禁（推荐）"——职责清晰（主 agent 步骤只验证不委派）；排除"self 可带委派"（同一个活两个人干，语义重复） | §功能范围 11 |
 | skill 关系（plan 48） | skill 降级知识源（怎么写细则）+ workflow 负责阶段推进强制（每阶段跑 step 判据门禁） | AskUserQuestion 拍板"skill 知识源 + workflow 强制（推荐）"——两存并行职责分工明确；排除"skill 现状不变"（强制效果弱，主 agent 仍可绕开） | §功能范围 12 |
 | --step 单步门禁（plan 49） | `run --step <阶段>` 只验证该步判据，不连锁跑后续（跑完即停）；缺省连锁跑到 done（向后兼容） | 用户拍板"A 单步门禁（推荐）"——plan 48 落地时发现 --step 现状 = 起始步骤连锁跑到 done，每阶段全跑很重；单步门禁 = 主 agent 干完一阶段跑一次轻量门禁 | §功能范围 13 |
+| 声明变量范围（plan 50） | 只加 `{instance_file}` 变量（当前任务实例文件路径）；不做通用变量机制 | AskUserQuestion 拍板"只加 instance_file（推荐）"——最小面够 orient 判据用；通用变量机制范围大超出当前需求 | §功能范围 14 |
 
 > 铁律：后续任何改动不得与已登记决策冲突——改动需先经讨论推翻决策本身，不能悄悄改。
 
@@ -119,7 +122,7 @@ description: 开发流程（阶段化可执行）
 ## step: orient
 - type: self                            # plan 48：主 agent 步骤（纯门禁——只跑判据，不委派；type=self 无 capability 字段）
 - task: 实例化 + 读模块 agent.md + 委托决策
-- judge: file: instance_workflow/develop/{slug}.md       # 确定性判据（文件存在）
+- judge: file: {instance_file}       # plan 50：确定性判据（验证 --instance 传的当前任务实例文件存在——变量由 run --instance 绑定）
 - pass → next(design) / fail → retry(3) → abort
 
 ## step: implement
@@ -140,6 +143,7 @@ description: 开发流程（阶段化可执行）
 - `inputs`（plan 45）：可选字段，业务文件路径列表（相对 cwd）——执行器读这些文件，把内容/路径注入该步 task（追加上下文块）；文件不存在 → `ERR_WORKFLOW_INPUTS_MISSING` fail-loud（声明即契约，缺文件不静默跳过）；元素支持 `'`/`"` 引号包裹（剥首尾引号，路径含空格可显式写引号）
 - `type`（plan 48）：可选字段，`self|delegate`——`self` = 主 agent 步骤（纯门禁：跳过委派，只跑 judge 判据；capability 不能出现）；`delegate` = 委派步骤（capability 必填）；**缺省 = delegate**（向后兼容存量声明）
 - `judge-timeout-ms`（plan 48）：可选字段，正整数毫秒——步骤声明级 cmd 判据统一超时（仅对 cmd 判据生效；优先级 **步骤级 > 判据级 > 缺省 60s**；npm test/npm run verify 等长命令须显式配置，否则 60s 截断）
+- **声明变量 `{instance_file}`（plan 50）**：run `--instance` 传的实例文件路径——判据/步骤/task 均可引用（如 orient 判据 `file: {instance_file}`）；无 --instance 时引用该变量的判据/步骤报错（变量未绑定 fail-loud）
 - 实例文件注入：`--instance` 指向的文件内容同样注入每步 task 上下文块（所有步骤共享同一任务实例上下文）
 - **分工约定**（plan 45 决策）：`inputs` = 通用稳定业务文件声明（如模板路径）；任务级文件（具体 plan/实例文件）由 `--instance` 注入——不硬编码 plan 编号到 inputs
 
@@ -169,6 +173,7 @@ description: 开发流程（阶段化可执行）
 11. **step 类型化（plan 48）**：`type: self` 步骤完全跳过委派只跑判据（不绿 → fail/abort）；`type: delegate`（或缺省）委派 + 判据；无 type 字段的存量声明默认 delegate（回归不破）
 12. **develop.md 五步类型标注（plan 48）**：orient/design/test/verify = self（judge 保留）+ implement = delegate coder——主 agent 每阶段跑 `--step <阶段>` 判据门禁，不绿不前进
 13. **--step 单步门禁（plan 49）**：`run --step <阶段>` 只跑该步判据/委派，跑完即停不连锁后续；缺省连锁跑到 done（存量回归不破）
+14. **声明变量 {instance_file}（plan 50）**：判据 `file: {instance_file}` 验证 --instance 传的实例文件存在；无 --instance 引用该变量 → 报错（fail-loud）
 
 ## 待办/开放问题
 

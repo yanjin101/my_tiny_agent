@@ -29,6 +29,7 @@
 - 2026-08-14：立项——spec/design/plan 44 + 术语表登记 + 模块三件套骨架；cordis 依赖安装成功（3 包，导出 Context/Service/Inject 等确认）
 - 2026-08-14：实现完成（委托 coder agent-158）——agent-gateway 迁入 capability/runtime/（CLI 层删除，错误码 CAPABILITY_*，stateDir .mypi/capability）；CapabilitiesService（ctx.capabilities：list/load/delegate）+ demo 消费插件 + 服务测试 8；templates/ 三模板；workflow 委派通道改造（executor/judge-engine → ctx.capabilities.delegate）；capability runtime 13 + workflow 38 全绿
 - 2026-08-14：对抗式审查（agent-159）——无 🔴，4 🟡（workflow spec 同步 / 测试串行 / develop.md 描述 / workflow devlog 断档）+ 8 💭；🟡1-3-4 + 💭1-2 主 agent 修，🟡2 委托 coder agent-160 修（测试执行结构 Promise.all → {name, fn} + for await 串行，断言零改动，21 测试全绿）
+- 2026-08-14（plan 50）：**verifier capability 声明**——新增 `runtime/capabilities/verifier.md`（验证裁决 agent profile：tools 只读白名单 Read/Grep/Glob 无写工具 + outputContract 一行裁决 JSON {ok, reason} 对齐 judge-engine 契约）；capabilities/ 目录 coder.md + verifier.md 两 profile；judge 判据 `judge: verifier` 真实委派可落（不再全 mock）；capability runtime 13 → 14 测试全绿（agent-178 实现）
 
 ## 未决与 TODO
 

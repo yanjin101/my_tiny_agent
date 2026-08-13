@@ -186,6 +186,21 @@ research body
     assert.ok(d!.body.includes("模块开发 coder agent"), "正文含角色定义");
   });
 
+  test("verifier.md 真实 profile 加载（默认声明目录）——只读验证 profile：tools 白名单只读 + outputContract 裁决契约", () => {
+    const d = loadCapability("verifier", DEFAULT_CAPABILITIES_DIR);
+    assert.ok(d !== undefined, "verifier.md 存在");
+    assert.equal(d!.name, "verifier");
+    assert.ok(d!.whenToUse !== undefined && d!.whenToUse.length > 0, "whenToUse 非空（judge 判据 LLM 裁决）");
+    assert.ok(d!.tools!.includes("Read") && d!.tools!.includes("Grep") && d!.tools!.includes("Glob"), "tools 白名单含只读工具");
+    assert.ok(
+      !d!.tools!.some((t) => ["Edit", "Write", "Bash", "BashTool"].includes(t)),
+      `verifier 无写工具（验证职责不写产物——与 coder 开发职责分离）: ${JSON.stringify(d!.tools)}`,
+    );
+    assert.ok(d!.outputContract !== undefined && d!.outputContract.length > 0, "outputContract 非空（judge 判据能力断言依赖）");
+    assert.ok(d!.outputContract.includes("ok") && d!.outputContract.includes("reason"), "outputContract 声明裁决 JSON {ok, reason} 契约");
+    assert.ok(d!.body.includes("裁决") && d!.body.includes("JSON"), "正文含裁决纪律（只输出一行 JSON {ok, reason}）");
+  });
+
   // ---------------------------------------------------------------------------
   // 2. kimi provider 三路径（mock spawn + 假命令）
   // ---------------------------------------------------------------------------

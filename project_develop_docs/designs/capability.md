@@ -3,10 +3,13 @@
 > 创建日期: 2026-08-14 02:00
 > 场景: 引入 Cordis 插件框架（@deepseek-ai/cordis v4.0.1），capability 成为依赖 cordis 的独立模块（原 agent-gateway 迁入 runtime 子模块），workflow 委派通道改进程内服务调用。给 coding agent"复制模板填业务"的 AI-native 开发范式。
 > 关联 spec: `project_develop_docs/specs/modules/capability.md`
+> 更新（2026-08-14, plan 50）：**verifier capability 声明**——新增 `runtime/capabilities/verifier.md`（验证裁决 agent profile：只输出裁决 JSON {ok, reason} + outputContract 契约），judge 判据真实委派它（不再全 mock）。
 
 ## 目标终态
 
 `@deepseek-ai/cordis` 在 dependencies；`src/capability/` 模块：`apply(ctx)` 注册 `ctx.capabilities` 服务（list/load/delegate），`runtime/` 子模块容纳原 agent-gateway 的 capability-loader/KimiProvider（agent runtime 依赖），`templates/` 三份插件骨架模板；workflow 执行器同进程 ctx 装配 + `ctx.capabilities.delegate()`（不再 spawn agent-gateway CLI）。
+
+**capability 声明目录（plan 50 终态）**：`runtime/capabilities/` 含 `coder.md`（开发 agent）+ `verifier.md`（验证裁决 agent——正文写裁决纪律只输出 JSON `{ok, reason}`，outputContract 声明裁决契约）；新增 profile = 新增声明文件不改代码。
 
 ## 架构
 

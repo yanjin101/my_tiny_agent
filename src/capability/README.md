@@ -35,6 +35,10 @@ capability 声明 = **kimi Agent 文件超集**（`src/capability/runtime/capabi
 - capability 扩展字段（kimi 忽略未知字段）：`timeoutMs`/`outputContract`
 - 新增 profile = 新增 .md 文件，不改代码
 
+**现有 profile（plan 50 终态）**：
+- `coder.md` — 模块开发 coder agent（写代码，tools 含写工具）
+- `verifier.md` — 验证裁决 agent（**只读验证**：tools 白名单 Read/Grep/Glob 无写工具；输出一行裁决 JSON `{"ok": true|false, "reason": "判据"}`——judge 判据 `judge: judge: verifier` 真实委派它，对齐 judge-engine parseJudgeVerdict 契约）
+
 ## 插件骨架模板（templates/，coder 复制填业务）
 
 | 模板 | 用途 |

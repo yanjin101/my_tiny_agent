@@ -42,6 +42,14 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 - **`inputs:`**（step 字段，可选）：业务文件路径列表（相对 cwd）——执行器读这些文件把内容/路径注入该步 task；文件缺失 → `ERR_WORKFLOW_INPUTS_MISSING` fail-loud（声明即契约，不静默跳过）
 - **判据能力断言（plan 45 + 48）**：委派前校验 capability 声明存在；`judge: judge:` 判据要求该 capability 有 `outputContract`——不满足 → `ERR_WORKFLOW_CAPABILITY_PREREQ` fail-loud（委派步骤进委派前断言，self 步骤进判据前断言——共用 assertJudgePrereq，对齐 dsh tool-ralph requireFreshProvider）
 
+### 声明变量 {instance_file}（plan 50）
+
+- workflow 声明支持 `{instance_file}` 变量 = run `--instance` 传的实例文件路径（当前任务实例文件）
+- 引用位置：file 判据 path / grep path / cmd command / **task 文本**（buildTaskContext 内替换）——如 orient 判据 `judge: file: {instance_file}` 验证当前任务实例文件存在
+- **无 --instance 引用 → `ERR_WORKFLOW_INVALID_DECLARATION` fail-loud**（绑定检查：连锁模式全声明早报错；单步门禁 `--step` 只查将执行的那一步——plan 50 + 审查处置）
+- 只加这一个变量（最小面解决 orient 判据 slug 化——plan 43 硬编码旧文件局限）；不做通用变量机制
+- 注意：`--instance` 建议用项目内相对路径（跨盘绝对路径 + file 判据有假阴性局限，见 workflow devlog）
+
 ### step 类型（plan 48——判据门禁混合型）
 
 - **`- type: self`** = 主 agent 步骤（**纯门禁**）：完全跳过委派，只跑 `judge` 判据（file/grep/cmd/judge 全支持）——判据不绿 → fail/abort 不前进。**capability 不能出现**，**judge 必填**（shape 校验强制）。场景：主 agent 职责的阶段（orient/design/test/verify——spec 要用户拍板，不是 coder 能干的）

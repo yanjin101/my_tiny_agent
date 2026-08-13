@@ -14,7 +14,8 @@ description: 开发流程（阶段化可执行）——orient/design/test/verify
 - type: self
 - task: 开发任务实例化——先认领 plan（状态行"待实施"→"进行中"），生成聚焦执行依据文件到 project_develop_docs/instance_workflow/develop/{slug}.md（当前阶段 + 判据/验收要点 + 关键决策/上下文）；进目标模块先读 agent.md（无则先补再开发）；按委托决策表判定委托还是自干（新模块/独立子模块必须委托 coder）
   # plan 45：任务实例文件（plan 路径/实例上下文）由 run --instance 注入本步 task（inputs 只声明稳定业务文件，不硬编码 plan 编号）
-- judge: file: project_develop_docs/instance_workflow/develop/workflow-orchestration.md
+- judge: file: {instance_file}
+  # plan 50：orient 判据 slug 化——{instance_file} 替换为 run --instance 传的实例文件路径（替代硬编码 workflow-orchestration.md；变量未绑定 fail-loud 报 INVALID_DECLARATION）
 - pass → next(design) / fail → retry(1) → abort
 
 ## step: design

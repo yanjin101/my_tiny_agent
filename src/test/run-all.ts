@@ -63,6 +63,7 @@ async function runAll() {
     await runOnly("capability", "../capability/capability.test.ts", "run");
     await runOnly("workflow", "../workflow/workflow.test.ts", "run");
     await runOnly("develop-service", "../develop-service/develop-service.test.ts", "run");
+    await runOnly("judge-service", "../judge-service/judge-service.test.ts", "run");
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
@@ -167,6 +168,10 @@ async function runAll() {
   // develop-service 服务测试（plan 46：ctx.develop 服务注册/run/stage/list/共存/CLI 装配）
   const developServiceTest = await import("../develop-service/develop-service.test.ts");
   await developServiceTest.run();
+
+  // judge-service 服务测试（plan 47：ctx.judge 服务注册/judge 方法/共存/改调回归/CLI 装配）
+  const judgeServiceTest = await import("../judge-service/judge-service.test.ts");
+  await judgeServiceTest.run();
 
   // openhands-ocr 感知引擎测试（07 移植）
   const ocrTest = await import("../ocr/ocr.test.ts");

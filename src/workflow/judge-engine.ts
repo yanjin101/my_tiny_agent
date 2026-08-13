@@ -4,11 +4,13 @@
 //   file  → statSync isFile（文件存在 = pass；目录不算 = 不 pass 非异常；不存在 = 不 pass 非异常）
 //   grep  → readFile + 正则命中（文件不可读/正则非法 = 异常穿透 throw）
 //   cmd   → spawnSync 退出码 0 = pass（命令不存在 = 异常穿透 throw）
-//   judge → 委派 capability 服务（delegate(capability, 验证任务, {cwd})，plan 44 改造——不再 spawn
-//           agent-gateway CLI）：委派 ok（= kimi 子进程退出码 0）→ 二次解析 result.output 里
-//           子 agent 的裁决 JSON {ok, reason}——ok=true pass / ok=false fail / 裁决契约破坏 throw
+//   judge → 改调 JudgeService（plan 47：ctx.judge.judge(task, {capability, cwd, delegate})——
+//           JudgeService 内部委派 capability 服务 + 二次解析裁决 JSON {ok, reason}）：
+//           裁决 ok=true pass / ok=false fail（detail 带 reason）/ 委派通道失败 = fail（非异常）
+//           / 裁决契约破坏 = throw（fatal 穿透，parseJudgeVerdict 抛裸 Error，executor 包 JUDGE_FAILED）
 // fatal/null 二分（dsh）：判据执行异常（命令不存在/文件不可读/裁决契约破坏）= throw 致命穿透，
 //   不混为 fail——fail 只表示"判据求值完成但未通过"。
+// parseJudgeVerdict 为导出（judge-service 复用——不重写解析逻辑，plan 44 死代码教训）。
 // =============================================================================
 
 import { spawnSync } from "node:child_process";
@@ -18,6 +20,7 @@ import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 
 import { CapabilitiesService } from "../capability/index.ts";
+import { JudgeService } from "../judge-service/index.ts";
 import type { DelegateFn } from "./types.ts";
 import type { StepJudge } from "./types.ts";
 
@@ -27,32 +30,33 @@ export interface JudgeResult {
 }
 
 export interface JudgeEngineOptions {
-  /** judge 判据委派函数（默认同进程 capability 服务 delegate） */
+  /** judge 判据委派函数（透传 JudgeService——测试注入替身；默认经 JudgeService 惰性 ctx 装配 capability 服务 delegate） */
   delegate?: DelegateFn;
   /** judge 判据的验证任务文本（缺省用模板——验证上一步委派产物是否达标） */
   judgeTask?: string;
+  /** plan 47 测试注入：judge 判据服务（默认经惰性 ctx 装配 ctx.judge——executor 路径透传注入替身） */
+  judgeService?: JudgeService;
   /** 测试注入：spawnSync（默认 node:child_process spawnSync，cmd 判据用） */
   spawn?: typeof spawnSync;
 }
 
-/** 模块级惰性 ctx promise（judge-engine 独立使用 evaluateJudge 时默认装配；executor 路径传注入 delegate） */
+/** 模块级惰性 ctx promise（judge-engine 独立使用 evaluateJudge 时默认装配 ctx.judge；executor 路径传注入 delegate/judgeService） */
 let judgeCtxPromise: Promise<Context> | undefined;
 
 async function getJudgeCtx(): Promise<Context> {
   judgeCtxPromise ??= (async () => {
     const ctx = new Context();
     await ctx.plugin(CapabilitiesService); // 等 fiber 装载完成（Service 构造注册 ctx.capabilities）
+    await ctx.plugin(JudgeService); // 等 fiber 装载完成（Service 构造注册 ctx.judge）
     return ctx;
   })();
   return judgeCtxPromise;
 }
 
-/** 默认 judge 委派：同进程 cordis ctx 装配 capability 插件 → ctx.capabilities.delegate（不再 spawn CLI） */
-function defaultJudgeDelegate(): DelegateFn {
-  return async (capability, task, { cwd }) => {
-    const ctx = await getJudgeCtx();
-    return ctx.capabilities.delegate(task, { capability, cwd });
-  };
+/** 默认 judge 服务：同进程 cordis ctx 装配 capability + judge 插件 → ctx.judge（惰性单例） */
+async function resolveJudgeService(): Promise<JudgeService> {
+  const ctx = await getJudgeCtx();
+  return ctx.judge;
 }
 
 /** judge 判据缺省验证任务模板（执行器可基于步骤 task 覆盖）——要求子 agent 只输出一行裁决 JSON（裁决契约） */
@@ -152,23 +156,20 @@ export async function evaluateJudge(judge: StepJudge, cwd: string, opts: JudgeEn
     }
 
     case "judge": {
+      // plan 47 改调：judge 分支的委派 + 裁决解析收敛到 JudgeService（ctx.judge.judge——单一实现消内联，
+      // 不重写 parseJudgeVerdict）。delegate 经 opts 透传 JudgeService（测试注入替身）；默认经惰性 ctx
+      // 装配 ctx.judge。外部行为语义不变：委派通道失败 = fail（非异常）/ 裁决契约破坏 = throw（fatal）。
       const task = opts.judgeTask ?? defaultJudgeTask(judge.capability);
-      const delegate = opts.delegate ?? defaultJudgeDelegate();
-      const result = await delegate(judge.capability, task, { cwd: base });
-      if (result.error !== undefined || !result.ok) {
-        // 委派通道层失败（delegate 返回 error / ok=false = kimi 非 0 退出）= fail（非异常）
-        const reason = result.error?.message ?? result.output ?? "未给出原因";
-        return { passed: false, detail: `judge 验证未通过（capability: ${judge.capability}）: ${String(reason).slice(0, 300)}` };
-      }
-      // 委派 ok——但 result.ok 只是委派通道 ok（= kimi 子进程退出码 0，见 kimi-provider
-      // close 路径），子 agent 的裁决 JSON 在 result.output（stdout）里：必须二次解析裁决契约
-      // {ok, reason}——否则"子 agent 裁决不达标但正常退出"会因退出码 0 被误判 pass（裁决语义断链，审查发现）。
-      const output = result.output.trim();
-      const verdict = parseJudgeVerdict(output, judge.capability);
+      const judgeService = opts.judgeService ?? await resolveJudgeService();
+      const verdict = await judgeService.judge(task, {
+        capability: judge.capability,
+        cwd: base,
+        delegate: opts.delegate,
+      });
       if (verdict.ok === true) {
         return { passed: true, detail: `judge 验证通过（capability: ${judge.capability}）${verdict.reason !== "" ? `: ${verdict.reason.slice(0, 200)}` : ""}` };
       }
-      // 裁决 ok=false / 不含 ok 字段（ok !== true）→ 验证未通过（fail，非异常）——detail 带 reason
+      // 裁决 ok=false / 委派通道失败（fail 裁决）→ 验证未通过（fail，非异常）——detail 带 reason
       return { passed: false, detail: `judge 验证未通过（capability: ${judge.capability}）: ${verdict.reason.slice(0, 300)}` };
     }
   }
@@ -180,8 +181,9 @@ export async function evaluateJudge(judge: StepJudge, cwd: string, opts: JudgeEn
  * 子 agent 未按模板输出裁决 JSON 说明委派/提示词链路异常，判据结果不可信，宁可 fail-loud。
  * 容忍首尾空白 + 夹带文本（LLM 输出常带 ```json 围栏/说明文字）：直接 parse 失败 →
  * 提取第一个 { 到最后一个 } 子串再试；仍失败 throw。
+ * export：judge-service 复用（plan 47——裁决解析单一实现，不重写）。
  */
-function parseJudgeVerdict(output: string, capability: string): { ok: boolean | undefined; reason: string } {
+export function parseJudgeVerdict(output: string, capability: string): { ok: boolean | undefined; reason: string } {
   if (output.length === 0) {
     throw new Error(`判据执行异常（judge 裁决输出为空——子 agent 未输出裁决 JSON，capability: ${capability}）`);
   }

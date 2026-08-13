@@ -119,6 +119,11 @@
           "from": "develop-service",
           "to": "openhands-client|openhands-mcp|openhands-tools|screen-tools|screen-mcp|ocr",
           "reason": "develop-service 开发流程业务服务层——只依赖 workflow（编排）+ capability（委派底座），不依赖 agent-server/openhands-* 消费层/被管会话工具面（plan 46 决策；CLI 装配豁免：workflow → develop-service 是拍板消费链，不禁）"
+        },
+        {
+          "from": "judge-service",
+          "to": "openhands-client|openhands-mcp|openhands-tools|screen-tools|screen-mcp|ocr",
+          "reason": "judge-service 验证裁决服务层——只依赖 workflow（parseJudgeVerdict 复用）+ capability（委派底座），不依赖 agent-server/openhands-* 消费层/被管会话工具面（plan 47 决策；装配豁免：judge-engine（workflow 内部组件）值 import JudgeService 用于默认装配 ctx.judge 是拍板装配链，不禁）"
         }
       ]
     },

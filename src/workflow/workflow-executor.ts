@@ -18,6 +18,7 @@ import { isAbsolute, join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 
 import { CapabilitiesService } from "../capability/index.ts";
+import type { JudgeService } from "../judge-service/types.ts";
 import { evaluateJudge, type JudgeResult } from "./judge-engine.ts";
 import { WORKFLOW_ERROR_CODES, type DelegateFn, type LoadCapabilityFn, type StepResult, type WorkflowDeclaration, type WorkflowResult, type WorkflowStep } from "./types.ts";
 
@@ -38,6 +39,8 @@ export interface WorkflowExecutorOptions {
   delegate?: DelegateFn;
   /** 测试注入：判据求值器（默认 judge-engine evaluateJudge） */
   evaluate?: typeof evaluateJudge;
+  /** plan 47 测试注入：judge 判据服务（默认 judge-engine 惰性 ctx 装配 ctx.judge——测试注入替身） */
+  judgeService?: JudgeService;
   /** 日志（stderr） */
   log?: (msg: string) => void;
 }
@@ -217,6 +220,8 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
           judgeOutcome = await evaluate(step.judge, cwd, {
             delegate,
             judgeTask: buildJudgeTask(step.id, taskWithContext),
+            // plan 47：judge 判据服务注入（测试透传替身；undefined → judge-engine 惰性 ctx 装配 ctx.judge）
+            judgeService: opts.judgeService,
           });
         } catch (e) {
           // 判据引擎异常（文件不可读/正则非法/cmd 不可执行/judge 裁决契约破坏）= 基础设施异常 → fatal 穿透。

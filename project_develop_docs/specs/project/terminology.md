@@ -150,3 +150,13 @@
 |------|---------|--------|-----------|--------|-----------------|
 | 壳侧审批门控 | `approval-gate` | `acp-hook` | 描述存量历史（plan 13 等归档文档原文）用引号包裹 | `project_develop_docs/specs/modules/approval-gate.md, project_develop_docs/plans/35-bash-gate-and-three-screen.md, src/openhands-client/**, built-in-cli/service/**, README.md, AGENTS.md` | 中文：壳侧审批门控。openhands-client 消费层的审批决策模块（`src/openhands-client/approval-gate.ts`）——定义三态门控判定（布局保护命中 → reject / Bash → 沙箱门控（plan 38：workspace 内文件读写 approve，其他 reject）/ 白名单 screen_* → approve / 其他放行）+ 生成给 agent-server 的 monkey-patch 指令字符串（替换壳 `_OpenHandsACPBridge.request_permission` 回调，agent-server 进程内裁决，不经协议传递）。**≠ kimi code 事件 hook**（kimi/生态 hook 是 PreToolUse/Stop 可阻断事件；本模块是 ACP 审批回调的 monkey-patch 注入）。**≠ 壳**（壳 = agent-server 统一 agent runtime 抽象层；本模块是消费层定义、编排层注入）。英文 approval gate |
 
+## agent-gateway 命名术语（本地委派网关 + capability 体系，2026-08-13 用户拍板立项）
+
+> 语义纠偏组：**本地委派网关** = `agent-gateway`——capability 声明式封装子 agent 委派的本地层。**与 agent-server（统一 agent runtime 抽象层）区分**：agent-server = OpenHands 壳 + kimi agent runtime，管**被管会话**（大脑/小脑，生命周期/8 态/事件流/审批）；agent-gateway = 主 agent 侧**一次性委派**子 agent（coder/explore），独立 kimi 进程（`kimi --agent-file <path> -p "<task>"`——--agent-file 在 -p 之前，探针实测 2026-08-13）跑完退出，能力 = capability 声明（kimi Agent 文件 frontmatter 超集）。**目录/文件名禁用 `agent_runtime`**（2026-08-11 拍板：会和"小脑 = kimi agent runtime"混淆）。命名依据：deepseek-harness 术语表 gateway = "适配进程、网络、RPC 或 API 边界"的命名角色（研究源码区 `docs/i18n/terminology.md`）。
+
+| 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
+|------|---------|--------|-----------|--------|-----------------|
+| 本地委派网关 | `agent-gateway` | `agent_runtime`（目录名）\| `agent-runtime` | 描述 deepseek-harness 原文 | `project_develop_docs/specs/modules/agent-gateway.md, project_develop_docs/designs/agent-gateway.md, project_develop_docs/plans/42-agent-gateway.md, src/agent-gateway/**, README.md, AGENTS.md` | 中文：本地委派网关。**capability 声明式封装子 agent 委派的本地层**（`src/agent-gateway/`，2026-08-13 立项）——主 agent/workflow 按 capability profile 委派子 agent：能力边界（工具面白名单/禁用）、约束（超时/输出契约）、提示词模板全部声明化；第一后端 = kimi CLI（`--agent-file` 加载声明，kimi 官方 tools/disallowedTools 双重强制检查 = 确定性门控），agent-core 后续可插拔（seam 三角色：Definition/Provider/Consumer）。**≠ agent-server**（agent-server = 统一 agent runtime 抽象层，管被管会话；agent-gateway = 一次性委派，独立进程）。英文 agent gateway |
+| 能力声明 | `capability` | `feature`（能力） | 描述 dsh 原文 | 同上 | 中文：能力声明。**capability = 一个子 agent 能做什么的声明**（对齐 deepseek-harness 术语表 capability=能力，≠feature=功能）：工具面白名单/禁用/委派范围/提示词片段/输出契约；声明文件 = kimi Agent 文件（md + frontmatter）超集，新增 profile = 新增声明文件不改代码。英文 capability |
+| 委派后端 | `DelegationProvider` |  |  | 同上 | 中文：委派后端。agent-gateway 的 provider 接口（seam：Definition/Provider/Consumer 三角色）——本期实现 `KimiProvider`（spawn `kimi --agent-file <path> -p "<task>"`），后续 `agent-core` 后端实现同一接口即换执行世界。英文 delegation provider |
+

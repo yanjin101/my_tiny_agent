@@ -7,6 +7,7 @@
   "bin": {
     "mytiny": "./src/bin/cli.js",
     "openhands-mcp": "./src/openhands-mcp/bin.js",
+    "agent-gateway": "./src/agent-gateway/bin.js",
     "mytiny-service": "./built-in-cli/service/bin.js",
     "mytiny-trace": "./built-in-cli/trace/bin/trace.js"
   },

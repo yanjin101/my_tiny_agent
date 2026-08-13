@@ -59,6 +59,7 @@ async function runAll() {
     await runOnly("brain-save", "../openhands-tools/brain-save-mcp.test.ts", "run");
     await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
     await runOnly("followup", "../openhands-mcp/commands/followup.test.ts", "run");
+    await runOnly("agent-gateway", "../agent-gateway/agent-gateway.test.ts", "run");
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
@@ -147,6 +148,10 @@ async function runAll() {
   // followup 委派命令测试（plan 27 从 openhands-tools/steer-mcp 移入 openhands-mcp 内部托管；2026-08-13 steer→followup 改名）
   const followupTest = await import("../openhands-mcp/commands/followup.test.ts");
   await followupTest.run();
+
+  // agent-gateway 本地委派网关测试（plan 42 Step 2-5：capability 解析/装配 + provider 三路径 + CLI 契约）
+  const agentGatewayTest = await import("../agent-gateway/agent-gateway.test.ts");
+  await agentGatewayTest.run();
 
   // openhands-ocr 感知引擎测试（07 移植）
   const ocrTest = await import("../ocr/ocr.test.ts");

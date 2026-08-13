@@ -117,7 +117,7 @@
 ```
 my_tiny_agent/
 ├── .agents/skills/         ← 项目级 skill（按需加载的规范知识，从 mypi 迁移 2026-08-08）
-│   ├── develop-workflow/   开发流程规范（spec→design→plan→review→verify、CLI 标准、Hook 开发规范）
+│   ├── develop-workflow/   开发流程规范（入口 SKILL.md 路由 + 阶段文件 orient/design/implement/test/verify + 主题 doc-writing/review-check——2026-08-13 粒度重构，入口注入 + 按需 Read；CLI 标准、Hook 开发规范）
 │   ├── mypi-hooks/         Hook 定义文件（每个子目录一个独立 Hook，observe-only：trace/compliance-self-check/overseer）
 │   ├── agent-profiles/     Agent Profile 路由
 │   ├── check/              规范检查用法（docs/structure/workflow 子 skill；引擎在 built-in-cli/check/）
@@ -281,14 +281,14 @@ hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
 ## 按需加载的规范知识（skill 路由）
 
 以下规范在对应场景自动加载，不常驻本文件：
-- 开发流程（spec→design→plan→**review**→verify、文档写作与整理纪律、CLI Harness 标准、Hook 开发规范、工具选型、闭环验证）→ `develop-workflow` skill
+- 开发流程（入口 SKILL.md 路由 + 阶段文件 orient/design/implement/test/verify + 主题 doc-writing/review-check——**入口注入 + 按需 Read**，上下文只载当前阶段；含文档写作与整理纪律、CLI Harness 标准、Hook 开发规范、工具选型、闭环验证、全局 10 条红线）→ `develop-workflow` skill
 - Agent Profile 路由 → `agent-profiles` skill
 - 研究报告写作（primary sources/引用/画图软约束）→ `research` skill
 - 代码审查 lens（slop/test）→ `code-review` skill
 - 阶段性复盘（阶段完成后的过程/报错/决策/坑复盘 → postmortem + 预防分流）→ `retrospective` skill
 - 项目规范检查（check CLI 用法/检查项/输出解析）→ `check` skill（自包含：用法不依赖本文件，见 `.agents/skills/check/`）
 - 端到端 goal 闭环观测纪律（主 agent 观测者：给 goal 后不介入执行，只观察+用户叫停才介入）→ `e2e-supervision` skill（**integration-test-workflow 模板的实例**）
-- 面向测试的通用开发方法论（预期行为→可验证判据→测试 workflow→自测试验证，防跑偏；e2e-supervision 是其一个实例）→ `integration-test-workflow` skill（模板）
+- 面向测试的通用开发方法论（预期行为→可验证判据→测试 workflow→自测试验证，防跑偏；**入口 + 阶段文件 contract/execute/review**，熔断红线 ≥10 次或 ≥5min 退出审计；e2e-supervision 是其一个实例）→ `integration-test-workflow` skill（模板）
 - 修 bug 通用方法论（复现→定位根因→最小修复→回归→防复发；紧接测试 workflow 之后）→ `bug-fix-workflow` skill（模板）
 
 ## Hooks 必载约束

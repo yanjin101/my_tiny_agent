@@ -82,21 +82,25 @@
 4. **控制权/观察权分离**——holder-owned run + observe-only 快照事件（无 value、无 cancel 权）——与项目 e2e-supervision（主 agent 观测者不介入）哲学吻合；事件载荷 id+meta 快照可照搬到 trace/观测面
 5. **引擎可替换的 seam 形状**（Definition/Provider/Consumer，一 context 一引擎）——"一切皆插件"落地形态：后端从 kimi CLI 换成 agent-core，工具面不变（与 agent-gateway 的 DelegationProvider 同构）
 
-### 不适用（5）
+### 不适用（5）——实为 goal/workflow 职责边界澄清（2026-08-14 用户纠偏，勿混为一谈）
 
-1. **worker thread/vm 隔离**——dsh 自声明"not a security boundary"（worker README:13），且本项目后端是进程外 CLI（kimi），无需 vm；但"子 agent 留在 host、脚本经 RPC 桥接"的进程边界思路可保留
-2. **无后台收集/无 journaling/resume**——dsh 明写 deferred（README:55-56）；本项目 goal 类长跑需要后台 + 恢复语义，不能照搬"前台 holder-owned、一次 await"
-3. **脚本无 human-in-the-loop**（无审批/等待输入钩子）——本项目三分屏/人类观察需要审批等待点，需自建
-4. **无整体 wall-clock 超时**——本项目长跑需要超时熔断，dsh 只有 sync/grace 两个内部限时
-5. **"模型写 JS 脚本"的信任前提**（agent note:27 "same trust as the model's bash access"）——本项目已拍板 capability 声明式 + 确定性执行，比让 LLM 自由写 JS 更稳；dsh 的教训（脚本 vs 父上下文膨胀）反而印证声明式封装的必要性
+> **用户拍板（2026-08-14）**：这 5 点不是"不适用"——它们**本质上就是 goal 和 workflow 的区别**。dsh 的边界（tool-ralph 源码）正是用户想要的：**workflow = 有界一次性委派/扇出（纯编排控制面），goal = 同 session 长跑**。以下 5 点中属于"长跑/后台/恢复/审批"的，都是 **goal 的职责**，不是 workflow 的缺陷；workflow 本来就不该有它们。**goal 在本项目只是 openhands-client 的一个 API（goal 命令封装），不是本项目的全部架构概念**——不能用 goal 的需求去否定 workflow 的设计。
+
+1. **worker thread/vm 隔离**——dsh 自声明"not a security boundary"（worker README:13）；本项目后端是进程外 CLI（kimi），**无需 vm**——这不是 workflow 职责，是执行环境选择
+2. **无后台收集/无 journaling/resume**——**属 goal 职责**（同 session 长跑需要后台 + 恢复语义）；workflow = 有界一次性委派，前台 holder-owned、一次 await 是它的正确形态
+3. **脚本无 human-in-the-loop**（无审批/等待输入钩子）——审批等待点属 **goal/被管会话职责**（本项目三分屏/人类观察在 goal 闭环）；workflow 是编排层，不掺交互
+4. **无整体 wall-clock 超时**——**属 goal 职责**（长跑熔断）；workflow 有界委派自带 deadline（sync/grace 限时），够用
+5. **"模型写 JS 脚本"的信任前提**（agent note:27 "same trust as the model's bash access"）——本项目已拍板 **capability 声明式 + 确定性执行**，比让 LLM 自由写 JS 更稳；脚本形态可改为"capability 声明 + 确定性 step 列表"（meta/body 分离思想保留，body 从自由 JS 换成声明式编排）
 
 ## 结论 + 对本项目的落地启示
 
-**一句话**：dsh workflow 验证了"流程 = 纯编排控制面（meta 声明 + 控制流执行）"的方向，但它的实现（模型写 JS）不适合本项目——本项目要的是"capability 声明式 + 确定性执行"，agent-gateway 的 DelegationProvider 已按同构 seam 形态落地。
+**一句话**：**dsh workflow 就是本项目 workflow 重构的目标方案**（用户 2026-08-14 拍板）——"流程 = 纯编排控制面（meta 声明 + 控制流执行）+ 引擎可替换 seam"，重构方向直接照此设计；capability 声明式（agent-gateway 已落地）提供确定性执行底座，补 dsh 缺失的确定性（模型不写自由 JS，改声明式 step 编排）。
 
-**直接关联 agent-gateway（plan 42）的三个动作**：
-1. **meta/body 分离原则已在 agent-gateway 落地**：capability 声明（frontmatter）= meta，kimi 委派 = body——无需改动，设计已对齐
-2. **回传结论形态借鉴**：workflow 只回传最终 JSON + agentsStarted 计数——agent-gateway 的 RunResult（ok/output/sessionDir/exitCode/elapsedMs）已对齐"最终 JSON + 执行事实"，中间过程落盘不回流父上下文
-3. **观察权/控制权分离是 workflow 重构的下一阶段输入**：dsh 的 observe-only 快照事件（id+meta，无 cancel 权）可参考设计主 agent 对委派子 agent 的观测面——但需自建 human-in-the-loop（审批等待点）与整体超时（dsh 两项都 deferred，本项目不能缺）
+**重构方案的三个支柱**：
+1. **meta/body 分离**：meta = workflow 声明（阶段/步骤/判据），body = 执行（确定性 step 列表 + capability 委派）——agent-gateway 的 capability 声明已示范 meta 形态
+2. **纯编排控制面**：workflow 只做编排（阶段路由/委派扇出/结论归集），不做业务执行（业务 = 子 agent 的 capability 委派）——对齐 dsh"脚本持有循环/分支/中间值，子 agent 干活"
+3. **观察权/控制权分离**：observe-only 快照事件（id+meta，无 cancel 权）——主 agent 观测委派子 agent，不介入执行（与 e2e-supervision 哲学同源）
+
+**与 agent-gateway 的关系**：agent-gateway = workflow 的执行底座（DelegationProvider 委派子 agent + capability 声明）；workflow 重构 = 在这底座之上的编排层——两者正交，先底座后编排。
 
 （源码在研究源码区 `deepseek-harness/packages/workflow/`，master `47f9438` v0.1.0-rc.5；报告内所有证据路径为该仓库内相对路径。）

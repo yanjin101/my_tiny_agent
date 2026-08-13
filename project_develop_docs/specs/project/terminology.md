@@ -178,3 +178,11 @@
 | 插件框架 | `cordis` |  |  | 同上 | 中文：插件框架。**`@deepseek-ai/cordis` v4.0.1**（dsh 底层，npm 依赖进 node_modules，隔离第三方框架）——插件 = `apply(ctx)` 函数 / `Service` 子类 / `inject` 依赖声明；组合 = 配置列表。capability/workflow 均基于它装配。英文 cordis plugin framework |
 | 插件骨架模板 | `templates`（插件模板） |  |  | 同上 | 中文：插件骨架模板。**`src/capability/templates/` 三份模板**（apply 函数 / Service 子类 / 消费 inject）——coder 复制填业务，模板头部写 scope 纪律（状态按身份归 App/Session/Agent，只注入自己 scope 或祖先，对齐 kimi align.md）。英文 plugin skeleton templates |
 
+## develop-service 命名术语（开发流程 cordis 服务插件，2026-08-14 用户拍板立项）
+
+> 语义纠偏组：**develop-service = 开发流程 cordis 服务插件**（`src/develop-service/`，2026-08-14 立项）——把开发流程（orient/design/implement/test/verify 五步）从"CLI 工具 + 声明数据"升级为可注入服务：`apply(ctx)` 注册 `ctx.develop` 服务（run 执行开发流程 / stage 单步推进 / listWorkflows），内部**复用** workflow-executor 编排 + capability 委派（薄服务壳，零重复实现——plan 44 死代码教训），CLI 薄壳装配（workflow CLI 进程内 ctx.plugin 两插件，命令面不变）。**依赖链单向**：develop-service → workflow → capability（业务服务层 → 编排层 → 委派底座）。**是 cordis 服务插件生态的一员**（capability 是第一个，develop-service 是第二个——templates/service-plugin 模板的第一个真实业务消费实例）。
+
+| 术语 | 规范用词 | 禁用词 | 参考源 | 相关文档 | 说明 |
+|------|---------|--------|--------|---------|------|
+| 开发流程服务插件 | `develop-service` |  | 描述本模块 | `project_develop_docs/specs/modules/develop-service.md, project_develop_docs/designs/develop-service.md, project_develop_docs/plans/46-develop-service-cordis-plugin.md, src/develop-service/**, README.md, AGENTS.md` | 中文：开发流程 cordis 服务插件。**`src/develop-service/`**（2026-08-14 立项）——`apply(ctx)` 注册 `ctx.develop` 服务（run/stage/listWorkflows），复用 workflow-executor 编排 + capability 委派（薄服务壳零重写）；CLI 装配消费链（主 agent bash 调 workflow CLI → CLI 进程内 ctx.plugin(DevelopService + CapabilitiesService)）。**≠ workflow**（workflow = 编排层管流程推进，develop-service = 开发流程业务服务层，依赖 workflow）；**≠ capability**（capability = 委派底座/插件生态，develop-service 经 workflow 间接触达）。英文 develop service plugin |
+

@@ -1,18 +1,26 @@
 // =============================================================================
 // src/workflow/commands/run.ts — 执行 workflow 命令
-// --file（workflow 名或声明路径）→ 加载声明 → executeWorkflow（委派 capability 服务 + 判据 + 分支路由）
+// --file（workflow 名或声明路径）→ 装配 develop 服务 + capability 服务两插件（plan 46 消费链拍板）
+//   → 名字形式走 ctx.develop.run/stage（复用 executor 编排：委派 capability 服务 + 判据 + 分支路由）；
+//   路径形式保留直接 executeWorkflow 旁路（develop 服务按 design 只服务 workflow 名）
 //   → 结构化结论（ok/meta/steps/stopReason）+ 落盘 {stateDir}/{run-ts}/（result.json + 声明副本）
-// 错误路径错误码：声明不存在（UNKNOWN_WORKFLOW）/ 声明解析失败（INVALID_DECLARATION）/
-//   起始步骤不存在（UNKNOWN_STEP）/ 判据引擎异常（JUDGE_FAILED，fatal 透传）
+// 错误路径错误码（命令面不变——对外保持 ERR_WORKFLOW_*）：声明不存在（UNKNOWN_WORKFLOW）/
+//   声明解析失败（INVALID_DECLARATION）/ 起始步骤不存在（UNKNOWN_STEP）/
+//   判据引擎异常（JUDGE_FAILED，fatal 透传）；develop 服务层错误码（ERR_DEVELOP_*）经
+//   normalizeDevelopCode 归一化到 CLI 契约
 // =============================================================================
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
+import { Context } from "@deepseek-ai/cordis";
+
+import { CapabilitiesService } from "../../capability/index.ts";
+import { DevelopService, DEVELOP_ERROR_CODES, type DevelopRunOptions } from "../../develop-service/index.ts";
 import { err, ok } from "../output.ts";
 import { loadWorkflow, parseWorkflow } from "../workflow-loader.ts";
 import { executeWorkflow } from "../workflow-executor.ts";
-import { WORKFLOW_ERROR_CODES, type CliCommand, type WorkflowDeclaration } from "../types.ts";
+import { WORKFLOW_ERROR, WORKFLOW_ERROR_CODES, type CliCommand, type WorkflowDeclaration, type WorkflowResult } from "../types.ts";
 
 /** 当前时间戳（run 落盘目录名用，秒级） */
 function nowStamp(): string {
@@ -42,6 +50,19 @@ function nowStamp(): string {
 /** --file 值是否按路径解析（与 resolveDeclaration 的 isPath 判定一致） */
 function isPathLike(file: string): boolean {
   return file.includes("/") || file.includes("\\") || file.endsWith(".md");
+}
+
+/** develop 服务错误码 → CLI 契约错误码（命令面不变——run 对外错误码保持 ERR_WORKFLOW_*） */
+function normalizeDevelopCode(code: string): string {
+  switch (code) {
+    case DEVELOP_ERROR_CODES.UNKNOWN_WORKFLOW:
+      return WORKFLOW_ERROR_CODES.UNKNOWN_WORKFLOW;
+    case DEVELOP_ERROR_CODES.INVALID_OPTIONS:
+      return WORKFLOW_ERROR_CODES.INVALID_PARAMS;
+    default:
+      // 兜底：未映射的 ERR_DEVELOP_* 一律归 WORKFLOW_ERROR（不透漏服务层错误码到 CLI 命令面）
+      return code.startsWith("ERR_DEVELOP_") ? WORKFLOW_ERROR : code;
+  }
 }
 
 /** run 命令（执行 workflow——返回结构化进度/结论 JSON + 落盘目录） */
@@ -75,26 +96,59 @@ export function runCommand(): CliCommand {
       const startStep = ctx.flags["step"];
       const instance = ctx.flags["instance"];
 
-      // 加载声明（解析/校验失败 → 带码错误，fail-loud）
-      let decl: WorkflowDeclaration;
-      try {
-        decl = resolveDeclaration(file, ctx.workflowDir);
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        const code = e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : WORKFLOW_ERROR_CODES.INVALID_DECLARATION;
-        return err(code, message);
-      }
+      // 进程内装配 develop 服务 + capability 服务两插件（同 ctx 共存——plan 46 消费链拍板：
+      // CLI 薄壳装配，run/stage 命令调服务方法，命令面不变）
+      const cordisCtx = new Context();
+      await cordisCtx.plugin(CapabilitiesService);
+      await cordisCtx.plugin(DevelopService);
 
-      // 执行（委派/判据/断言/注入异常 → fatal 穿透到 CLI 层）
-      const result = await executeWorkflow(decl, {
-        cwd: process.cwd(),
-        ...(startStep !== undefined ? { startStep } : {}),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        ...(instance !== undefined && instance.length > 0 ? { instance } : {}),
-        delegate: ctx.delegate,
-        loadCapability: ctx.loadCapability,
-        log: ctx.log,
-      });
+      // 执行：--file 路径形式 → 直接执行声明文件（旁路——develop 服务按 design 只服务 workflow 名）；
+      // 名字形式 → ctx.develop.run/stage（装配的插件通道）
+      let result: WorkflowResult;
+      if (isPathLike(file)) {
+        // 加载声明（解析/校验失败 → 带码错误，fail-loud）
+        let decl: WorkflowDeclaration;
+        try {
+          decl = resolveDeclaration(file, ctx.workflowDir);
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          const code = e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : WORKFLOW_ERROR_CODES.INVALID_DECLARATION;
+          return err(code, message);
+        }
+
+        // 执行（委派/判据/断言/注入异常 → fatal 穿透到 CLI 层）
+        result = await executeWorkflow(decl, {
+          cwd: process.cwd(),
+          ...(startStep !== undefined ? { startStep } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          ...(instance !== undefined && instance.length > 0 ? { instance } : {}),
+          delegate: ctx.delegate,
+          loadCapability: ctx.loadCapability,
+          log: ctx.log,
+        });
+      } else {
+        const runOpts: DevelopRunOptions = {
+          workflow: file,
+          workflowDir: ctx.workflowDir,
+          cwd: process.cwd(),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          ...(instance !== undefined && instance.length > 0 ? { instance } : {}),
+          delegate: ctx.delegate,
+          loadCapability: ctx.loadCapability,
+          log: ctx.log,
+        };
+        try {
+          result = startStep !== undefined
+            ? await cordisCtx.develop.stage({ ...runOpts, step: startStep })
+            : await cordisCtx.develop.run(runOpts);
+        } catch (e) {
+          // 兜底码对齐 dispatchCommand（裸 Error 无码 → ERR_WORKFLOW——委派通道异常 fatal 透传）
+          const message = e instanceof Error ? e.message : String(e);
+          const code = e instanceof Error && "code" in e ? String((e as { code: unknown }).code) : WORKFLOW_ERROR;
+          // 服务层错误码归一化到 CLI 契约（命令面不变——对外保持 ERR_WORKFLOW_*）
+          return err(normalizeDevelopCode(code), message);
+        }
+      }
 
       // 落盘 {stateDir}/{run-ts}/：result.json + 声明副本（可追溯）
       const runDir = join(ctx.stateDir, nowStamp());

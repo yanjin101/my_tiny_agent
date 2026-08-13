@@ -62,6 +62,7 @@ async function runAll() {
     await runOnly("capability-runtime", "../capability/runtime/runtime.test.ts", "run");
     await runOnly("capability", "../capability/capability.test.ts", "run");
     await runOnly("workflow", "../workflow/workflow.test.ts", "run");
+    await runOnly("develop-service", "../develop-service/develop-service.test.ts", "run");
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
@@ -162,6 +163,10 @@ async function runAll() {
   // workflow 编排层测试（plan 43 Step 2-5：声明解析 + 判据四类型 + 分支路由 + CLI 契约）
   const workflowTest = await import("../workflow/workflow.test.ts");
   await workflowTest.run();
+
+  // develop-service 服务测试（plan 46：ctx.develop 服务注册/run/stage/list/共存/CLI 装配）
+  const developServiceTest = await import("../develop-service/develop-service.test.ts");
+  await developServiceTest.run();
 
   // openhands-ocr 感知引擎测试（07 移植）
   const ocrTest = await import("../ocr/ocr.test.ts");

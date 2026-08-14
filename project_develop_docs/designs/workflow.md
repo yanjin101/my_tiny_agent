@@ -8,6 +8,7 @@
 > 更新（2026-08-14, plan 48）：**step 类型化（判据门禁混合型）**——显式 `- type: self|delegate`（self = 主 agent 步骤纯门禁：跳过委派只跑判据；delegate = 委派 capability，缺省）；develop.md 五步按真实职责标注（orient/design/test/verify = self，implement = delegate）。正文已按终态更新（含 plan 48 增量）。
 > 更新（2026-08-14, plan 49）：**`--step` 单步门禁**——`run --step <阶段>` 只验证该步判据/委派，跑完即停（不沿 next 链连锁跑后续）；缺省连锁跑到 done（向后兼容）。正文已按终态更新（含 plan 49 增量）。
 > 更新（2026-08-14, plan 50）：**声明变量 `{instance_file}`**——workflow 声明支持 `{instance_file}` 变量（run `--instance` 传的实例文件路径），判据可引用（如 orient 判据 `file: {instance_file}` 验证当前任务实例文件存在，解决 plan 43 硬编码旧文件局限）；只加这一个变量（最小面）。正文已按终态更新（含 plan 50 增量）。
+> 更新（2026-08-14, plan 51）：**judge 判据绝对路径支持**——judge-engine file/grep 判据 `isAbsolute(path)` 判定：绝对直接用（不 join）/ 相对 join(cwd, path)；plan 50 toJudgePath 变通删除。正文已按终态更新（含 plan 51 增量）。
 
 ## 目标终态
 
@@ -143,6 +144,12 @@ export type WorkflowErrorCode = (typeof WORKFLOW_ERROR_CODES)[keyof typeof WORKF
 - 无 `--instance` 时引用该变量的判据/步骤报错（变量未绑定 fail-loud，不静默吞）
 - **只加这一个变量**（最小面解决 orient 判据 slug 化——plan 43 硬编码 workflow-orchestration.md 局限）；不做通用变量机制（后续按需扩展）
 
+### judge 判据绝对路径支持（plan 51）
+
+- judge-engine 的 file/grep 判据 path 判定：`isAbsolute(path)` → 绝对路径直接用（不 join）/ 相对路径 join(cwd, path)（现状）
+- `{instance_file}` 替换出的绝对路径（含跨盘）直接判定——修复 plan 50 跨盘假阴性
+- **plan 50 toJudgePath 变通删除**（executor 不再绝对→相对转换——judge-engine 支持绝对路径后变通是死代码）
+
 ### workflow run 执行流程
 
 > **执行推进语义（plan 49）**：`--step <阶段>` = **单步门禁**——从该步开始执行，跑完即停（不沿 next 链连锁跑后续），该步之前步骤标 skipped；缺省（无 --step）= 从第一步连锁跑到 done（向后兼容存量）。单步模式实现 = 执行完起始步后 break 循环（不执行 `currentId = step.next!`）。
@@ -217,3 +224,4 @@ sequenceDiagram
 11. **skill 知识源 + workflow 强制**（plan 48）——develop-workflow skill 降级为知识源（怎么写 spec/design 细则），workflow 负责阶段推进强制（每阶段跑 step 判据门禁）——两存并行职责分工明确
 12. **单步门禁（plan 49）**——`--step` = 单步验证模式（跑完该步即停不连锁），主 agent 每阶段干完跑一次轻量门禁；缺省连锁模式（向后兼容）——单步/连锁共用同一单步执行逻辑（无逻辑分叉）
 13. **声明变量最小面（plan 50）**——`{instance_file}` 唯一变量（当前任务实例文件路径），判据求值前替换；无 --instance 引用 → fail-loud（变量未绑定不静默吞）；不做通用变量机制（超当前需求）
+14. **判据路径语义（plan 51）**——file/grep 判据 path 绝对直接用 / 相对 join（isAbsolute 判定）；`{instance_file}` 跨盘绝对路径正常判定；变通删除（toJudgePath 死代码清除）

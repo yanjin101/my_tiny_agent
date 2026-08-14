@@ -27,10 +27,12 @@
 //   plan 50 🟡-1 修复（对抗式审查处置，用户拍板 A 单步只查执行步）：assertVariablesBound 检查范围按模式——
 //   连锁模式全声明检查（早报错不跑一半才报）/ 单步门禁（singleStep）只查将执行的那一步（从 startIdx 起——
 //   前面步骤引用变量不影响本次运行，--step 排障指向实际运行步骤）。
+// plan 51：judge 判据绝对路径支持——resolveJudgeVariables 的 file/grep 分支替换结果原样传给 judge-engine
+//   （isAbsolute 判定：绝对直接用 / 相对 join）；toJudgePath 绝对→相对变通删除（judge-engine 支持绝对路径后是死代码）。
 // =============================================================================
 
 import { readFileSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 
@@ -158,19 +160,13 @@ function assertVariablesBound(decl: WorkflowDeclaration, instance: string | unde
 }
 
 /** plan 50：判据字段 {instance_file} 替换（file path/grep path/cmd command——judge 类型 capability 名不替换）——判据求值前调用。
- *  判据路径规范化：{instance_file} 替换出的绝对路径 → 相对 cwd（evaluateJudge 的 file/grep 判据
- *  join(cwd, path) 语义 = 相对路径；win32 join(cwd, 绝对路径) 不重置拼接成「cwd + 绝对路径」直接进判据假阴性"文件不存在"——
- *  而 --instance 文件内容读取（readContextFile）已支持绝对路径，行为不对称会迷惑。绝对 → 相对 cwd 后 join 还原原路径）。 */
-function resolveJudgeVariables(judge: StepJudge, instance: string | undefined, cwd: string): StepJudge {
-  if (judge.kind === "file") return { ...judge, path: toJudgePath(resolveInstanceFile(judge.path, instance, "judge file 判据"), cwd) };
-  if (judge.kind === "grep") return { ...judge, path: toJudgePath(resolveInstanceFile(judge.path, instance, "judge grep 判据"), cwd) };
+ *  plan 51：替换结果原样传给 judge-engine（不再绝对→相对转换）——judge-engine file/grep 判据 isAbsolute 判定：
+ *  绝对路径直接用（不 join）/ 相对 join(cwd, path)；executor 层零路径语义（toJudgePath 变通已删除）。 */
+function resolveJudgeVariables(judge: StepJudge, instance: string | undefined): StepJudge {
+  if (judge.kind === "file") return { ...judge, path: resolveInstanceFile(judge.path, instance, "judge file 判据") };
+  if (judge.kind === "grep") return { ...judge, path: resolveInstanceFile(judge.path, instance, "judge grep 判据") };
   if (judge.kind === "cmd") return { ...judge, command: resolveInstanceFile(judge.command, instance, "judge cmd 判据") };
   return judge;
-}
-
-/** 判据路径规范化：绝对路径 → 相对 cwd（evaluateJudge 的 file/grep 判据 join(cwd, path)——相对路径语义） */
-function toJudgePath(path: string, cwd: string): string {
-  return isAbsolute(path) ? relative(cwd, path) : path;
 }
 
 /**
@@ -317,7 +313,7 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
         let judgeOutcome: JudgeResult;
         try {
           // plan 50：判据字段 {instance_file} 替换（file path/grep path/cmd command——判据求值前）
-          judgeOutcome = await evaluate(resolveJudgeVariables(step.judge!, opts.instance, cwd), cwd, {
+          judgeOutcome = await evaluate(resolveJudgeVariables(step.judge!, opts.instance), cwd, {
             delegate,
             judgeTask: buildJudgeTask(step.id, taskWithContext),
             // plan 47：judge 判据服务注入（测试透传替身；undefined → judge-engine 惰性 ctx 装配 ctx.judge）
@@ -377,7 +373,7 @@ export async function executeWorkflow(decl: WorkflowDeclaration, opts: WorkflowE
             // plan 45 审查（agent-163 🟡-1）：judge 验证委派用注入后的 taskWithContext（含 --instance/inputs 上下文块），
             // 与主委派一致——验证子 agent 拿得到任务实例上下文（此前用原始 step.task 会丢失）
             // plan 50：判据字段 {instance_file} 替换（file path/grep path/cmd command——判据求值前）
-            judgeOutcome = await evaluate(resolveJudgeVariables(step.judge, opts.instance, cwd), cwd, {
+            judgeOutcome = await evaluate(resolveJudgeVariables(step.judge, opts.instance), cwd, {
               delegate,
               judgeTask: buildJudgeTask(step.id, taskWithContext),
               // plan 47：judge 判据服务注入（测试透传替身；undefined → judge-engine 惰性 ctx 装配 ctx.judge）

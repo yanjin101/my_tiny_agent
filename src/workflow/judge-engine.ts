@@ -15,7 +15,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 import { Context } from "@deepseek-ai/cordis";
 
@@ -120,7 +120,8 @@ export async function evaluateJudge(judge: StepJudge, cwd: string, opts: JudgeEn
 
   switch (judge.kind) {
     case "file": {
-      const path = join(base, judge.path);
+      // plan 51：绝对路径直接用（不 join——win32 join(cwd, 绝对路径) 拼垃圾假阴性）/ 相对 join(cwd, path)（现状）
+      const path = isAbsolute(judge.path) ? judge.path : join(base, judge.path);
       // 文件才算 pass——目录不算（existsSync 对目录恒 true 会让 file 判据验证不了产物，审查发现）
       let isFile = false;
       let isDir = false;
@@ -137,7 +138,8 @@ export async function evaluateJudge(judge: StepJudge, cwd: string, opts: JudgeEn
     }
 
     case "grep": {
-      const path = join(base, judge.path);
+      // plan 51：绝对路径直接用（不 join）/ 相对 join(cwd, path)（现状）
+      const path = isAbsolute(judge.path) ? judge.path : join(base, judge.path);
       let content: string;
       try {
         content = readFileSync(path, "utf-8");

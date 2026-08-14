@@ -14,7 +14,9 @@
 //       + judge 判据能力断言：声明不存在/缺 outputContract → CAPABILITY_PREREQ，存在 → 正常求值）
 //       + 缺省 delegate 向后兼容回归
 //   3.55 plan 50：声明变量 {instance_file}——替换（task/file path/grep path/cmd command；grep pattern 不替换，💭-4 补测）+
-//       unbound fail-loud（连锁全声明早报错——后续步骤引用也拦截，💭-5；单步门禁只查执行步 🟡-1 修复）+ 绝对路径规范化
+//       unbound fail-loud（连锁全声明早报错——后续步骤引用也拦截，💭-5；单步门禁只查执行步 🟡-1 修复）+ 绝对路径判据
+//   3.56 plan 51：judge 判据绝对路径支持——file/grep 判据绝对路径直接用（isAbsolute 判定：绝对不 join / 相对 join）；
+//       --instance 跨盘（跨目录）绝对路径 + {instance_file} 假阴性修复；toJudgePath 删除（executor 不再绝对→相对转换）
 //   3.7 plan 49：单步门禁（--step）——startStep + singleStep 只执行该步（后续步骤不委派）+ 之前步骤
 //       skipped + completed；pass=next 单步也 completed；判据不绿单步 abort；缺省（无 singleStep）
 //       连锁回归（存量用例不破）+ CLI --step 接线（路径/名字形式只跑该步）
@@ -565,12 +567,28 @@ description: typed steps
     assert.ok(r.detail.includes("目录"), `detail 区分目录: ${r.detail}`);
   });
 
+  test("judge file：绝对路径判据（plan 51 isAbsolute 判定——绝对直接用不 join）", async () => {
+    const dir = mkFixtureDir({ "out.txt": "hello" });
+    const absPath = join(dir, "out.txt"); // mkdtemp 绝对路径——win32 join(cwd, abs) 拼成垃圾路径假阴性，修复前会 fail
+    assert.deepEqual(await evaluateJudge({ kind: "file", path: absPath }, dir), { passed: true, detail: `文件存在: ${absPath}` });
+    // 绝对路径指向不存在文件 → 不 pass（非异常，行为与相对路径一致）
+    const missingAbs = join(dir, "ghost.txt");
+    assert.equal((await evaluateJudge({ kind: "file", path: missingAbs }, dir)).passed, false);
+  });
+
   test("judge grep：命中 = pass / 未命中 = 不 pass / 文件不可读 = 异常穿透 / 正则非法 = 异常穿透", async () => {
     const dir = mkFixtureDir({ "doc.md": "核心结论\n第二行\n" });
     assert.equal((await evaluateJudge({ kind: "grep", pattern: "核心", path: "doc.md" }, dir)).passed, true);
     assert.equal((await evaluateJudge({ kind: "grep", pattern: "不存在的词", path: "doc.md" }, dir)).passed, false);
     await assert.rejects(() => evaluateJudge({ kind: "grep", pattern: "x", path: "no-such-file.md" }, dir), /grep 读文件失败/);
     await assert.rejects(() => evaluateJudge({ kind: "grep", pattern: "(", path: "doc.md" }, dir), /正则非法/);
+  });
+
+  test("judge grep：绝对路径判据（plan 51 isAbsolute 判定——绝对直接用不 join）", async () => {
+    const dir = mkFixtureDir({ "doc.md": "核心结论" });
+    const absPath = join(dir, "doc.md"); // mkdtemp 绝对路径——join(cwd, abs) 拼垃圾假阴性（win32）
+    assert.equal((await evaluateJudge({ kind: "grep", pattern: "核心", path: absPath }, dir)).passed, true, "grep 判据绝对路径直接用命中");
+    assert.equal((await evaluateJudge({ kind: "grep", pattern: "无此词", path: absPath }, dir)).passed, false, "绝对路径 grep 未命中 = 不 pass");
   });
 
   test("judge cmd：退出码 0 = pass / 非 0 = 不 pass / 命令不存在 = 异常穿透", async () => {
@@ -1374,16 +1392,97 @@ description: task var
     assert.ok(task.startsWith("读实例文件 instance.md"), `task 中 {instance_file} 替换为实例路径: ${task}`);
   });
 
-  test("executeWorkflow file 判据 {instance_file}：--instance 传绝对路径 → 判据正确求值（绝对路径转相对 cwd，防 join 拼接假阴性）", async () => {
+  test("executeWorkflow file 判据 {instance_file}：--instance 传绝对路径 → judge-engine 直接用（isAbsolute 判定，executor 不再转相对）", async () => {
     const decl = parseWorkflow(INSTANCE_JUDGE_FIXTURE, "instance-judged");
     const dir = mkFixtureDir({ "instance.md": "实例内容" });
-    const absInstance = join(dir, "instance.md"); // 绝对路径（win32 join(cwd, 绝对路径) 不重置——不规范化会拼成 cwd\C:\... 假阴性）
+    const absInstance = join(dir, "instance.md"); // 绝对路径——plan 51：judge-engine isAbsolute 判定直接用（不 join 不转换）
+    let capturedPath: string | undefined;
+    const evaluate = async (judge: unknown): Promise<JudgeResult> => {
+      // 断言 executor 原样传绝对路径（toJudgePath 已删除——不再做绝对→相对转换），再真实求值
+      capturedPath = (judge as { path?: string }).path;
+      return evaluateJudge(judge as { kind: "file"; path: string }, dir);
+    };
     const { delegate, calls } = makeDelegate([{ ok: true }]);
-    const r = await executeWorkflow(decl, { delegate, cwd: dir, instance: absInstance, loadCapability: mockLoadCapability });
+    const r = await executeWorkflow(decl, {
+      delegate,
+      cwd: dir,
+      instance: absInstance,
+      evaluate: evaluate as unknown as typeof evaluateJudge,
+      loadCapability: mockLoadCapability,
+    });
     assert.equal(r.ok, true);
     assert.equal(r.stopReason, "completed");
     assert.equal(r.steps[0]!.status, "pass");
-    assert.equal(r.steps[0]!.judge!.passed, true, "绝对路径 --instance 替换后 file 判据正确求值");
+    assert.equal(r.steps[0]!.judge!.passed, true, "绝对路径 --instance 替换后 file 判据正确求值（judge-engine 直接用）");
+    assert.equal(capturedPath, absInstance, "executor 原样传绝对路径（不做绝对→相对转换——toJudgePath 删除验证）");
+    assert.equal(calls.length, 1, "正常委派一次");
+  });
+
+  test("executeWorkflow file 判据 {instance_file}：--instance 传跨目录（同盘）绝对路径 → 正常判定（plan 51 isAbsolute 直接用；真跨盘由 win32 门控单元用例覆盖）", async () => {
+    // plan 51 跨盘假阴性修复的集成回归：--instance 传独立临时目录的绝对路径（win32 跨盘/跨目录时 path.relative
+    // 无法相对化——旧 toJudgePath 变通失效假阴性）；judge-engine isAbsolute 判定：绝对路径直接用（不 join）→ statSync 直接命中。
+    // 🟡-2 名实相符：instanceDir/workDir 均来自 mkFixtureDir（tmpdir 同盘）——同盘场景旧 toJudgePath 相对化正常
+    //（旧代码也能过本用例），不复现原始跨盘失败；真跨盘（不同盘符字面量）由下方「judge file：win32 跨盘」门控单元用例覆盖
+    const decl = parseWorkflow(INSTANCE_JUDGE_FIXTURE, "instance-judged");
+    const instanceDir = mkFixtureDir({ "instance.md": "实例内容" }); // 实例文件在独立临时目录（绝对路径，同盘）
+    const workDir = mkFixtureDir({}); // 执行 cwd 为另一临时目录（同盘）
+    const absInstance = join(instanceDir, "instance.md");
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: workDir, instance: absInstance, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.passed, true, "跨盘绝对路径 --instance + {instance_file} file 判据正常判定（假阴性消失）");
+    assert.equal(calls.length, 1, "正常委派一次");
+  });
+
+  test("judge file：win32 跨盘绝对路径判据（C:\\ 判据 + D:\\ cwd 字面量）→ isAbsolute 分支直接用不 join（🟡-2 跨盘假阴性回归防护）", async () => {
+    // 🟡-2（plan 51 对抗式审查）：上方「跨目录（同盘）」集成用例的 instanceDir/workDir 均来自 mkFixtureDir
+    // （tmpdir 同盘）——同盘场景旧 toJudgePath 相对化正常（旧代码也能过），不复现原始"跨盘假阴性"，对决策 2
+    // （删除 toJudgePath）不设防。本用例直接喂不同盘符字面量，固化为 win32 门控单元测试（非 win32 无盘符
+    // 概念，跳过——isAbsolute/join 的跨盘语义仅 win32 存在）。
+    if (process.platform !== "win32") return; // win32 门控：非 win32 跳过
+    // ① 跨盘绝对路径指向不存在文件 → not-pass（非异常）——isAbsolute 分支直接用不 join：
+    //    若 isAbsolute 判定退化（总是 join），win32 join("D:\\cwd", "C:\\nope\\ghost.md") 拼成含盘符冒号的
+    //    垃圾路径（win32 路径段禁冒号，必不存在），not-pass 语义不可保
+    const r = await evaluateJudge({ kind: "file", path: "C:\\nope\\ghost.md" }, "D:\\cwd");
+    assert.equal(r.passed, false, "跨盘绝对路径（不存在文件）→ not-pass（非异常，isAbsolute 分支直接用）");
+    assert.ok(r.detail.includes("文件不存在"), `detail 指原判据路径（未被 join 垃圾路径掩盖）: ${r.detail}`);
+    // ② 真实存在的绝对路径 + 不同盘 cwd → 直接命中——绝对路径判定与 cwd 盘符无关（isAbsolute 分支语义）；
+    //    若 isAbsolute 退化（总是 join），win32 join 垃圾路径必不存在 → 假阴性，本断言失败（真区分度）
+    const dir = mkFixtureDir({ "out.txt": "hello" }); // 真实存在的绝对路径（mkdtemp）
+    const absPath = join(dir, "out.txt");
+    assert.deepEqual(
+      await evaluateJudge({ kind: "file", path: absPath }, "D:\\cwd"),
+      { passed: true, detail: `文件存在: ${absPath}` },
+      "绝对路径判据直接用，不同盘 cwd 不干扰判定（isAbsolute 分支）",
+    );
+  });
+
+  test("executeWorkflow grep 判据 {instance_file}：--instance 传绝对路径 → grep path 直接用命中（真实求值）", async () => {
+    const decl = parseWorkflow(
+      `---
+name: grep-abs-instance
+description: grep abs instance
+---
+
+## step: a
+- capability: coder
+- task: t
+- judge: grep: "实例内容" {instance_file}
+- pass → done / fail → abort
+`,
+      "grep-abs-instance",
+    );
+    const instanceDir = mkFixtureDir({ "instance.md": "实例内容" });
+    const workDir = mkFixtureDir({});
+    const absInstance = join(instanceDir, "instance.md"); // 跨目录绝对路径
+    const { delegate, calls } = makeDelegate([{ ok: true }]);
+    const r = await executeWorkflow(decl, { delegate, cwd: workDir, instance: absInstance, loadCapability: mockLoadCapability });
+    assert.equal(r.ok, true);
+    assert.equal(r.stopReason, "completed");
+    assert.equal(r.steps[0]!.status, "pass");
+    assert.equal(r.steps[0]!.judge!.passed, true, "grep path 绝对路径直接用命中（pattern 替换 + path 绝对判定）");
     assert.equal(calls.length, 1, "正常委派一次");
   });
 

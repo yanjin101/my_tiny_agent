@@ -63,8 +63,8 @@ workflow 声明 = md 文件（`src/workflow/workflows/{name}.md`）：
 
 | 判据 | 语法 | 语义 |
 |------|------|------|
-| 文件存在 | `judge: file: <相对路径>` | 文件存在（**目录不算**，`isFile()` 判定）= pass |
-| grep 命中 | `judge: grep: <pattern> <path>` | 内容匹配 = pass |
+| 文件存在 | `judge: file: <相对路径或绝对路径>` | 文件存在（**目录不算**，`isFile()` 判定）= pass；**path 绝对直接用、相对 join cwd**（plan 51——`{instance_file}` 跨盘绝对路径可用） |
+| grep 命中 | `judge: grep: <pattern> <path>` | 内容匹配 = pass；path 绝对直接用、相对 join cwd（plan 51） |
 | 命令退出码 | `judge: cmd: <命令>` | 退出码 0 = pass |
 | LLM 验证 | `judge: judge: <capability>` | 委派 capability 服务验证；外层通道 ok 后**二次解析子 agent 裁决 JSON `{ok, reason}`**（ok=true → pass；ok=false → fail；裁决契约破坏（空/非 JSON）= fatal 穿透） |
 

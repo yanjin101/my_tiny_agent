@@ -40,11 +40,12 @@ src/openhands-tools/
 
 > brain-link = **大脑（被管会话）↔ 小脑（另一个被管会话）的协作通道**：大脑经 cu_* 驱动小脑执行 workflow、观测小脑进展。工具按 target 路由（cerebellum = 小脑控制分区）。cu_* 无 LLM call——全部是对 OpenHandsClient 的确定性薄封装（读文件 + 调壳 API），LLM 执行在壳内被管会话。
 
-### cerebellum 分区（小脑确定性执行，4 个——plan 53 Step 15：cu_act 直接调 screen-tools，删文本注入 + 删 7 个生命周期工具）
+### cerebellum 分区（小脑确定性执行，5 个——plan 53 Step 15：cu_act 直接调 screen-tools，删文本注入 + 删 7 个生命周期工具；plan 55 v2：+cu_schema 渐进式详情层）
 
 | 工具 | 用途 | 关键参数 |
 |------|------|---------|
-| `cu_act` | **确定性单动作执行**（plan 53 Step 15）：brain-link **直接调 screen-tools（8123）** 执行原子动作（程序调用，不经小脑 LLM 文本注入——工具必然执行，无"未执行即停"）；**结构化 {tool, args}**（Step 9：大脑指定工具+参数）；执行结果（成功/失败/超时）直接注入大脑决策请求（hook 信号源 = 直接调用结果，非 WS 事件检测）；**tool 参数描述内联引擎完整 schema（plan 55）**——13 个 screen_* 工具语义（参数/坐标基准/坑提示）经 screen-tools tools/list 运行时拉取（惰性缓存，失败降级纯枚举名），大脑 tools/list 直接可见，决策不猜参数 | `tool`（描述内联全量语义）/ `args?` |
+| `cu_act` | **确定性单动作执行**（plan 53 Step 15）：brain-link **直接调 screen-tools（8123）** 执行原子动作（程序调用，不经小脑 LLM 文本注入——工具必然执行，无"未执行即停"）；**结构化 {tool, args}**（Step 9：大脑指定工具+参数）；执行结果（成功/失败/超时）直接注入大脑决策请求（hook 信号源 = 直接调用结果，非 WS 事件检测）；**tool 参数描述 = 渐进式索引层（plan 55 v2）**——13 个 screen_* 工具名 + 首句语义（≈500 字符），详细参数/坐标/坑提示经 `cu_schema {tool}` 按需查询（类似 CLI subcommand --help） | `tool`（索引描述）/ `args?` |
+| `cu_schema` | **查询 screen_* 工具完整 schema（plan 55 v2 渐进式详情层）**：返回指定工具完整描述（参数名/必填/坐标基准/坑提示）——大脑决定用哪个工具后查详情，避免猜参数；拉取失败降级 {ok:false, available:[13 工具名]}（工具存在性可知） | `tool`（必填，∈ 白名单） |
 | `cu_status` | 上次执行结果 + step + stalled（当前步骤状态，无 8 态机——小脑无会话 run） | — |
 | `cu_get_events` | 小脑事件增量（after 游标——保留，历史事件回溯） | `after?` |
 | `cu_trace` | **全量回溯**：小脑会话全量事件历史（壳 events/search 封装，next_page_id 分页翻页；依赖镜像 session_id，无会话报错） | `after?` / `limit?` / `type?` |

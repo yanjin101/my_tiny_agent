@@ -2,7 +2,7 @@
 
 > 创建日期: 2026-08-15 14:40
 > 场景: e2e-mst740nu 复测踩坑——大脑 cu_act 时 tool 参数只有枚举名，看不到引擎 schema 参数语义/坐标基准/坑 → 猜参数 → 反复感知烧 token（pitfalls 实证：screen_click 归一化/绝对像素混淆、perceive_region 返回坐标基准、hotkey 焦点敏感）。修复 = cu_act 工具描述注入引擎完整 schema（screen-tools tools/list 运行时拉取，惰性缓存，失败降级）。
-> 状态：已完成（2026-08-15 收尾——实施 + 审查（2🔴2🟡 修复）+ postmortem + verify 全绿）
+> 状态：已完成（2026-08-15 收尾——实施 + 审查（2🔴2🟡 修复）+ postmortem + verify 全绿；**v2 渐进式修订 2026-08-15 追加**——cu_act 全量内联 4.4KB → 渐进式两层（索引 + cu_schema 详情），用户拍板）
 > 关联 spec: `project_develop_docs/specs/computer-use/brain-tool-schema-description.md`
 > 关联 design: `project_develop_docs/designs/computer-use/brain-tool-schema-description.md`
 > Blocked by: 无——可立即开工（53/54 已完成，本 plan 独立于文档腐化修复批次）
@@ -25,6 +25,22 @@
 - [x] `getScreenToolSchema` 返回完整 schema（含参数 description）——校验 + 描述同源（🔴-1 修复：brain-link 拉取成功喂 cacheScreenToolSchemas）
 - [x] npm run check --strict / npm test / npm run verify 全绿（check --strict EXIT=0 + npm test EXIT=0）
 - [x] 无新依赖、无 screen-mcp import（module-boundaries 通过）
+
+## v2 渐进式修订（2026-08-15，用户拍板——替代 v1 全量内联）
+
+**背景**：v1 全量内联 13 工具 description（实测 4.4KB）塞进 cu_act.tool 描述——每次工具面加载 13 工具描述常驻上下文，大脑用 1 个工具也要看全部。用户拍板渐进式加载（思想类似 CLI `subcommand --help`）。
+
+**变更**：
+- cu_act.tool 描述 = **索引层**（工具名 + 首句一句话语义，≈500 字符）——不塞全量
+- 新增 **cu_schema {tool}** = **详情层**（单工具完整 schema：参数名/必填/坐标基准/坑提示，按需查询）
+- 大脑流程：cu_act 索引看工具 → cu_schema 查详情 → cu_act 下发（不再猜参数/报错试错）
+
+**文件改动**（v2 增量）：
+- `src/openhands-tools/brain-link.ts`：buildCuActToolDescription 改索引层（firstSentence 首句提取）+ 新增 buildToolSchemaDetail/buildCuSchemaResult + CU_SCHEMA_TOOL + call 分发加 cu_schema + buildToolsList 加 cu_schema
+- `src/openhands-tools/brain-link.test.ts`：索引断言更新 + 新增 3 用例（cu_schema 详情/未知工具/降级）+ 工具面 4→5 断言更新
+- spec/design/plan：决策「注入方式」改渐进式两层
+
+**验证**：brain-link 29 用例全绿（原 26 + 新增 3）
 
 ## 完成 checklist（收尾必做，check 强制——状态"已完成"必须全勾）
 

@@ -7,25 +7,30 @@
 
 ## 目标终态
 
-大脑经 brain-link MCP 的 tools/list 看到的 `cu_act` 工具描述中，`tool` 参数携带**全部 13 个 screen_* 工具的完整语义**（名称 + 一句话语义 + 参数 + 坐标基准/坑提示）——数据来自 screen-tools（8123）tools/list 运行时拉取（引擎 SCREEN_TOOLS 是单一事实源），惰性缓存，拉取失败降级纯枚举名。大脑决策"用哪个工具 + 传什么参数"不再靠猜。
+大脑经 brain-link MCP 的工具面看到**渐进式两层工具描述**（plan 55 v2，用户拍板替代全量内联）：
+- **索引层**（cu_act.tool 描述）：13 个 screen_* 工具名 + 首句一句话语义（≈500 字符）
+- **详情层**（cu_schema {tool}）：单工具完整 schema（参数名/必填/坐标基准/坑提示）——大脑决定用哪个工具后按需查，避免猜参数（类似 CLI `subcommand --help`）
+
+数据来自 screen-tools（8123）tools/list 运行时拉取（引擎 SCREEN_TOOLS 是单一事实源），惰性缓存，拉取失败降级。大脑决策"用哪个工具 + 传什么参数"：cu_act 索引看到工具 → cu_schema 查详情 → cu_act 下发，不再靠猜/报错试错。
 
 ## 架构
 
 ```mermaid
 flowchart LR
-    B[大脑会话<br/>kimi acp] -->|tools/list 可见 cu_act 描述| L[brain-link 8125]
+    B[大脑会话<br/>kimi acp] -->|tools/list 可见 cu_act 索引<br/>+ cu_schema 工具| L[brain-link 8125]
+    B -->|cu_schema {tool} 查详情| L
     L -->|首次调用惰性拉取<br/>initialize + tools/list| T[screen-tools 8123]
     T -->|运行时过滤白名单 13 工具<br/>（bridge.listTools → EXPOSED_TOOL_NAMES）| E[引擎 SCREEN_TOOLS<br/>src/screen-mcp/src/types.ts]
-    L -->|缓存 ScreenToolSchema[]<br/>模块级惰性| C[(schema 缓存)]
-    C -->|拼装 cu_act tool 描述| L
+    L -->|缓存 ScreenToolSchema[]<br/>实例级惰性| C[(schema 缓存)]
+    C -->|拼装 cu_act 索引<br/>+ cu_schema 详情| L
     B -->|cu_act {tool, args}| L
     L -->|参数校验 getScreenToolSchema| L
     L -->|tools/call 确定性执行| T
 ```
 
-**关键链路**：大脑 tools/list（拿 cu_act 描述含全量工具语义）→ 决策 tool+args → cu_act → brain-link 校验（getScreenToolSchema）→ 直调 screen-tools 执行（Step 15）。描述与校验同源（都来自 screen-tools schema），无第二份副本。
+**关键链路**：大脑 tools/list（cu_act 索引：知道有哪些工具）→ 决策用 screen_click → cu_schema {screen_click}（拿完整参数/坐标/坑）→ cu_act {screen_click, {x,y}} → brain-link 校验 → 直调 screen-tools 执行。描述与校验同源（都来自 screen-tools schema），无第二份副本。
 
-## 数据流（cu_act 描述生成，时序）
+## 数据流（schema 拉取 + 渐进式查询，时序）
 
 ```mermaid
 sequenceDiagram
@@ -34,19 +39,19 @@ sequenceDiagram
     participant T as screen-tools 8123
 
     B->>L: MCP initialize + tools/list（会话启动）
-    L->>L: cu_act 描述需要 schema → 查缓存
-    alt 缓存未命中（首次）
-        L->>T: JSON-RPC initialize + tools/list
-        T-->>L: { tools: ScreenToolSchema[13] }（白名单过滤后，含完整 description）
-        L->>L: 模块级缓存 schema[]（后续复用）
-        L-->>B: tools/list 响应：cu_act.tool.description = 内联 13 工具语义
-    else 缓存命中
-        L-->>B: tools/list 响应：同缓存拼装描述
-    else 拉取失败（screen-tools 不可达）
-        L->>L: 降级纯枚举名 + stderr 日志（功能不阻断）
-        L-->>B: tools/list 响应：cu_act.tool = enum（现状）
-    end
+    L->>L: 查缓存 → 首次拉取
+    L->>T: JSON-RPC initialize + tools/list
+    T-->>L: { tools: ScreenToolSchema[13] }（白名单过滤后，含完整 description）
+    L->>L: 实例级缓存 schema[]（后续复用）
+    L-->>B: tools/list：cu_act.tool.description = 索引层（工具名+首句）<br/>+ cu_schema 工具可用
+    B->>L: cu_schema {tool: "screen_click"}（决定用哪个工具后查详情）
+    L->>L: 从缓存取该工具 schema → 拼详情（参数/必填/坐标/坑）
+    L-->>B: { ok, tool, schema: "screen_click：…\n参数：x（必填）…" }
+    B->>L: cu_act {tool: "screen_click", args: {x, y}}（用正确参数下发）
+    L->>T: tools/call（确定性执行）
 ```
+
+**降级**：拉取失败 → cu_act 索引降级纯枚举名 + cu_schema 返回 {ok:false, available:[13 工具名]}（工具存在性可知，详情不可用）——不阻断 cu_act。
 
 ## 类型定义（先类型后实现——types.ts 落点）
 
@@ -66,30 +71,42 @@ export function getScreenToolSchema(name: string): ScreenToolSchema | null {
 }
 ```
 
-### openhands-tools/brain-link.ts：schema 拉取 + 描述拼装
+### openhands-tools/brain-link.ts：schema 拉取 + 索引/详情拼装
 
 ```typescript
-// 新增：工具 schema 缓存（模块级惰性——首次 tools/list 时拉取，失败 null 降级）
-let screenToolSchemas: ScreenToolSchema[] | null = null;
+// 新增：工具 schema 缓存（实例级惰性——首次 tools/list 或 cu_schema 时拉取，失败 null 降级）
+private screenToolSchemas: ScreenToolSchema[] | null | undefined;
+private screenToolSchemasInflight: Promise<ScreenToolSchema[] | null> | null;
 
 /** 拉取 screen-tools tools/list（复用 callScreenToolHttp 的 http JSON-RPC client——
  *   initialize → tools/list，返回白名单 13 工具完整 schema；失败 → null + stderr） */
 async function fetchScreenToolSchemas(): Promise<ScreenToolSchema[] | null> { ... }
 
-/** 拼装 cu_act 的 tool 参数描述（内联 13 工具语义；失败 → 纯枚举名） */
+/** 拼装 cu_act 的 tool 参数描述 = 索引层（工具名 + 首句语义；失败 → 纯枚举名） */
 function buildCuActToolDescription(schemas: ScreenToolSchema[] | null): string { ... }
+
+/** 拼装单工具完整 schema 详情（cu_schema 返回——参数名/必填/坐标/坑提示全量） */
+function buildToolSchemaDetail(schema: ScreenToolSchema): string { ... }
 ```
 
-### cu_act inputSchema（终态）
+### cu_act inputSchema（索引层，终态）
 
 ```typescript
 tool: {
   type: "string",
-  // description = buildCuActToolDescription(缓存 schema)：
-  //   每工具一行 "name：description"（含参数/坐标基准/坑），失败降级为
-  //   "白名单 screen_* 工具（screen-tools 不可达，描述缺失）"
+  // description = buildCuActToolDescription(缓存 schema)：索引层 ≈500 字符
+  //   每工具一行 "name：首句语义"；失败降级为纯枚举名
   description: "...",
 }
+```
+
+### cu_schema（详情层，终态）
+
+```typescript
+cu_schema {tool: "screen_click"}
+  → { ok: true, tool, schema: buildToolSchemaDetail(schema) }
+  // 降级（拉取失败）：{ ok: false, tool, available: [...EXPOSED_TOOL_NAMES] }
+  // 未知工具：抛 ERR_OPENHANDS_TOOLS_CU_SCHEMA（合法枚举提示）
 ```
 
 ## 边界与依赖
@@ -104,11 +121,11 @@ tool: {
 
 | 文件 | 改动 |
 |------|------|
-| `src/openhands-tools/brain-link.ts` | 新增 fetchScreenToolSchemas + buildCuActToolDescription + 模块级缓存；cu_act inputSchema.tool 描述接入 |
-| `src/openhands-tools/brain-link.test.ts` | mock screenTools（含 listTools）→ 描述断言 + 失败降级断言 |
+| `src/openhands-tools/brain-link.ts` | 新增 fetchScreenToolSchemas + buildCuActToolDescription（索引层）+ buildToolSchemaDetail + buildCuSchemaResult（详情层）+ 实例级缓存；cu_act inputSchema.tool 描述接入索引；新增 cu_schema 工具（call 分发 + buildToolsList） |
+| `src/openhands-tools/brain-link.test.ts` | mock screenTools（含 listTools）→ 索引描述断言 + cu_schema 详情断言 + 失败降级断言（索引/详情双降级） |
 | `src/screen-tools/types.ts` | getScreenToolSchema 补全 description 投影（运行时缓存优先） |
 | `src/screen-tools/types.test.ts`（或现有测试） | getScreenToolSchema 完整 schema 断言 |
-| `src/openhands-tools/README.md` | cu_act 工具描述节更新（含 schema 来源说明） |
+| `src/openhands-tools/README.md` | cu_act 工具描述节更新（索引层 + cu_schema 详情层说明） |
 | `src/screen-tools/README.md` | getScreenToolSchema 语义更新 |
 
 > 不改：EXPOSED_TOOL_NAMES（13 不变）、cu_act 参数校验逻辑（必填字段仍强制）、screen-tools 8123 服务、引擎 SCREEN_TOOLS、e2e-mcp/brain-save/cu_status/cu_get_events/cu_trace。

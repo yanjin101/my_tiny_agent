@@ -243,7 +243,9 @@ async function fetchScreenToolSchemas(caller: ScreenToolsCaller): Promise<Screen
 }
 
 /**
- * 拼装 cu_act 的 tool 参数描述（plan 55——每工具一行 "- {name}：{description}" 内联全量工具语义）；
+ * 拼装 cu_act 的 tool 参数描述（**索引层，渐进式设计（plan 55 v2）**）：
+ * 只列 13 个工具名 + 首句一句话语义（≈500 字符，不塞全量 4.4KB description）——
+ * 详细 schema（参数名/坐标基准/必填/坑提示）经 `cu_schema {tool}` 按需查询（类似 CLI `subcommand --help`）。
  * schemas null/空（screen-tools 不可达/拉取失败）→ 降级纯枚举名表述（功能不阻断——描述是增强非必需）。
  */
 function buildCuActToolDescription(schemas: ScreenToolSchema[] | null): string {
@@ -252,8 +254,31 @@ function buildCuActToolDescription(schemas: ScreenToolSchema[] | null): string {
   }
   return [
     "小脑执行的 screen_* 工具（白名单——直接调 screen-tools 执行）。",
-    "工具语义（单一事实源 = screen-tools tools/list 运行时拉取，惰性缓存）：",
-    ...schemas.map((s) => `- ${s.name}：${s.description}`),
+    "工具索引（渐进式：详细参数/坐标/坑提示用 cu_schema {tool} 按需查询——类似 CLI subcommand --help）：",
+    ...schemas.map((s) => `- ${s.name}：${firstSentence(s.description)}`),
+  ].join("\n");
+}
+
+/** 提取 description 首句（渐进式索引层用——一句话语义；无句号则整段截断 80 字符） */
+function firstSentence(description: string): string {
+  const trimmed = description.trim();
+  const dot = trimmed.search(/[。.!！]/);
+  if (dot > 0) return trimmed.slice(0, dot + 1);
+  return trimmed.length > 80 ? `${trimmed.slice(0, 80)}…` : trimmed;
+}
+
+/** 拼装单工具完整 schema 详情（cu_schema {tool} 返回——参数名/必填/坑提示全量；渐进式详情层） */
+function buildToolSchemaDetail(schema: ScreenToolSchema): string {
+  const props = schema.inputSchema?.properties ?? {};
+  const required = schema.inputSchema?.required ?? [];
+  const paramLines = Object.entries(props).map(([k, v]) => {
+    const req = required.includes(k) ? "（必填）" : "";
+    const desc = typeof v?.description === "string" && v.description.length > 0 ? `：${v.description}` : "";
+    return `  - ${k}${req}${desc}`;
+  });
+  return [
+    `工具 ${schema.name}：${schema.description}`,
+    paramLines.length > 0 ? `参数：\n${paramLines.join("\n")}` : "参数：无",
   ].join("\n");
 }
 
@@ -317,6 +342,20 @@ const CU_ACT_BASE = {
     type: "object",
     additionalProperties: true,
     description: "工具参数 JSON（按 screen-tools schema 校验必填字段；部分工具无参可省）",
+  },
+} as const;
+
+/** cu_schema 工具定义（渐进式详情层——plan 55 v2：大脑按需查单工具完整 schema，不塞 cu_act 全量） */
+const CU_SCHEMA_TOOL = {
+  name: "cu_schema",
+  description:
+    "查询 screen_* 工具完整 schema（渐进式详情层——类似 CLI `subcommand --help`）：返回指定工具的**完整描述**（参数名/必填/坐标基准/坑提示）。cu_act 的 tool 索引只给一句话语义，**决定用哪个工具后先 cu_schema {tool} 查详情再下发 cu_act**——避免猜参数（plan 55 v2 渐进式，替代全量内联）。参数：tool（必填，∈ screen_* 白名单）。返回 {tool, schema, ok}。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      tool: { type: "string", description: "要查询详情的 screen_* 工具（如 screen_click）——白名单 13 个之一" },
+    },
+    required: ["tool"],
   },
 } as const;
 
@@ -791,7 +830,12 @@ class BrainLinkServer {
 
   async call(name: string, args: Record<string, unknown>): Promise<unknown> {
     // Step 15：工具面 11 → 4（cu_act/cu_status/cu_get_events/cu_trace——7 个生命周期工具已删：
-    // 小脑确定性执行后无 LLM run，8 态控制失去对象）
+    // 小脑确定性执行后无 LLM run，8 态控制失去对象）；plan 55 v2：+cu_schema（渐进式详情层，纯查询不走 cerebellum）
+    if (name === "cu_schema") {
+      const tool = typeof args.tool === "string" ? args.tool : "";
+      if (tool.length === 0) throw new Error("[ERR_OPENHANDS_TOOLS_CU_SCHEMA] cu_schema: tool 必填");
+      return this.buildCuSchemaResult(tool);
+    }
     if (name === "cu_status" || name === "cu_get_events" ||
         name === "cu_act" || name === "cu_trace") {
       const ctx = await this.ensureCerebellum();
@@ -907,14 +951,35 @@ class BrainLinkServer {
     };
   }
 
-  /** 完整工具面（cu_status/cu_get_events/cu_act/cu_trace——cu_act 描述动态拼装；stdio/http 两模式共用） */
+  /** 完整工具面（cu_status/cu_get_events/cu_act/cu_schema/cu_trace——cu_act 描述动态拼装索引层；stdio/http 两模式共用） */
   async buildToolsList(): Promise<ToolDef[]> {
     return [
       STATIC_TOOLS[0]!,
       STATIC_TOOLS[1]!,
       await this.buildCuActTool(),
+      CU_SCHEMA_TOOL,
       STATIC_TOOLS[2]!,
     ];
+  }
+
+  /** 查询单工具完整 schema（渐进式详情层——plan 55 v2：tool ∈ 白名单，返回完整描述含参数/坐标/坑） */
+  async buildCuSchemaResult(tool: string): Promise<Record<string, unknown>> {
+    const schemas = await this.ensureScreenToolSchemas();
+    const schema = schemas?.find((s) => s.name === tool);
+    if (schema === undefined) {
+      // 白名单校验（含拉取失败降级：无缓存时按 EXPOSED_TOOL_NAMES 校验工具名合法性）
+      if (!EXPOSED_TOOL_NAMES.includes(tool)) {
+        throw new Error(`[ERR_OPENHANDS_TOOLS_CU_SCHEMA] cu_schema: tool 非法（${tool}）——合法枚举: ${EXPOSED_TOOL_NAMES.join(", ")}`);
+      }
+      return {
+        ok: false,
+        tool,
+        error: `screen-tools 工具面不可达，schema 缺失——工具名合法但详情不可用（降级：参数见 cu_act 索引）`,
+        // 降级给工具名 + 白名单（至少大脑知道工具存在）
+        available: EXPOSED_TOOL_NAMES,
+      };
+    }
+    return { ok: true, tool, schema: buildToolSchemaDetail(schema) };
   }
 }
 

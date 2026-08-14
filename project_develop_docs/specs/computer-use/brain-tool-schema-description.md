@@ -11,10 +11,11 @@
 
 ### 什么要做
 
-1. **cu_act 的 `tool` 参数描述注入引擎完整 schema**：大脑在 tools/list 直接看到每个 screen_* 工具的参数语义/坐标基准/坑提示（screen_click 绝对像素、perceive_region 返回 region 相对坐标、hotkey 焦点敏感、OCR 概率性等）——从源头消除"猜参数"
-2. **数据源 = 运行时从 screen-tools（8123）`tools/list` 拉取**：对齐「消费层不维护第二份 SCREEN_TOOLS」红线（screen-tools/agent.md:33 禁 import 引擎；screen-bridge.ts:163 运行时拉取 = 唯一事实源）——brain-link 首次 tools/list 时实时拉 screen-tools 工具面，拼装 cu_act 描述后缓存（惰性加载，无启动时序依赖）
-3. **`src/screen-tools/types.ts` `getScreenToolSchema` 补全 description 透传**：当前只镜像必填字段名+类型（无 description）——补全为完整 schema（含各参数 description），brain-link 校验与描述拼装共用
-4. **失败降级**：screen-tools 不可达 → 返回纯枚举名（保持现状）+ stderr 日志——不阻断 cu_act 功能（描述是增强，非必需）
+1. **cu_act 的 `tool` 参数描述 = 渐进式索引层**（plan 55 v2）：工具名 + 首句一句话语义（≈500 字符）——大脑 tools/list 直接看到工具清单，知道有哪些工具可用
+2. **新增 `cu_schema {tool}` 工具 = 渐进式详情层**：返回指定工具**完整 schema**（参数名/必填/坐标基准/坑提示）——大脑决定用哪个工具后按需查详情，避免猜参数（类似 CLI `subcommand --help`）
+3. **数据源 = 运行时从 screen-tools（8123）`tools/list` 拉取**：对齐「消费层不维护第二份 SCREEN_TOOLS」红线（screen-tools/agent.md:33 禁 import 引擎；screen-bridge.ts:163 运行时拉取 = 唯一事实源）——brain-link 首次 tools/list 时实时拉 screen-tools 工具面，拼装索引/详情后缓存（惰性加载，无启动时序依赖）
+4. **`src/screen-tools/types.ts` `getScreenToolSchema` 补全 description 透传**：当前只镜像必填字段名+类型（无 description）——补全为完整 schema（含各参数 description），brain-link 校验与描述拼装共用
+5. **失败降级**：screen-tools 不可达 → 索引层返回纯枚举名、cu_schema 返回工具名合法但详情不可用（降级）——不阻断 cu_act 功能（描述是增强，非必需）
 
 ### 什么不做（Out of Scope）
 
@@ -36,7 +37,7 @@
 | 决策 | 内容 | 理由（用户原话 / 决策过程） | 落点 |
 |------|------|--------------------------|------|
 | 问题定性 | **工具描述不清晰**（非工具面限制/非感知质量） | 用户："我刚刚踩坑的到底是什么问题 不是大脑工具面描述不清晰的问题吗"——e2e-mst740nu pitfalls 实证：坐标语义/返回基准/hotkey 坑全在引擎 schema 写着但大脑看不到 | §业务场景 + §功能范围 |
-| 注入方式 | **cu_act tool 参数从纯 enum 改为 string + description 内联全量工具语义**（每个：名称 + 一句话语义 + 参数 + 坐标基准/坑提示） | 大脑在 tools/list 直接可见完整 schema——"增加工具schema description描述"（用户拍板）；内联 = 零新增工具面，工具语义与工具绑定（MCP tools/list 天然携带） | §接口定义 |
+| 注入方式 | **渐进式两层（plan 55 v2，2026-08-15 用户拍板）**：① cu_act tool 参数 = **索引层**（工具名 + 首句一句话语义，≈500 字符）；② 新增 **cu_schema {tool}** 工具 = **详情层**（单工具完整 schema：参数名/必填/坐标基准/坑提示，按需查询）——**不塞全量 4.4KB description 进 cu_act**（全量内联 = 每次工具面加载 13 工具描述常驻上下文，大脑用 1 个工具也要看全部） | 用户："cu_act的描述注入是不是太大了 是不是要细化工具描述 渐进式加载 对每个细化工具的schema都要描述清楚 渐进式加载就是不要把所有工具schema信息塞到cu_act里面 思想类似cli的 subcommand -help"——`git --help`（索引）→ `git commit --help`（详情）心智；大脑决定用哪个工具后 cu_schema 查详情再 cu_act 下发 | §接口定义 |
 | 数据源 | **运行时从 screen-tools（8123）tools/list 拉取 + 惰性缓存**（首次 tools/list 时拉，失败降级纯枚举名） | 对齐「消费层不维护第二份 SCREEN_TOOLS」红线（screen-bridge.ts:163 运行时拉取 = 唯一事实源）；不静态镜像 = 引擎改 schema 自动生效，零漂移 | §功能范围 2 + §约束 |
 | 降级语义 | **screen-tools 不可达 → 纯枚举名（现状）+ stderr 日志，不阻断 cu_act** | 描述是决策增强非必需；确定性工程 fail-open（降级可用）而非 fail-closed（阻断执行）——拉取失败不应让大脑失去唯一执行通道 | §功能范围 4 |
 | 校验共用 | **`getScreenToolSchema` 补全 description**（当前只镜像必填字段名+类型）——校验 + 描述拼装共用同一函数 | 单一事实源延伸：brain-link 参数校验（缺必填拒绝）与描述生成（大脑可见语义）同源，不维护两份 schema 投影 | §功能范围 3 |
@@ -51,25 +52,30 @@
 
 ## 接口定义
 
-### cu_act（改造后 inputSchema）
+### cu_act（渐进式索引层——plan 55 v2）
 
 ```typescript
-// 现状（brain-link.ts:214）：tool 只有枚举名
-tool: { type: "string", enum: [...EXPOSED_TOOL_NAMES], description: "..." }
-
-// 目标：tool 改为 string + description 内联全量工具语义
+// 目标：tool 描述 = 索引层（工具名 + 首句语义，≈500 字符）——不塞全量 4.4KB
 tool: {
   type: "string",
   description: [
     "小脑执行的 screen_* 工具（白名单——直接调 screen-tools 执行）。",
-    "工具语义（单一事实源 = screen-tools tools/list 运行时拉取，惰性缓存）：",
-    "- screen_perceive：感知当前前台窗口/目标窗口……（含 content_changed/no_progress/blank_region 信号、OCR 概率性）",
-    "- screen_click：屏幕绝对像素坐标 (x,y)（坐标来自 screen_perceive 返回 targets 中心）……",
-    "- screen_perceive_region：区域左上角绝对坐标 {x,y,width,height}；返回 targets 是 region 相对坐标（需 + 起点）……",
-    // ... 每个工具一行（从 screen-tools tools/list description 拼装）
+    "工具索引（渐进式：详细参数/坐标/坑提示用 cu_schema {tool} 按需查询——类似 CLI subcommand --help）：",
+    "- screen_perceive：感知当前前台窗口，返回消化后的摘要……",
+    "- screen_click：在屏幕坐标 (x, y) 处单击左键……",
+    // ... 每工具一行（从 screen-tools tools/list description 提取首句）
   ].join("\n"),
   // 参数仍按 getScreenToolSchema 校验必填字段（描述与校验同源）
 }
+```
+
+### cu_schema（渐进式详情层——plan 55 v2 新增）
+
+```typescript
+// 大脑决定用哪个工具后，cu_schema {tool} 查该工具完整 schema（参数名/必填/坐标基准/坑提示）
+cu_schema {tool: "screen_click"}
+  → { ok: true, tool, schema: "工具 screen_click：...\n参数：\n  - x（必填）：屏幕绝对像素 x\n  - y（必填）：屏幕绝对像素 y" }
+  // 降级：screen-tools 不可达 → { ok: false, tool, available: [...13 工具名] }
 ```
 
 ### getScreenToolSchema（screen-tools/types.ts 改造）
@@ -85,19 +91,21 @@ tool: {
 ```typescript
 // 复用 callScreenToolHttp（Step 15 已有 http JSON-RPC client）：
 //   initialize → tools/list → { tools: ScreenToolSchema[] }
-// 惰性：首次 cu_act 描述生成时拉取 → 模块级缓存；失败 → null（降级纯枚举名）+ stderr 日志
+// 惰性：首次 cu_act 描述/cu_schema 查询时拉取 → 实例级缓存；失败 → null（降级）+ stderr 日志
 ```
 
 ## 成功标准
 
-- [ ] cu_act 的 tool 参数 description 含引擎完整工具语义（大脑 tools/list 可见：screen_click 绝对像素、perceive_region 返回相对坐标、hotkey 焦点敏感等）
-- [ ] 数据源 = screen-tools tools/list 运行时拉取（mock 断言：描述内容来自 mock listTools 返回，非静态写死）
-- [ ] screen-tools 不可达 → 降级纯枚举名（功能不阻断）+ stderr 日志
-- [ ] `getScreenToolSchema` 返回完整 schema（含参数 description）——校验 + 描述同源
-- [ ] brain-link.test.ts / screen-tools 单测全绿；npm run check --strict / npm test / npm run verify 全绿
-- [ ] 无新依赖、无 screen-mcp import（module-boundaries 通过）
-- [ ] 端到端复测（可选，回归 e2e-mst740nu 坐标语义场景）不再猜参数
+- [x] cu_act 的 tool 参数 description = 索引层（工具名 + 首句语义，≈500 字符——不塞全量 4.4KB）
+- [x] `cu_schema {tool}` 返回单工具完整 schema（参数名/必填/坐标基准/坑提示）——渐进式详情层
+- [x] 数据源 = screen-tools tools/list 运行时拉取（mock 断言：描述内容来自 mock listTools 返回，非静态写死）
+- [x] screen-tools 不可达 → 索引降级纯枚举名 + cu_schema 降级（工具名合法但详情不可用）——功能不阻断
+- [x] `getScreenToolSchema` 返回完整 schema（含参数 description）——校验 + 描述同源
+- [x] brain-link.test.ts / screen-tools 单测全绿；npm run check --strict / npm test / npm run verify 全绿
+- [x] 无新依赖、无 screen-mcp import（module-boundaries 通过）
+- [ ] 端到端复测（可选，回归 e2e-mst740nu 坐标语义场景）：大脑 cu_schema 查详情后 cu_act 不再猜参数
 
 ## 待办/开放问题
 
-- （2026-08-15）内联描述总长度评估：13 工具 × description（引擎已写 100-300 字符/工具）——作为 cu_act 单参数 description 注入大脑上下文，总量可控（远小于大脑反复感知烧的 token）；design 阶段确认是否截断（如每工具保语义主体、坑提示必留）
+- （2026-08-15 v2）渐进式两层已落地：索引层 ≈500 字符（cu_act）+ 详情层（cu_schema 按需查）——全量内联 4.4KB 已弃（用户拍板渐进式，替代全量内联）
+- （2026-08-15）端到端复测待跑：验证大脑实际决策流程 = cu_schema 查详情 → cu_act 正确参数（不再"先试/看报错"试错）

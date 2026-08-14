@@ -232,7 +232,7 @@ export async function run() {
     server.close();
   });
 
-  test("tools/list 暴露 cu_* 四件套（cu_act/cu_status/cu_get_events/cu_trace；无 7 生命周期工具——Step 15）", async () => {
+  test("tools/list 暴露 cu_* 五件套（cu_act/cu_status/cu_get_events/cu_schema/cu_trace；无 7 生命周期工具——Step 15）", async () => {
     const io = new PairIO();
     // 🟡-1 修复（plan 55 审查）：注入 listTools=null 的 screenTools mock——避免该用例直连真实 8123
     // （默认 caller 的 listTools = fetchScreenToolSchemasHttp 真实 HTTP；本用例只断言工具名，
@@ -243,7 +243,7 @@ export async function run() {
     const parsed = JSON.parse(resp);
     const names = (parsed.result.tools as Array<{ name: string }>).map((t) => t.name);
     for (const expected of [
-      "cu_act", "cu_status", "cu_get_events", "cu_trace", // Step 15 保留四件套
+      "cu_act", "cu_status", "cu_get_events", "cu_schema", "cu_trace", // Step 15 保留四件套 + plan 55 v2 cu_schema（渐进式详情层）
     ]) {
       assert.ok(names.includes(expected), `缺少工具 ${expected}`);
     }
@@ -434,16 +434,43 @@ export async function run() {
     return cuAct!.inputSchema.properties.tool!.description ?? "";
   }
 
-  test("plan 55：cu_act tool 描述注入引擎 schema（mock listTools → description 含工具语义——数据源 = listTools 返回，非静态写死）", async () => {
+  test("plan 55 v2：cu_act tool 描述 = 渐进式索引层（工具名 + 首句语义——非全量 4.4KB 内联）", async () => {
     const io = new PairIO();
     const mock = makeMockTransport();
     const st = makeMockScreenTools();
     const server = makeServer(io, mock, { screenTools: { ...st.caller, listTools: async () => mockScreenToolSchemas } });
     const desc = await cuActToolDescription(io);
-    assert.ok(desc.includes("screen_click"), "描述含 screen_click 工具名");
-    assert.ok(desc.includes("绝对像素"), "screen_click 语义（绝对像素坐标）来自 listTools mock");
-    assert.ok(desc.includes("screen_perceive_region"), "描述含 screen_perceive_region 工具名");
-    assert.ok(desc.includes("region 相对坐标"), "perceive_region 语义（返回 region 相对坐标——需 + 起点）来自 listTools mock");
+    // 索引层：工具名 + 首句语义在
+    assert.ok(desc.includes("screen_click"), "索引含 screen_click 工具名");
+    assert.ok(desc.includes("绝对像素"), "索引含首句语义（绝对像素坐标）——非全量内联");
+    assert.ok(desc.includes("cu_schema"), "索引指引 cu_schema 查详情（渐进式——类似 CLI subcommand --help）");
+    // 渐进式：全量参数描述不塞 cu_act（参数详情归 cu_schema）
+    assert.ok(!desc.includes("屏幕绝对像素 x"), "cu_act 索引不含参数级描述（渐进式——参数详情经 cu_schema 按需查）");
+    server.close();
+  });
+
+  test("plan 55 v2：cu_schema 返回单工具完整 schema（渐进式详情层——参数/必填/坑提示全量）", async () => {
+    const io = new PairIO();
+    const mock = makeMockTransport();
+    const st = makeMockScreenTools();
+    const server = makeServer(io, mock, { screenTools: { ...st.caller, listTools: async () => mockScreenToolSchemas } });
+    const text = await callTool(io, 101, "cu_schema", { tool: "screen_click" });
+    const data = JSON.parse(text) as { ok: boolean; tool: string; schema: string };
+    assert.equal(data.ok, true, "cu_schema ok");
+    assert.equal(data.tool, "screen_click", "查询目标正确");
+    assert.ok(data.schema.includes("屏幕绝对像素 x"), "详情含参数描述（x = 屏幕绝对像素）");
+    assert.ok(data.schema.includes("（必填）"), "详情含必填标记（x,y 必填）");
+    assert.ok(data.schema.includes("非归一化"), "详情含坑提示（非归一化）");
+    server.close();
+  });
+
+  test("plan 55 v2：cu_schema 未知工具 → 抛错（合法枚举提示）", async () => {
+    const io = new PairIO();
+    const mock = makeMockTransport();
+    const st = makeMockScreenTools();
+    const server = makeServer(io, mock, { screenTools: { ...st.caller, listTools: async () => mockScreenToolSchemas } });
+    const text = await callTool(io, 102, "cu_schema", { tool: "screen_bogus" });
+    assert.ok(text.includes("合法枚举"), "未知工具抛错含合法枚举提示");
     server.close();
   });
 
@@ -462,6 +489,19 @@ export async function run() {
     const data = JSON.parse(text) as { ok: boolean };
     assert.equal(data.ok, true, "降级不阻断 cu_act 执行");
     await waitFor(() => mock.sessionPromptCalls.length === 1);
+    server.close();
+  });
+
+  test("plan 55 v2：listTools 失败 → cu_schema 降级（工具名合法但详情不可用）", async () => {
+    const io = new PairIO();
+    const mock = makeMockTransport();
+    const st = makeMockScreenTools();
+    const server = makeServer(io, mock, { screenTools: { ...st.caller, listTools: async () => null } });
+    const text = await callTool(io, 103, "cu_schema", { tool: "screen_click" });
+    const data = JSON.parse(text) as { ok: boolean; tool: string; available: string[] };
+    assert.equal(data.ok, false, "拉取失败 cu_schema 降级（ok:false）");
+    assert.equal(data.tool, "screen_click", "查询目标正确");
+    assert.ok(Array.isArray(data.available) && data.available.includes("screen_click"), "降级仍给白名单（工具存在性可知）");
     server.close();
   });
 

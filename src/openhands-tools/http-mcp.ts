@@ -49,14 +49,18 @@ export interface HttpMcpServer {
   close(): Promise<void>;
 }
 
-/** JSON schema properties → zod raw shape（宽松：字段类型 any，可选性按 required） */
+/** JSON schema properties → zod raw shape（宽松：字段类型 any，可选性按 required；
+ *  参数级 description 经 zod .describe() 透传——SDK 序列化 tools/list 时保留，plan 55 v2 索引层依赖） */
 export function jsonSchemaToZodShape(inputSchema: Record<string, unknown> | undefined): Record<string, z.ZodTypeAny> {
   const shape: Record<string, z.ZodTypeAny> = {};
   if (!inputSchema || typeof inputSchema !== "object") return shape;
   const props = (inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
   const required = new Set((inputSchema as { required?: string[] }).required ?? []);
   for (const key of Object.keys(props)) {
-    shape[key] = required.has(key) ? z.any() : z.any().optional();
+    const desc = (props[key] as { description?: unknown } | undefined)?.description;
+    let field: z.ZodTypeAny = z.any();
+    if (typeof desc === "string" && desc.length > 0) field = field.describe(desc);
+    shape[key] = required.has(key) ? field : field.optional();
   }
   return shape;
 }

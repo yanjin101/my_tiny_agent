@@ -128,14 +128,14 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   },
   {
     name: "screen_type",
-    description: "向窗口逐字符输入文本并按回车（人类化间隔 60-150ms 防丢字符，pit83；hwnd 先激活窗口 + 聚焦就绪再输入）。参数 hwnd（目标窗口）、text、enter（默认 true）、humanize（默认 true，false 用 40ms 固定间隔）。",
+    description: "向窗口逐字符输入文本并按回车（人类化间隔 60-150ms 防丢字符，pit83；**长文本自动提速——plan 53 Step 15：>30 字符压缩间隔（总预算 3.5s，52 字符不超 5s 上限），humanize 间隔决策见 type-delay.ts**；hwnd 先激活窗口 + 聚焦就绪再输入）。参数 hwnd（目标窗口）、text、enter（默认 true）、humanize（默认 true，false 用 40ms 固定间隔）。",
     inputSchema: {
       type: "object",
       properties: {
         hwnd: { type: "number", description: "目标窗口 hwnd（先激活 + 聚焦就绪再输入）" },
         text: { type: "string" },
         enter: { type: "boolean", description: "是否回车（默认 true）" },
-        humanize: { type: "boolean", description: "人类化间隔（默认 true：60-150ms 随机；false：40ms 固定）" },
+        humanize: { type: "boolean", description: "人类化间隔（默认 true：60-150ms 随机，长文本自动提速；false：40ms 固定）" },
       },
       required: ["hwnd", "text"],
     },

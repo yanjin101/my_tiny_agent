@@ -5,20 +5,23 @@
 //   - SKILL.md 模板（参考源读 computer-use 模块外部资产）→ **内联泛化模板常量**
 //     （去掉 computer-use 专属机制：screen_perceive/观测面板；保留通用闭环协议——
 //     plan 35 约束 3 加回「环境准备（三分屏）」段；plan 36 改可执行语义：搭屏 =
-//     cu_run 小脑执行搭屏 workflow（归一化坐标）+ 收尾协议停止分支；computer_use 类
+//     拆原子 screen_* 步骤逐个 cu_act 下发（归一化坐标，Step 12 删 cu_run 后唯一通道）+
+//     收尾协议停止分支；computer_use 类
 //     goal 注入 computer_use_user_interact 封装层，GOAL_INSTRUCTION_TEMPLATE 保留
 //     作非 computer_use 场景回退）
 //   - 消除模块级 `let brainClient` 反模式（参考源自标"反模式边缘"）→ per-session keyed Map
 // 形态：http 长驻 MCP（:8126，service 管理）——主 agent 只挂本 MCP（约束工具面：
-//   看不到 cu_*/screen_*），e2e 工具内部封装官方 goal 端点（薄封装）+ 壳结论 +
-//   errHits 确定性验收 + goal_memory 复盘确认。
+//   看不到 cu_*/screen_*），e2e 工具内部封装普通会话注入（方案 C，弃官方 goal 循环）+
+//   壳结论 + errHits 确定性验收 + goal_memory 复盘确认。
 // 职责（v2）：主 agent = 观测者（只和用户一起看进度，用户叫停才介入），
-//   裁判职责抽离给官方 goal 循环 + errHits 确定性程序——本 MCP 是观测层，不承担裁判判断。
+//   裁判职责抽离给大脑自主判断（结论 JSON）+ errHits 确定性程序——本 MCP 是观测层，不承担裁判判断。
 // =============================================================================
 
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { buildComputerUseGoalInstruction } from "./computer-use-user-interact.ts";
+import { injectBrainMessage } from "./brain-inject.ts";
 import { createOpenHandsClient } from "../openhands-client/index.ts";
 import { OpenHandsTransport } from "../openhands-client/index.ts";
 import type { ConversationSummary, OpenHandsClient } from "../openhands-client/index.ts";
@@ -29,7 +32,43 @@ import { withTimeout } from "./timeout.ts";
 import { ENV, type ClientFactory } from "./types.ts";
 
 /** 大脑会话 state dir（当前单活跃会话语义——目录共享，靠 spawn 覆盖最近；per-session dir 隔离后续按需） */
-const BRAIN_STATE_DIR = `${ENV.stateDir}/e2e-mcp-brain`;
+function brainStateDir(): string {
+  return `${resolveStateDir()}/e2e-mcp-brain`;
+}
+
+/** 大脑会话状态落盘（plan 53：hook 注入大脑的会话 id 来源——brain-link 跨服务经共享文件解耦）。
+ *  写 `${stateDir}/brain-session.json`{sessionId, at}；失败静默（hook 注入退化为不触发，不阻断 spawn） */
+export function persistBrainSession(stateDir: string, sessionId: string): void {
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, "brain-session.json"), JSON.stringify({ sessionId, at: new Date().toISOString() }), "utf-8");
+  } catch { /* 落盘失败不阻断 spawn */ }
+}
+
+// ---------------------------------------------------------------------------
+// stateDir 注入接缝（审查建议 8：测试不污染真实 ENV.stateDir——handleCall 硬编码曾无处注入）
+// ---------------------------------------------------------------------------
+
+/** 注入的 stateDir（null = 用 ENV.stateDir）——测试用临时目录 + 收尾清理；e2e_spawn 写 / abort/finish 删 brain-session.json 均走这里 */
+let injectedStateDir: string | null = null;
+
+/** 解析当前 stateDir（注入优先；默认 ENV.stateDir——生产两侧 ENV 一致） */
+export function resolveStateDir(): string {
+  return injectedStateDir ?? ENV.stateDir;
+}
+
+/** 注入 stateDir（测试接缝：null 恢复默认 ENV.stateDir；测试结束必须恢复，防污染后续用例） */
+export function setStateDir(dir: string | null): void {
+  injectedStateDir = dir;
+}
+
+/** 大脑会话状态清理（abort/finish 终止会话 → 删共享状态文件，防 brain-session stale——审查建议 7：
+ *   goal 结束后向死会话注入；失败静默） */
+export function clearBrainSession(stateDir: string): void {
+  try {
+    rmSync(join(stateDir, "brain-session.json"), { force: true });
+  } catch { /* 清理失败不阻断 */ }
+}
 
 /** 大脑会话 transport（连壳 + 挂 brain-link mcpConfig——大脑拿到 cu_* 工具面） */
 function makeBrainTransport(workDir: string, mcpConfigJson: string | undefined): OpenHandsTransport {
@@ -52,7 +91,7 @@ function makeBrainTransport(workDir: string, mcpConfigJson: string | undefined):
 /** 创建大脑会话 client（每次 e2e_spawn 新建——会话独立；observe/intervene 复用最近） */
 function createBrainClient(workDir: string): OpenHandsClient {
   return createOpenHandsClient({
-    dir: BRAIN_STATE_DIR,
+    dir: brainStateDir(),
     transport: makeBrainTransport(workDir, ENV.brainMcpConfig),
   });
 }
@@ -62,15 +101,16 @@ function createBrainClient(workDir: string): OpenHandsClient {
 //   保留通用闭环协议骨架：执行→观察→沉淀→迭代，去 computer-use 专属机制：
 //   三分屏观测面/screen_perceive/观测面板/mermaid 报错检测。占位符替换逻辑同参考源）
 // 注意（约束 3，plan 35 + 36）：环境准备（三分屏）段——大脑闭环第一义务 = 确认 env.md
-//   已注入 + 三分屏就位；plan 36 改可执行语义：搭屏 = cu_run 小脑执行搭屏 workflow
-//   （归一化坐标），确认就位后进入任务闭环（无 bash 捷径——Bash 门控）；收尾协议加
-//   停止分支（被叫停：先停小脑 → 复盘 → finish）。
+//   已注入 + 三分屏就位；plan 36 改可执行语义：搭屏 = 大脑拆原子 screen_* 步骤逐个 cu_act
+//   下发（归一化坐标；Step 12 删 cu_run 后唯一通道），确认就位后进入任务闭环（无 bash
+//   捷径——Bash 门控）；收尾协议加停止分支（被叫停：先停小脑 → 复盘 → finish）。
 // ---------------------------------------------------------------------------
-const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后台小脑执行 workflow，完成【执行→观察→沉淀→迭代】闭环，直到验收标准达成或确证无法达成。
+const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：**事件驱动地驱动后台小脑逐动作执行**（决策下一步 → cu_act 下发单动作 → hook 注入唤醒 → 再决策），完成【决策→下发→被注入→沉淀→迭代】闭环，直到验收标准达成或确证无法达成。小脑 = 纯执行器（单动作输入输出，无结论）；**结论（判断结果、要不要做某件事）只在你大脑侧**。
 
 【上下文】
-- 小脑会话：壳（agent-server），workflow 引用 <路径>（当前 vN）
-- 你的工具面：brain-link MCP（cu_run/cu_abort/cu_status/cu_get_events 控制小脑）+
+- 任务目标：<goal>（你要驱动小脑完成的事）
+- 小脑执行链路：brain-link 直接调 screen-tools（Step 15 确定性执行——不经小脑 LLM，工具必然执行，无"未执行即停"）；小脑 kimi 会话暂留不注入（身份保留，稳定后清理）
+- 你的工具面：brain-link MCP（**cu_act 单动作执行（brain-link 直接调 screen-tools——Step 15 确定性执行）/ cu_status 当前步骤状态 / cu_trace 全量回溯 / cu_get_events 增量事件**）+
   brain-save MCP（cu_save_workflow/cu_save_pitfall/cu_save_audit 复盘三写点写 goal_memory，
   参数 goalKey = \`<goal 主题>\`，非路径）
 - 验收标准：<验收标准>
@@ -84,49 +124,50 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：监督后
   hook 自动（环境文件 .mypi/goal_memory/env.md，每次会话启动重读写入 AGENTS.md）
 - 三分屏就位：屏 1 kimi 终端（主 agent 用户控制面）/ 屏 2 brain-dashboard 观测页
   （8124）/ 屏 3 VS Code 操作面（小脑实际操作面——屏 3 不动，防干扰 OCR 感知）
-- 三分屏搭建 = **cu_run 小脑执行「搭屏 workflow」**（归一化坐标：screen_windows_list
-  枚举 → 按标题匹配 hwnd → screen_layout_windows 三列平铺 → screen_perceive 确认；
-  绝对像素 = 归一化 × screen_screen_size，工具计算）——**确认三分屏就位后才进入任务闭环**；
+- 三分屏搭建 = **拆原子 screen_* 步骤逐个 cu_act 下发**（每步一个原子工具调用，如
+  screen_windows_list 枚举 → screen_perceive 感知 → screen_act 激活；判断/选参由你做，
+  小脑只执行；归一化坐标：绝对像素 = 归一化 × screen_screen_size，工具计算）——**不得下发
+  workflow 全文或抽象描述**；**确认三分屏就位后才进入任务闭环**；
   **无 bash 捷径**（bash 被 agent-server 层物理门控 reject——约束 3 Bash 门控）
 - 主 agent 是观测者不碰屏幕（观测者纪律）
 
 【闭环流程（必须按序执行）】
-1. start：① **收集任务前置知识**——读任务对象（目标文档结构/章节分布/背景）、领域机制、工具语义全集，建立任务模型（不剧透验收答案）；② 读坑记录/审计（加载大脑外化状态）；③ 读 workflow 版本块（当前 vN + 变更历史）确认跑的是哪版；读验收标准
-2. observe：cu_get_events 长轮询（after 游标，阻塞 ≤30s 有事件即返）；**判停滞由你基于观察自行判断**（长时间无工具调用/无事件 → 停滞）——确需介入用 cu_abort + cu_run（带修订指令），不要自己 sleep 计时
-3. conclude：结论验收以壳事件为准（cu_get_events 的 engine.output / observation 结论）；基于信息（壳事件=小脑汇报）决策
-4. review：复盘沉淀（cu_save_* 三写点，goalKey = \`<goal 主题>\`）——坑记录 cu_save_pitfall
+1. start：① **收集任务前置知识**——读任务对象（目标文档结构/章节分布/背景）、领域机制、工具语义全集，建立任务模型（不剧透验收答案）；② 读坑记录/审计（加载大脑外化状态）；③ 确认三分屏就位（cu_status 上次执行结果 + 搭屏回报——已就位才进入任务闭环）
+2. **被注入后决策（hook 事件驱动，替代轮询）**：你下发 cu_act → **brain-link 直接调 screen-tools 执行（Step 15 确定性执行——不经小脑 LLM，工具必然执行）→ 执行结果（成功/失败/超时）直接注入决策请求**（"小脑第 N 步完成 + 输出摘要"，agent-server 会话注入 run=true 自动唤醒你）。你每次被唤醒：① **判断执行结果**（注入的摘要）；② **判断验收标准是否已达成**——**已达成 → 直接输出结论 JSON**（含 errHits 数组，格式见验收标准）并停止；**未达成 → 决策下一步动作**（选择下一步要用的 screen_* 工具 + 参数）→ **cu_act {tool, args} 下发确定性单动作**（tool ∈ screen_* 白名单如 screen_perceive/screen_click/screen_hotkey，args = 该工具参数 JSON；**指令必须是"调用 X 工具 + 参数"，不得写"确认/判断/结合上下文"等抽象描述**）→ brain-link 直接执行 → 结果注入唤醒 → 循环。**等待由 hook 注入驱动，不轮询不 sleep**。**下发后立即结束本轮 run()（硬纪律，违反即失败）**：每个 cu_act 下发后，**立即以一行 \`[AWAIT_CEREBELLUM] 已下发第 N 步：{tool}\` 作为最终回复结束本轮 run()**——**禁止**下发后继续调用任何工具或推理下一步（拿到 cu_act 返回快照后不再思考）；等待收到"小脑第 N 步完成"的注入消息唤醒后再判断/决策。原因：你下发后若不立即结束本轮，hook 注入会打断你进行中的推理导致会话死亡（实测 "(No response from ACP server)"——注入落 IDLE 窗口才是干净路径）
+3. 回溯/增补（按需）：需要小脑全量事件历史 → **cu_trace**（after 游标 + 类型过滤 tool_call/agent_message/state_update）；需要实时增量 → cu_get_events（事件加工后返回：thought 归并 + 工具输出摘要）
+4. conclude：**结论由你自主判断并输出（你是唯一决策者）**——判断"做完了没/对不对"归大脑（小脑不产出结论）；基于注入输出 + 回溯信息判断验收标准是否达成：**达成 → 输出结论 JSON（含 errHits 数组，格式见验收标准）**；确证无法达成 → 输出结论 JSON（errHits 空数组 + 失败说明）。**不依赖外部验收**（无 goal loop / judge——结论 JSON 即最终结论载体，e2e_result 从你的 final_response 解析）
+5. review：复盘沉淀（cu_save_* 三写点，goalKey = \`<goal 主题>\`）——坑记录 cu_save_pitfall
    （发现即记，坑 N 格式：模块/输入/输出问题/根因/修复/预防）+ 复盘审计 cu_save_audit
    （本轮结论 + 教训）+ workflow 修订 cu_save_workflow（版本递增 vN→vN+1）
-5. iterate：修订 workflow（版本递增 vN→vN+1 + 变更历史条目）→ cu_abort + cu_run 重跑 → 循环；
-   目标达成或确证无法达成才停
+6. 目标达成或确证无法达成才停（收尾协议）
 
 【纪律（违反即失败）】
-- 禁止 sleep 阻塞轮询（旁观不是监督）——用 cu_get_events 长轮询
-- 介入用 cu_abort + cu_run（带修订指令），不用 interrupt+resume
-- 判状态以壳为准（状态端点），不自行假设
-- 防假阴性靠感知质量（小脑侧），大脑基于信息决策、不独立再查
+- **禁止 sleep 阻塞轮询（决策由 hook 注入唤醒——等待不靠你轮询）**
+- **每个 cu_act 下发后立即结束本轮 run()**：以一行 \`[AWAIT_CEREBELLUM] 已下发第 N 步：{tool}\` 作为最终回复结束本轮（禁止继续推理下一步/调用任何工具）；等待"小脑第 N 步完成"注入消息唤醒后再决策——不结束本轮 → hook 注入打断推理 → 会话死亡（实测 "(No response from ACP server)"）
+- 下发动作用 **cu_act {tool, args}**（确定性单动作——指定 screen_* 工具 + 参数，不写抽象描述；brain-link 直接调 screen-tools 执行（Step 15），结果注入唤醒）；工具必然执行（程序调用，无 LLM"未执行即停"）
+- 判状态以壳为准（cu_status），不自行假设
+- 防假阴性靠感知质量（小脑侧），大脑基于注入输出决策、不独立再查
 
 【收尾协议（被叫停时）】
 - 收到「停止收尾指令」（主 agent e2e_intervene stop_goal 注入）→ 立即进入收尾，不再继续任务闭环：
-  **先停小脑**（cu_abort/cu_cleanup 停小脑——running 可中断，确认小脑 paused）
   → 复盘沉淀 cu_save_*（坑记录 + 复盘审计，goalKey = \`<goal 主题>\`）→ finish 收尾
 `;
 
 /** goal 指令模板（内联常量——单一事实源在模块内，测试可断言"闭环流程"字样） */
 function loadGoalInstruction(goal: string, acceptance: string): string {
-  // 占位符替换：<路径>/<goal 主题>/<验收标准>（模板其余内容原样——闭环协议）
+  // 占位符替换：<goal>/<goal 主题>/<验收标准>（模板其余内容原样——闭环协议）
   return GOAL_INSTRUCTION_TEMPLATE
-    .replace(/<路径>/g, goal)
+    .replace(/<goal>/g, goal)
     .replace(/<goal 主题>/g, "e2e-" + Date.now().toString(36))
     .replace(/<验收标准>/g, acceptance)
     .replace(/当前 vN/, "当前 v0");
 }
 
 // ---------------------------------------------------------------------------
-// stop_goal 命令链（大脑+小脑一体停止——主 agent 一次 stop = 执行单元整体停，程序保障）
-// 时序：官方 goal stop + 注入停止收尾指令 → 大脑自主停小脑（cu_abort/cu_cleanup）
-//   → 自收尾（复盘 + finish）→ e2e-mcp 核对壳状态（大脑 + 小脑）——
-//   命令链自上而下，e2e-mcp 只注入指令 + 核对状态，不越级 interrupt 小脑
+// stop_goal 命令链（大脑一体停止——主 agent 一次 stop = 执行单元整体停，程序保障）
+// 时序：官方 goal stop + 注入停止收尾指令 → 大脑自收尾（复盘 + finish）→ e2e-mcp 核对壳状态
+//   （Step 15：小脑确定性执行不再 run——无需要停的小脑执行；壳中残留会话若存在保持 idle，
+//   命令链只注入指令 + 核对状态，不越级）
 // ---------------------------------------------------------------------------
 
 /** 停止态判定（goal stop 后 PAUSED；收尾完成后 FINISHED——两者都算停） */
@@ -146,8 +187,9 @@ const STOP_CASCADE_TIMEOUT_MS = 20_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** stop_goal 注入大脑的「停止收尾」指令（命令链第 2 环——大脑收到后先停小脑 → 复盘 → finish） */
-const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 先停小脑（cu_abort/cu_cleanup 停小脑，running 可中断，确认小脑 paused）；② 复盘沉淀（cu_save_pitfall 坑记录 + cu_save_audit 复盘审计，goalKey = 你的 goal 主题）；③ finish 收尾。不再继续任务闭环。`;
+/** stop_goal 注入大脑的「停止收尾」指令（命令链第 2 环——Step 15 后小脑确定性执行不再 run，
+ *  无需"停小脑"；大脑收到后直接复盘 + finish） */
+const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 复盘沉淀（cu_save_pitfall 坑记录 + cu_save_audit 复盘审计，goalKey = 你的 goal 主题）；② finish 收尾。不再继续任务闭环。`;
 
 /** stop_goal 级联结果：大脑 + 小脑全部 paused/finished 才返回 ok（状态核对，不代执行） */
 export interface StopGoalCascadeResult {
@@ -165,7 +207,7 @@ export const TOOLS = [
   {
     name: "e2e_spawn",
     description:
-      "建大脑会话给 goal（观测起点）：创建壳内大脑会话（kimi acp + brain-link cu_* 工具面），注入完整闭环指令（goal + 验收标准 + 闭环协议），官方 goal 循环自治。参数：goal（任务描述）、acceptance（验收标准，如'errHits 非空'）、workDir（可选）。返回大脑会话 id。",
+      "建大脑会话给 goal（观测起点）：创建壳内大脑会话（kimi acp + brain-link cu_* 工具面），注入完整闭环指令（goal + 验收标准 + 闭环协议），普通会话纯注入驱动（方案 C：run=true 注入唤醒第一轮，无官方 goal 循环）。参数：goal（任务描述）、acceptance（验收标准，如'errHits 非空'）、workDir（可选）。返回大脑会话 id。",
     inputSchema: {
       type: "object",
       properties: {
@@ -210,6 +252,19 @@ export const TOOLS = [
       "大脑闭环最终结论（程序判定）：官方 final_response（结构化结论文本）+ errHits 确定性验收（errHits 非空=完成；err_hits_parsed=false 表示结论非 JSON、判定缺失）+ 复盘落盘确认（goal_memory audits 最新 postmortem）。参数：goalId（可选，默认最近大脑会话）。返回 {conclusion, errHits, completed, err_hits_parsed, review_confirmed}。",
     inputSchema: { type: "object", properties: { goalId: { type: "string" } } },
   },
+  {
+    name: "e2e_steer",
+    description:
+      "大脑外部注入（纠偏，主 agent → 大脑独立通道）：向大脑会话入队一条消息（run=false 纯入队——不唤醒不打断，大脑下一轮 run 自然消费，pit90 不打断铁律）；消息不进 brain_link hook 队列（语义隔离防洗脑）。参数：goalId（可选，默认最近大脑会话）、content（必填，纠偏消息）。返回 {queued: true}。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goalId: { type: "string" },
+        content: { type: "string", description: "纠偏消息（注入大脑消息队列，下一轮消费）" },
+      },
+      required: ["content"],
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -245,6 +300,7 @@ function resolveBrainClient(goalId: string | undefined, workDir: string): OpenHa
 export async function handleCall(name: string, args: Record<string, unknown>): Promise<unknown> {
   const workDir = typeof args.workDir === "string" && args.workDir.length > 0 ? args.workDir : ENV.projectRoot;
   const goalId = typeof args.goalId === "string" ? args.goalId : undefined;
+  const stateDir = resolveStateDir(); // 注入接缝（测试临时目录）；默认 ENV.stateDir
   switch (name) {
     case "e2e_spawn": {
       const goal = String(args.goal ?? "");
@@ -259,14 +315,19 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
       const instruction = /computer_use/i.test(goal)
         ? buildComputerUseGoalInstruction(goal, acceptance)
         : loadGoalInstruction(goal, acceptance);
-      // 官方 goal 循环（objective = 完整闭环指令；后台自治 loop）。
+      // 方案 C（plan 53 Step 8）：弃官方 goal 循环，纯注入驱动——普通会话 + 注入初始指令。
+      // run = 单轮 prompt 注入（state 无 session_id → sessionNew 建会话 + sessionPrompt run=true
+      //   唤醒大脑跑第一轮 = start 阶段；非官方 goal loop——壳 send_message 无条件 stop_goal_loop，
+      //   注入与 goal loop 互斥，方案 C 起普通会话语义）
       // sessionMode="default"（plan 35 终局：per-run 会话级注入——大脑会话走审批流，
       // approval-gate 壳回调门控 Bash；主 agent 独立会话不传保持 yolo，无需改全局 config）
-      const result = await client.goalStart({ objective: instruction, sessionMode: "default" });
-      const rawId = (result as { session_id?: string })?.session_id ?? "";
+      const result = await client.run({ instruction, sessionMode: "default" });
+      const rawId = result.session_id ?? "";
       // 返回 id 与 Map key 一致（fallback 时间戳 key 也返回给调用方——observe/intervene/result 传回可查）
       const sessionId = rawId.length > 0 ? rawId : `e2e-${Date.now().toString(36)}`;
       brainClients.set(sessionId, client); // per-session keyed
+      // 大脑会话状态落盘（plan 53）：brain-link hook 读 `${stateDir}/brain-session.json` 注入大脑决策请求
+      persistBrainSession(stateDir, sessionId);
       // 壳侧约束（已归档——ACP 形态不消费壳确认链，见 audits/ shell-self-discipline-review；
       // ACP 形态约束 built-in 走壳 request_permission hook，见 plans/13-acp-hook）
       return { session_id: sessionId, instruction_ok: instruction.length > 0 };
@@ -335,6 +396,8 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
             const last = [...brainClients.keys()].at(-1);
             if (last !== undefined) brainClients.delete(last);
           }
+          // brain-session.json 清理（审查建议 7）：goal 结束后删共享状态文件——防 brain-link hook 向死会话注入
+          clearBrainSession(stateDir);
           return { action, result };
         }
         default: throw new Error(`e2e_intervene: 未知 action ${action}（stop_goal/abort/finish——仅用户叫停终止）`);
@@ -368,6 +431,17 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
         reviewConfirmed = readdirSync(auditsDir).some((f) => f.endsWith(".md"));
       } catch { /* audits 未建 = 复盘未落盘 */ }
       return { conclusion, errHits, completed, err_hits_parsed: errHitsParsed, review_confirmed: reviewConfirmed };
+    }
+    case "e2e_steer": {
+      // 主 agent → 大脑外部注入（独立通道，与 brain_link hook 队列语义隔离防洗脑；pit90：run=false
+      //   纯入队不打断——大脑当前轮结束后的下次注入（hook 完成信号 run=true）触发 kimi 下一轮消费）
+      const content = String(args.content ?? "");
+      if (content.length === 0) throw new Error("e2e_steer: content 必填（纠偏消息）");
+      const c = resolveBrainClient(goalId, workDir);
+      const sessionId = goalId ?? [...brainClients.keys()].at(-1) ?? "";
+      if (sessionId.length === 0) throw new Error("e2e_steer: 无可用会话（先 e2e_spawn 建大脑）");
+      // 共享注入底层（injectBrainMessage run=false——纯入队立即返回 { queued: true }，不阻塞不轮询不打断）
+      return await injectBrainMessage(c, sessionId, content, { run: false });
     }
     default:
       throw new Error(`unknown tool: ${name}`);

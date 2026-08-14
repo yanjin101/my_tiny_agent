@@ -6,8 +6,8 @@
 // 关联 spec: project_develop_docs/specs/computer-use/computer-use-user-interact.md
 // 关联 design: project_develop_docs/designs/computer-use/computer-use-user-interact.md
 // 职责: ① COMPUTER_USE_USER_INTERACT_TEMPLATE（注入模板常量——单一事实源在模块内）；
-//   ② buildComputerUseGoalInstruction（goal/acceptance 占位符替换 + 搭屏 workflow 嵌入）；
-//   ③ buildThreeScreenWorkflow（搭屏 workflow 生成——枚举/匹配 hwnd/归一化三列平铺/确认）；
+//   ② buildComputerUseGoalInstruction（goal/acceptance 占位符替换 + 搭屏步骤嵌入）；
+//   ③ buildThreeScreenWorkflow（搭屏步骤模板生成——原子 screen_* 调用序列，大脑逐条 cu_act 下发）；
 //   ④ THREE_SCREEN_NORM_DEFAULT + env OH_THREE_SCREEN_NORM 覆盖解析（归一化坐标，0-1）。
 // 依赖方向: e2e-mcp.ts → 本文件（e2e_spawn 注入 computer_use 类 goal 时引用）；本文件零 import。
 // =============================================================================
@@ -38,23 +38,26 @@ function formatNorm(n: { left: number; mid: number; right: number }): string {
   return `norm_left=${n.left} norm_mid=${n.mid}（右列 = 剩余 ${n.right}）`;
 }
 
-/** 搭屏 workflow 内容生成（大脑 cu_run 注入小脑：枚举 → 匹配 hwnd → 归一化三列平铺 → 确认）。
+/** 搭屏步骤模板生成（plan 53 Step 12：大脑逐条 cu_act 下发原子 screen_* 步骤——每步一个
+ *  原子工具调用，判断/选参由大脑做，小脑只执行；弃 cu_run 注入 workflow 全文——抽象路径堵死）。
  *  版本块 + 变更历史（doc-completeness：创建日期格式 YYYY-MM-DD HH:MM） */
 export function buildThreeScreenWorkflow(
   norm?: { left: number; mid: number; right: number },
 ): string {
   const n = resolveNorm(norm);
   return [
-    `搭屏 workflow（三分屏平铺——归一化坐标 ${formatNorm(n)}；绝对像素 = 归一化 × screen_screen_size，由小脑工具计算，小脑不决策）：`,
-    `1. screen_windows_list 枚举当前窗口 → 按标题匹配三窗口 hwnd：USER（kimi 终端）/ DASH（brain-dashboard 观测页浏览器）/ VSCODE（VS Code 操作面）`,
-    `2. 缺失窗口 → screen_click 启动（点图标，如左下角 VS Code 图标）；观测页缺失 → 打开浏览器输入 URL（输入先验 pit84：感知任务栏输入法 → 中文则左 Shift 切英文 → screen_type 输入 http://127.0.0.1:8124 → 感知地址栏确认 URL 完整上屏 → 回车导航 → 感知页面确认观测页加载）`,
-    `3. screen_layout_windows（left_hwnd / mid_hwnd / right_hwnd，同开头归一化坐标）→ 三列连续平铺`,
-    `4. screen_perceive 全屏 → 确认三块窗口可见（终端 / 观测页 / VS Code）`,
-    `5. 回报大脑「三分屏就位」→ 大脑进入任务闭环`,
-    `布局失效恢复：搭屏后感知发现布局被破坏 → 重调 screen_layout_windows（同归一化坐标）恢复，不临场判断`,
+    `搭屏步骤模板（三分屏平铺——归一化坐标 ${formatNorm(n)}；绝对像素 = 归一化 × screen_screen_size，由工具计算；**大脑逐条 cu_act 下发，每步一个原子工具调用，判断/选参由大脑做，小脑只执行，不得下发 workflow 全文或抽象描述**）：`,
+    `1. cu_act {tool: screen_windows_list, args: {}}——枚举当前窗口 → 按标题匹配三窗口 hwnd：USER（kimi 终端）/ DASH（brain-dashboard 观测页浏览器）/ VSCODE（VS Code 操作面）`,
+    `2. 核对/激活 hwnd：cu_act {tool: screen_window_title, args: {hwnd}} 逐个核对窗口标题 + cu_act {tool: screen_act, args: {hwnd}} 激活目标窗口（前台化）`,
+    `3. 缺失窗口 → cu_act {tool: screen_click, args: {x, y}} 启动（点图标，如左下角 VS Code 图标）；观测页缺失 → 打开浏览器输入 URL（输入先验 pit84：感知任务栏输入法 → 中文则左 Shift 切英文 → cu_act {tool: screen_type, args: {hwnd, text}} 输入 http://127.0.0.1:8124 → 感知地址栏确认 URL 完整上屏 → 回车导航 → 感知页面确认观测页加载）`,
+    `4. cu_act {tool: screen_layout_windows, args: {left_hwnd, mid_hwnd, right_hwnd, norm_left, norm_mid}}（同开头归一化坐标）→ 三列连续平铺`,
+    `5. cu_act {tool: screen_perceive, args: {}}（全屏）→ 确认三块窗口可见（终端 / 观测页 / VS Code）`,
+    `6. 回报大脑「三分屏就位」→ 大脑进入任务闭环`,
+    `布局失效恢复：搭屏后感知发现布局被破坏 → 重调 screen_layout_windows（同归一化坐标）恢复；坐标参数不临场判断（归一化硬编码），判断/选参由大脑做`,
     ``,
-    `（版本：v0）`,
+    `（版本：v1）`,
     `变更历史：`,
+    `- v1：改造——Step 12 删 cu_run，搭屏改原子 screen_* 步骤模板（大脑逐条 cu_act 下发，每步一个原子调用；弃 workflow 全文注入）`,
     `- v0：创建——computer_use 类 goal 搭屏前置 workflow（枚举/匹配/平铺/确认）`,
   ].join("\n");
 }
@@ -69,11 +72,16 @@ export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 
 - 目标环境 = 三分屏（单显示器三窗口平铺，**同时可见**——用户看到执行过程的前提）：
   屏 1 kimi 终端（USER 用户控制面）/ 屏 2 brain-dashboard 观测页（DASH，:8124）/
   屏 3 VS Code 操作面（VSCODE，小脑实际操作面——任务期屏 3 不动，防干扰 OCR 感知）
-- 执行方式：**cu_run 小脑执行「搭屏 workflow」**（归一化坐标硬编码——绝对像素 =
-  归一化 × screen_screen_size，由工具计算；小脑只执行不决策，用户零操作）：
-<搭屏 workflow>
+- 执行方式：**拆原子 screen_* 步骤逐个 cu_act 下发**（每步一个原子工具调用——判断/选参由你
+  做，小脑只执行；归一化坐标硬编码——绝对像素 = 归一化 × screen_screen_size，由工具计算；
+  用户零操作；**不得下发 workflow 全文或抽象描述**）：
+- **每步 cu_act 下发后立即结束本轮 run()（硬纪律，违反即失败）**：下发后立即以一行
+  \`[AWAIT_CEREBELLUM] 已下发第 N 步：{tool}\` 作为最终回复结束本轮，**禁止**继续推理下一步
+  或调用任何工具；等待"小脑第 N 步完成"注入消息唤醒后再判断/决策（不结束本轮 → hook 注入
+  打断推理 → 会话死亡，实测 "(No response from ACP server)"）
+<搭屏步骤>
 - 布局失效恢复：搭屏后感知发现布局被破坏 → 重调 screen_layout_windows（同归一化坐标）恢复，
-  **不临场判断**（布局由确定性工具完成）
+  **不临场判断**（坐标参数由模板硬编码，不临场选）
 - 回报「三分屏就位」后才进入任务闭环；**无 bash 捷径**（bash 被 agent-server 层物理门控 reject）
 
 【computer_use 执行纪律（违反即失败）】
@@ -89,18 +97,21 @@ export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 
   确认内容完整上屏（"看输入"——不靠间接推断）
 
 【闭环协议（引用——按既有闭环协议执行，不重复展开）】
-- 本 goal 闭环流程 = 通用大脑闭环协议：start（收集任务前置知识 + 读坑记录/审计 + 读 workflow
-  版本块确认版本）→ observe（cu_get_events 长轮询）→ conclude（以壳事件为准）→ review
+- 本 goal 闭环流程 = 通用大脑闭环协议：start（收集任务前置知识 + 读坑记录/审计 + 确认三分屏就位）→
+  **被注入后决策**（cu_act 下发 → brain-link 直接调 screen-tools 执行（Step 15 确定性执行）→
+  执行结果直接注入决策请求 → 判断输出 → 决策下一步 →
+  cu_act {tool, args} 下发确定性单动作指令 → 结果注入唤醒 → 循环）→ 回溯/增补按需（cu_trace 游标增量 +
+  类型过滤 / cu_get_events 增量）→ conclude（结论由你判断，小脑不产出结论）→ review
   （cu_save_* 复盘三写点：cu_save_pitfall 坑记录 / cu_save_audit 复盘审计 / cu_save_workflow
-  修订，goalKey = 本 goal 主题）→ iterate（修订 workflow 版本递增）→ 达成验收或确证无法达成才停
-- 纪律对齐：禁 sleep 阻塞轮询（用 cu_get_events）、介入用 cu_abort + cu_run（带修订指令）、
-  判状态以壳为准、防假阴性靠感知质量（小脑侧）
+  修订，goalKey = 本 goal 主题）→ 达成验收或确证无法达成才停
+- 纪律对齐：禁 sleep 阻塞（决策由 hook 注入唤醒）、**每步 cu_act 下发后立即结束本轮 run()**
+  （\`[AWAIT_CEREBELLUM] 已下发第 N 步：{tool}\` 最终回复，等待注入唤醒再决策——不结束本轮 →
+  hook 注入打断 → 会话死亡）、判状态以壳为准（cu_status）、防假阴性靠感知质量（小脑侧）
 - 收尾：目标达成 → cu_save_* 复盘 + 结论 JSON（errHits 非空）；被叫停（e2e_intervene
-  stop_goal 注入「停止收尾」指令）→ **先停小脑**（cu_abort/cu_cleanup 停小脑，running 可中断，
-  确认小脑 paused）→ 复盘 → finish
+  stop_goal 注入「停止收尾」指令）→ 复盘 → finish（Step 15：小脑确定性执行不再 run，无需要停的小脑）
 `;
 
-/** 生成 computer_use 类 goal 完整指令（占位符替换：goal/验收标准/搭屏 workflow——归一化坐标经 workflow 嵌入） */
+/** 生成 computer_use 类 goal 完整指令（占位符替换：goal/验收标准/搭屏步骤——归一化坐标经步骤模板嵌入） */
 export function buildComputerUseGoalInstruction(
   goal: string,
   acceptance: string,
@@ -111,5 +122,5 @@ export function buildComputerUseGoalInstruction(
   return COMPUTER_USE_USER_INTERACT_TEMPLATE
     .replace(/<goal>/g, goal)
     .replace(/<验收标准>/g, acceptance)
-    .replace(/<搭屏 workflow>/g, workflow);
+    .replace(/<搭屏步骤>/g, workflow);
 }

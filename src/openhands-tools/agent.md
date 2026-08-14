@@ -18,9 +18,11 @@
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）
 
-- 新增 **cu_\* 工具** → `brain-link.ts` TOOLS 数组 + `call()`/`callCerebellum()` case 分发（10 工具固定；手写 stdio JSON-RPC 2024-11-05）——**注意：cu_save_\* 复盘写点例外，不进 brain-link**（职责域分离，见下）
+- 新增 **cu_\* 工具** → `brain-link.ts` TOOLS 数组 + `call()`/`callCerebellum()` case 分发（4 工具固定——cu_act/cu_status/cu_get_events/cu_trace；cu_run 已删 Step 12，cu_abort/cu_resume/cu_pause/cu_interrupt/cu_confirm/cu_finish/cu_cleanup 已删 Step 15——小脑确定性执行：cu_act 直接调 screen-tools 无会话 run，生命周期控制失去对象；手写 http JSON-RPC 2024-11-05；**plan 55：cu_act 不在静态 TOOLS（STATIC_TOOLS）——其 tool 参数 description 动态拼装引擎 schema（buildCuActTool + buildToolsList，screen-tools tools/list 运行时拉取 + 实例级惰性缓存），新增 cu_* 时静态工具进 STATIC_TOOLS、动态描述工具走 buildToolsList**）——**注意：cu_save_\* 复盘写点例外，不进 brain-link**（职责域分离，见下）
+- 新增 **cu_act 执行通道** → 直接调 screen-tools（8123）http JSON-RPC tools/call（Step 15：brain-link 内零依赖 client，不经小脑 LLM 文本注入——工具必然执行，hook 信号源 = 直接调用结果）
 - 新增 **cu_save_\* 复盘写点工具** → `brain-save-mcp.ts`（独立 stdio MCP，plan 40：cu_save_workflow/cu_save_pitfall/cu_save_audit——命令内写死目标路径，大脑不传 path 零逃逸；官方 SDK McpServer + StdioServerTransport；随大脑会话 spawn，不进 brain-link——brain-link = 控制小脑跨会话，cu_save = 写自己 workspace 文件本地操作）
-- 新增 **e2e_\* 工具** → `e2e-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（官方 SDK McpServer；goals 端点薄封装）；**stop_goal = 命令链**（goal stop + 注入「停止收尾」指令 → 大脑自主停小脑 + 收尾 → 状态核对大脑+小脑全 paused/finished 才返回 ok，`StopGoalCascadeResult{action, brain, cerebellum, ok}`）
+- 新增 **e2e_\* 工具** → `e2e-mcp.ts` TOOLS 数组 + `handleCall()` switch 分发（官方 SDK McpServer；goals 端点薄封装）；**stop_goal = 命令链**（goal stop + 注入「停止收尾」指令 → 大脑自主停小脑 + 收尾 → 状态核对大脑+小脑全 paused/finished 才返回 ok，`StopGoalCascadeResult{action, brain, cerebellum, ok}`）；**e2e_steer = 主 agent 外部注入通道**（injectBrainMessage run=false 纯入队，独立于 brain_link hook 队列——防洗脑，plan 53 Step 16）
+- 新增 **主 agent → 大脑注入** → `brain-inject.ts` 共享底层（`injectBrainMessage(client, brainSessionId, content, {run?})`——run=true 唤醒/带 busy 保护查壳实时（pit90，超时放弃不打断）、run=false 纯入队；brain-link 注入决策请求 + e2e_steer 共用，plan 53 Step 16）
 - 新增 **computer_use 类 goal 注入** → `computer-use-user-interact.ts`（COMPUTER_USE_USER_INTERACT_TEMPLATE 注入模板 + buildComputerUseGoalInstruction 占位符替换 + buildThreeScreenWorkflow 搭屏 workflow + resolveThreeScreenNorm 归一化解析；e2e_spawn 按 goal 含 computer_use 正则分流注入，非 computer_use 回退通用模板）
 - 新增 **传输/共享层** → `http-mcp.ts` startHttpMcpServer（streamable-http；jsonSchemaToZodShape 参数透传）
 - 新增 **类型/环境变量** → `types.ts`（ToolDef/BrainLinkServerOptions/ClientFactory + ENV）
@@ -31,13 +33,13 @@
 ## 开发纪律（热路径 ≤15 条——必须这么做/不能那么做）
 
 1. e2e-mcp 客户端状态必须 per-session keyed Map（keyed by session_id）——禁止模块级 `let brainClient` 反模式；setClientFactory 注入时清 Map（测试隔离）
-2. cu_run 必须读 workflow 文件注入 instruction（坑 59——不靠小脑自觉读文件；传全文内容会读文件失败）
+2. cu_act 是唯一下发通道（Step 12 删 cu_run）——小脑 = 单步执行器：大脑拆原子 screen_* 步骤逐个 cu_act 下发（每步一个原子工具调用 + 参数，判断/选参归大脑，小脑零判断）；不注入 workflow 全文、不下发抽象描述（"确认/判断/结合"）
 3. 复盘沉淀（review skill，`.agents/skills/review/SKILL.md`）——cu_review 已移除（plan 40 收尾）：大脑文件写唯一通道 = cu_save_* 三命令（命令内写死路径，不暴露 path 参数）
 4. 本模块无 resetTaskState 调用（03 删角色级固定会话；run 内部处理，勿补）
 5. 路径全 env 注入（OH_BASE_URL/OH_PROJECT_ROOT/OH_STATE_DIR/GOAL_MEMORY_ROOT/AUDITS_DIR）——不硬编码盘符
 6. 闭环指令模板内联 GOAL_INSTRUCTION_TEMPLATE 常量（不读外部资产；测试断言"闭环流程"）
-7. cu_run 注入 header 泛化——无 screen 工具限定（computer-use 未注册，小脑通用被管会话）
-8. 错误码 `ERR_OPENHANDS_TOOLS_*` 前缀（UNKNOWN_TOOL / SAVE_GOALKEY / SAVE_CONTENT / SAVE_UNKNOWN_TOOL——brain-save 三命令）
+7. 小脑会话 max_iterations=1（Step 11 壳层一步一停——每次 run 只 1 轮，创建时固定）
+8. 错误码 `ERR_OPENHANDS_TOOLS_*` 前缀（UNKNOWN_TOOL / SAVE_GOALKEY / SAVE_CONTENT / SAVE_UNKNOWN_TOOL——brain-save 三命令；CU_ACT / CU_TRACE——cu_act/cu_trace 参数/状态非法）
 9. tools/call 抛错 → isError + 消息返回（不崩溃，协议边界）
 10. http-mcp 每请求新建 McpServer 实例（connect 只能连一次）；http 长驻 brain-link 必须单例（cu_get_events 长轮询跨请求共享事件缓冲）
 11. 只 import `src/openhands-client/index.ts` 门面（门面不反向 import——ESM 环消除）
@@ -53,4 +55,4 @@
 - README: `src/openhands-tools/README.md`（外部认知——工具描述/API）
 - computer-use 封装: `src/openhands-tools/computer-use-user-interact.ts`（goal 注入模板 + 搭屏 workflow + 归一化解析；spec `project_develop_docs/specs/computer-use/computer-use-user-interact.md` + design `project_develop_docs/designs/computer-use/computer-use-user-interact.md`）
 - 审查专家: `.agents/agents/openhandstools-reviewer.md`（spec 决策表 + 已知坑）
-- 测试: `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts`（followup 测试已随实现移入 `src/openhands-mcp/commands/followup.test.ts`，plan 27；原 steer 2026-08-13 改名）
+- 测试: `src/openhands-tools/brain-inject.test.ts` + `src/openhands-tools/brain-link.test.ts` + `src/openhands-tools/e2e-mcp.test.ts`（followup 测试已随实现移入 `src/openhands-mcp/commands/followup.test.ts`，plan 27；原 steer 已改名并归档 plan 53 Step 16）

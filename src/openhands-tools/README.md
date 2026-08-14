@@ -1,13 +1,13 @@
 # openhands-tools
 
-cu_*/e2e_* 工具面（MCP server 形态）——大脑经 cu_* 控制小脑（brain-link）、主 agent 经 e2e_* 观测大脑闭环（e2e-mcp）。移植自参考源 `openhand_service/tools/`（参考源 = MYPI_REF），06 移植：复制实现 + 适配（硬编码路径 env 注入、SKILL.md 模板内联、brainClient 反模式消除、screen 链路裁剪）。**steer 工具面 2026-08-10 移入 openhands-mcp 内部托管**（plan 27——独立 steer-mcp server 8127 停用移除，见 `src/openhands-mcp/README.md`）。
+cu_*/e2e_* 工具面（MCP server 形态）——大脑经 cu_* 控制小脑（brain-link）、主 agent 经 e2e_* 观测大脑闭环（e2e-mcp）。移植自参考源 `openhand_service/tools/`（参考源 = MYPI_REF），06 移植：复制实现 + 适配（硬编码路径 env 注入、SKILL.md 模板内联、brainClient 反模式消除、screen 链路裁剪）。**steer 工具面 2026-08-10 移入 openhands-mcp 内部托管**（plan 27——独立 steer-mcp server 8127 停用移除，见 `src/openhands-mcp/README.md`）；**plan 53 Step 16：steer_start 归档**（steer.ts 移 archive/2026-08-15-steer-archived/，主 agent → 大脑外部注入改走 e2e_steer——独立通道防洗脑，语义见术语表「大小脑链接」组）。
 
 ## 是什么
 
 openhands-client 的**消费方形态**（与 CLI 命令面互补）：**MCP 工具面**，agent 会话内直接调用。三个工具面：
-- **brain-link**（cu_* 工具，手写 stdio MCP，零 SDK 依赖）：cerebellum 分区 10 个（cu_run 控制小脑 run / cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events 长轮询）——**大脑控制小脑**（http 长驻 :8125，service 托管）
+- **brain-link**（cu_* 工具，手写 MCP server，零 SDK 依赖）：cerebellum 分区 4 个（**cu_act 确定性单动作执行——直接调 screen-tools（Step 15，删文本注入）/ cu_status 当前步骤状态 / cu_get_events 增量 / cu_trace 全量回溯**）——**大脑控制小脑**（http 长驻 :8125，service 托管）；**hook 事件驱动宿主**（plan 53：cu_act 执行结果 → 注入大脑决策请求，替代大脑轮询）
 - **brain-save-mcp**（cu_save_* 3 工具，独立 stdio MCP，plan 40）：cu_save_workflow / cu_save_pitfall / cu_save_audit——**大脑写自己 workspace 文件**（命令内写死路径，wrap-before-exposing；壳为大脑会话 spawn，进程随会话生灭）——**不进 brain-link（职责域分离：brain-link = 控制小脑跨会话，cu_save = 写自己文件本地操作）**
-- **e2e-mcp**（e2e_* 5 工具，官方 SDK MCP）：e2e_spawn（官方 goal 循环启动——computer_use 类 goal 走 computer-use-user-interact 封装层注入）/ e2e_observe（进度快照，无副作用）/ **e2e_events（事件流观测——消费壳事件 API `/api/conversations/{id}/events/search`（与前端观测页 brain-dashboard 同源），决策过程审计，cron 轮询观察主通道，pit82）** / e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
+- **e2e-mcp**（e2e_* 6 工具，官方 SDK MCP）：e2e_spawn（**方案 C 纯注入驱动**——普通会话 + 注入初始指令，弃官方 goal 循环（plan 53 Step 8：注入与 goal loop 互斥实证）；computer_use 类 goal 走 computer-use-user-interact 封装层注入）/ e2e_observe（进度快照，无副作用）/ **e2e_events（事件流观测——消费壳事件 API `/api/conversations/{id}/events/search`（与前端观测页 brain-dashboard 同源），决策过程审计，cron 轮询观察主通道，pit82）** / e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ **e2e_steer（主 agent → 大脑外部注入，plan 53 Step 16——injectBrainMessage(run=false) 纯入队立即返回 `{queued:true}`，不唤醒不打断；独立于 brain_link hook 消息队列，防洗脑）** / e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 
 **定位（2026-08-09 spec 拍板）**：
 - **不注册到工具面**（computer-use 未注册拍板延续）——骨架 + 测试可跑，接入按需
@@ -24,34 +24,30 @@ src/openhands-tools/
 ├── timeout.ts            ← withTimeout 超时包装（零依赖）
 ├── http-mcp.ts           ← MCP streamable-http 传输层（brain-link/e2e-mcp 共享；日志目录 env 注入）
 ├── brain-link.ts      ← cu_* 控制工具（手写 stdio JSON-RPC 2024-11-05；--http --port 8125 入口；大脑控制小脑）
+├── brain-inject.ts    ← 共享注入底层（injectBrainMessage——busy 保护查壳实时 + sendMessage run 参数化；brain-link 注入大脑决策请求 / e2e_steer 外部注入共用，plan 53 Step 16）
 ├── brain-save-mcp.ts  ← cu_save_* 3 工具（独立 stdio MCP，plan 40；大脑写自己 workspace 文件——命令内写死路径，不进 brain-link）
-├── e2e-mcp.ts            ← e2e_* 5 工具（官方 SDK；per-session keyed client；--http --port 8126 入口；e2e_events 事件流观测——壳事件 API 与前端同源，pit82）
+├── e2e-mcp.ts            ← e2e_* 6 工具（官方 SDK；per-session keyed client；--http --port 8126 入口；e2e_events 事件流观测——壳事件 API 与前端同源，pit82）
 ├── computer-use-user-interact.ts ← computer_use 类 goal 用户交互封装层（goal 注入模板 + 搭屏 workflow + 归一化解析，plan 37；e2e_spawn 注入分流引用）
-├── brain-link.test.ts ← 虚拟 stdio PairIO 测试（工具面全暴露/无 cu_review/未知拒绝，4 用例）
+├── brain-link.test.ts ← 虚拟 stdio PairIO 测试（工具面全暴露/hook 检测/事件加工/cu_act/cu_trace/无 cu_review/未知拒绝，19 用例）
+├── brain-inject.test.ts ← injectBrainMessage 测试（IDLE 唤醒/busy→IDLE 延迟注入/持续 busy 放弃/run=false 纯入队/抛错上抛，6 用例，plan 53 Step 16）
 ├── brain-save-mcp.test.ts ← cu_save_* 3 命令测试（写死路径/追加覆盖/未知拒绝，plan 40）
-└── e2e-mcp.test.ts       ← mock client 注入测试（goalStart/errHits 三分支，12 用例）
+└── e2e-mcp.test.ts       ← mock client 注入测试（goalStart/errHits 三分支 + e2e_steer 入队，32 用例）
 ```
 
-> **steer 工具面已移出（plan 27）**：`steer-mcp/` 目录与实现逻辑移入 `src/openhands-mcp/commands/steer.ts`（内部托管——openhands-mcp service 工具面，`POST /api/command {name:"steer_start"|"steer_status"}`），独立 8127 server 停用移除。
+> **steer 已移出并归档（plan 27 内部托管 → plan 53 Step 16 归档）**：旧 steer_start（`src/openhands-mcp/commands/steer.ts`，prompt 注入打断式纠偏）已随 plan 53 Step 16 归档至 `project_develop_docs/archive/2026-08-15-steer-archived/`（openhands-mcp registry 移除 steer_start，命令表 18）。**主 agent → 大脑外部注入改走 `e2e_steer`**（e2e-mcp 工具面，injectBrainMessage run=false 纯入队——不打断不唤醒，独立于 brain_link hook 队列防洗脑）。
 
-## 工具描述（cu_* 10 个——brain-link，大脑↔小脑协作通道）
+## 工具描述（cu_* 4 个——brain-link，大脑↔小脑协作通道）
 
 > brain-link = **大脑（被管会话）↔ 小脑（另一个被管会话）的协作通道**：大脑经 cu_* 驱动小脑执行 workflow、观测小脑进展。工具按 target 路由（cerebellum = 小脑控制分区）。cu_* 无 LLM call——全部是对 OpenHandsClient 的确定性薄封装（读文件 + 调壳 API），LLM 执行在壳内被管会话。
 
-### cerebellum 分区（控制小脑，10 个）
+### cerebellum 分区（小脑确定性执行，4 个——plan 53 Step 15：cu_act 直接调 screen-tools，删文本注入 + 删 7 个生命周期工具）
 
 | 工具 | 用途 | 关键参数 |
 |------|------|---------|
-| `cu_run` | 驱动小脑执行 workflow（**读 workflow 文件内容注入 instruction**，不靠小脑自觉读文件——坑 59） | `workflow`（路径，必填）/ `instruction?` / `workDir?` / `model?` |
-| `cu_abort` | 终止小脑当前执行（目标达成/确证失败后停止） | — |
-| `cu_resume` | 恢复续跑（PAUSED/WAITING/STUCK → RUNNING） | `instruction?` |
-| `cu_pause` | 暂停（RUNNING → PAUSED，等当前工具调用完成） | — |
-| `cu_interrupt` | 打断当前步骤（等当前工具调用完成） | — |
-| `cu_confirm` | 批准小脑的审批请求（WAITING → RUNNING） | `instruction?` |
-| `cu_finish` | 完成收尾（通知壳小脑任务结束） | `reason?` |
-| `cu_cleanup` | 清理小脑会话（释放资源） | — |
-| `cu_status` | 查询小脑会话状态快照（8 态机） | — |
-| `cu_get_events` | 长轮询小脑事件（after 游标，阻塞 ≤30s 有事件即返——**大脑判停滞的唯一通道**） | `after?` |
+| `cu_act` | **确定性单动作执行**（plan 53 Step 15）：brain-link **直接调 screen-tools（8123）** 执行原子动作（程序调用，不经小脑 LLM 文本注入——工具必然执行，无"未执行即停"）；**结构化 {tool, args}**（Step 9：大脑指定工具+参数）；执行结果（成功/失败/超时）直接注入大脑决策请求（hook 信号源 = 直接调用结果，非 WS 事件检测）；**tool 参数描述内联引擎完整 schema（plan 55）**——13 个 screen_* 工具语义（参数/坐标基准/坑提示）经 screen-tools tools/list 运行时拉取（惰性缓存，失败降级纯枚举名），大脑 tools/list 直接可见，决策不猜参数 | `tool`（描述内联全量语义）/ `args?` |
+| `cu_status` | 上次执行结果 + step + stalled（当前步骤状态，无 8 态机——小脑无会话 run） | — |
+| `cu_get_events` | 小脑事件增量（after 游标——保留，历史事件回溯） | `after?` |
+| `cu_trace` | **全量回溯**：小脑会话全量事件历史（壳 events/search 封装，next_page_id 分页翻页；依赖镜像 session_id，无会话报错） | `after?` / `limit?` / `type?` |
 
 ### brain-save-mcp（复盘沉淀写点，3 个——大脑文件写能力命令化，plan 40，独立 stdio MCP）
 
@@ -67,21 +63,22 @@ src/openhands-tools/
 
 > **cu_review 已封装为 review skill（plan 40 收尾完成）**：旧 cu_review（path + goal_memory 白名单）**已从 brain-link 工具面移除**——复盘能力提升为**方法论 skill**（`.agents/skills/review/SKILL.md`：复盘流程 → 读上下文 → 写 workflow 修订 + 坑记录 + 审计，三写点路径规范），大脑/主 agent/子 agent 复盘时加载。分层：**skill 是知识（LLM 决定用不用），cu_save_* 是执行（固定命令）**——skill 教"复盘要写什么"，cu_save_* 执行"写到哪里"。**移除后大脑文件写唯一通道 = cu_save_* 三命令**（无通用 path 写入口，"大脑只能写三个固定文件"论断成立）。
 
-## 工具描述（e2e_* 4 个——e2e-mcp，主 agent 观测闭环）
+## 工具描述（e2e_* 6 个——e2e-mcp，主 agent 观测闭环）
 
 > e2e-mcp = **主 agent 观测大脑闭环的工具面**：建大脑会话给 goal → 观测进度 → 用户叫停介入 → 收结论。主 agent 只挂本 MCP（看不到 cu_*/screen_*，约束工具面），裁判职责在官方 goal 循环 + errHits 确定性程序。
 
 | 工具 | 用途 | 关键参数 |
 |------|------|---------|
-| `e2e_spawn` | 建大脑会话给 goal（官方 goal 循环启动，注入完整闭环指令——**computer_use 类 goal 走 computer-use-user-interact 封装层注入**：搭屏前置 + computer_use 执行纪律 + 闭环协议引用；非 computer_use 回退通用模板） | `goal` / `acceptance`（验收标准，如"errHits 非空"）/ `workDir?` |
+| `e2e_spawn` | 建大脑会话给 goal（**方案 C 纯注入驱动**——普通会话 + 注入闭环指令，弃官方 goal 循环（plan 53 Step 8）；**computer_use 类 goal 走 computer-use-user-interact 封装层注入**：搭屏前置 + computer_use 执行纪律 + 闭环协议引用；非 computer_use 回退通用模板） | `goal` / `acceptance`（验收标准，如"errHits 非空"）/ `workDir?` |
 | `e2e_observe` | 大脑闭环进度快照（只观测，无副作用——不判停滞不介入） | `goalId?`（默认最近大脑会话） |
 | `e2e_events` | 大脑闭环事件流（决策过程审计——消费壳事件 API `/api/conversations/{id}/events/search`，与前端观测页同源；cron 轮询观察主通道 pit82，不原生读文件/curl） | `goalId?` / `after?` / `limit?`（默认 50） |
-| `e2e_intervene` | 仅用户叫停时终止大脑闭环；**stop_goal = 命令链**（① 官方 goal stop → ② 注入「停止收尾」指令（大脑先停小脑 cu_abort/cu_cleanup → 复盘 → finish）→ ③ 状态核对大脑+小脑全 paused/finished 才返回 ok）——返回 `StopGoalCascadeResult{action, brain, cerebellum, ok}`（不再 `{action, result}`）；abort = 弃会话 / finish = 收尾 | `action`（stop_goal/abort/finish）/ `reason?` |
+| `e2e_intervene` | 仅用户叫停时终止大脑闭环；**stop_goal = 命令链**（① 官方 goal stop → ② 注入「停止收尾」指令（Step 15 后收尾 = 复盘 cu_save_* + finish，无停小脑——小脑无会话 run）→ ③ 状态核对大脑 paused/finished 才返回 ok）——返回 `StopGoalCascadeResult{action, brain, cerebellum, ok}`；abort = 弃会话 / finish = 收尾 | `action`（stop_goal/abort/finish）/ `reason?` |
+| `e2e_steer` | **主 agent → 大脑外部注入（plan 53 Step 16）**：injectBrainMessage(run=false) 纯入队——立即返回 `{ queued: true }`，不唤醒不打断（大脑 busy 也不打断，pit90）；消息进大脑上下文队列，大脑下一轮消费生效。**与 brain_link hook 消息队列隔离**（brain_link = 大脑↔小脑控制链接；e2e_steer = 主 agent 外部输入，防洗脑——语义见术语表「大小脑链接」组） | `content`（必填）/ `goalId?` |
 | `e2e_result` | 收结论（官方 final_response + errHits 确定性验收 + 复盘确认） | `goalId?` |
 
 ## 核心 API
 
-- `startBrainLinkServer({input?, output?, toolTimeoutMs?})` —— 手写 stdio MCP server（虚拟流注入测试；cu_* 10 工具，无 cu_review——复盘走 review skill + cu_save_*）
+- `startBrainLinkServer({input?, output?, toolTimeoutMs?})` —— 手写 stdio MCP server（虚拟流注入测试；cu_* 4 工具，无 cu_review——复盘走 review skill + cu_save_*）
 - `setClientFactory(factory)` + `handleCall(name, args)` —— e2e-mcp 工具分发（factory 注入测试 mock；注入时清 per-session Map）
 - `startHttpMcpServer({port, name, tools, callTool})` —— streamable-http 长驻 server（每请求新建 McpServer，防连接复用）
 - `withTimeout(p, ms, label)` —— 超时包装（TimeoutError）
@@ -101,7 +98,7 @@ domain: `openhands-tools`（工具面——brain-link + brain-save + e2e-mcp，o
 ├─ exposes（接口/端点，按 scope）
 │   ├─ App（进程）: brain-save MCP（stdio）  — cu_save_* 3 工具（写自己文件，随大脑会话生灭）
 │   ├─ App（进程）: brain-link MCP（:8125）  — cu_* 控制工具（service 托管长驻）
-│   ├─ App（进程）: e2e-mcp MCP（:8126）    — e2e_* 5 工具（观测闭环）
+│   ├─ App（进程）: e2e-mcp MCP（:8126）    — e2e_* 6 工具（观测闭环 + 外部注入）
 │   └─ 端点白名单 = 工具面注册表（见下节——只注册映射工具，未知 → isError）
 └─ depends（我依赖谁——calling style）
     ├─ openhands-client  @App   direct  — 门面（OpenHandsClient 工厂 + 壳 API 封装）
@@ -115,6 +112,8 @@ domain: `openhands-tools`（工具面——brain-link + brain-save + e2e-mcp，o
 ```text
 大脑（kimi acp 会话）
   ├─ cu_* 控制 → brain-link（:8125）→ openhands-client → 壳 agent-server（:8000）→ 小脑会话
+  │     └─ hook 事件驱动（plan 53）：brain-link 检测小脑完成（screen_* completed）→ interrupt 打断（单步）→
+  │        读 brain-session.json（e2e-mcp spawn 写）拿大脑会话 id → sessionPrompt 注入决策请求（run=true 唤醒大脑）
   ├─ cu_save_* 写 → brain-save（stdio，随会话 spawn）→ .mypi/goal_memory/{goalKey}/（命令内固定路径）
   └─ 无 Bash（approval-gate 全拒——大脑不能直接脚本操作文件，只能经 cu_save_* 写复盘三写点）
 
@@ -132,8 +131,8 @@ domain: `openhands-tools`（工具面——brain-link + brain-save + e2e-mcp，o
 | 工具面 | 白名单（映射工具） | 形态 | 大脑/小脑可见性 |
 |--------|-------------------|------|----------------|
 | brain-save（大脑工具面） | cu_save_workflow/cu_save_pitfall/cu_save_audit | stdio（随会话 spawn，plan 40） | 大脑会话挂载（OH_BRAIN_MCP_CONFIG 加 stdio 条目） |
-| brain-link（大脑工具面） | cu_run/cu_abort/cu_resume/cu_pause/cu_interrupt/cu_confirm/cu_finish/cu_cleanup/cu_status/cu_get_events | http :8125（service 托管） | 大脑会话挂载（OH_BRAIN_MCP_CONFIG） |
-| e2e-mcp（主 agent 工具面） | e2e_spawn/e2e_observe/e2e_events/e2e_intervene/e2e_result | http :8126（service 托管） | 主 agent 挂载（.kimi-code/mcp.json） |
+| brain-link（大脑工具面） | cu_act/cu_status/cu_get_events/cu_trace（plan 53 Step 15：删 cu_abort/cu_resume/cu_pause/cu_interrupt/cu_confirm/cu_finish/cu_cleanup——小脑确定性执行无会话 run，生命周期控制失去对象） | http :8125（service 托管） | 大脑会话挂载（OH_BRAIN_MCP_CONFIG） |
+| e2e-mcp（主 agent 工具面） | e2e_spawn/e2e_observe/e2e_events/e2e_intervene/e2e_steer/e2e_result | http :8126（service 托管） | 主 agent 挂载（.kimi-code/mcp.json） |
 | screen-tools（小脑工具面） | screen_* 14 个 | http :8123（service 托管） | 小脑会话挂载（OH_CEREBELLUM_MCP_CONFIG，禁 bash） |
 
 ## Scope 归属（06 移植）

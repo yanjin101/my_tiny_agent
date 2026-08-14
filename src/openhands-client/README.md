@@ -27,7 +27,7 @@ src/openhands-client/
 ├── approval-gate.ts       ← ✅ 已接线（plan 35 约束 3 Bash 门控 + **plan 38 沙箱门控已废弃（2026-08-13）**：approvalGatePatchCode 三态门控 monkey-patch——布局保护/Bash 无条件 reject（大脑文件读写用 cu_save_* 工具面，plan 40）+ 白名单 approve；service-manager agent-server def 生成 wrapper + patch 注入落地，注入零落地问题已解决）
 ├── shell-guardrail.ts    ← ⚠️ 已归档 2026-08-09（ACP 形态不消费壳确认链，无消费方）——代码移 project_develop_docs/archive/shell-guardrail-2026-08-09/，见"壳侧约束下发"节
 ├── transport.ts          ← ITransport + InMemoryTransport（骨架，测试用）
-├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注）
+├── transport-openhands.ts ← OpenHandsTransport（真实壳：REST + WS 事件流，errorSource 标注；**WS 连接常驻 + 异常断自动重连（Step 14：onclose 非主动断 → 1s 指数退避 ≤30s 重连 + 重发 auth）；`sessionGet`（GET /api/conversations/{id} 壳实时状态——状态判断权威源）**）
 ├── commands.ts           ← OpenHandsClient（命令 + 事件透传 + escalate/notifyStuck 状态转换命令）
 ├── run-subagent.ts       ← 通用 subagent 调用骨架（runSubagent：会话 spawn/resume + 任务书 + 轮询 + 输出；judge 验证 / serve steer 监督端点复用，plan 22）
 ├── tool-state-tracker.ts ← ToolStateTracker（消费方判定层）+ ToolStateStore（工具状态文件，Agent 级）
@@ -39,7 +39,7 @@ src/openhands-client/
 
 - `createOpenHandsClient({dir, workflowRef?, transport?})` —— 门面（dir 注入，call 级状态）。**审批现状（审查）**：`ToolStateTrackerOptions.allowPrefixes` 审批入口**无消费方**（ToolStateTracker 未实例化）——壳侧审批实际走 agent-server approval-gate 门控（**已接线，约束 3/plan 35**：Bash 无条件 reject + 白名单 approve；plan 38 沙箱门控废弃）+ openhands-mcp `confirm` 人工确认命令面
 - `OpenHandsClient` —— `run/resume/pause/interrupt/confirm/abort/finish/fork/navigate/cleanup/status` + `goalStart/Stop/Resume/list/result` + `escalate/notifyStuck`（消费方判定后驱动状态转换）+ `onEngine/onSignal`
-- `OpenHandsClient.sessionOps` —— 会话直通（`newSession/sendMessage/events/finalResponse/status`，不经状态机、操作任意会话；judge 工具面等消费方业务用，plan 20）
+- `OpenHandsClient.sessionOps` —— 会话直通（`newSession/sendMessage/events/finalResponse/status`，不经状态机、操作任意会话；judge 工具面等消费方业务用，plan 20）；**`sendMessage(sid, content, { run? })`**——`run=true`（默认）注入即唤醒 agent loop / `run=false` 纯入队（不触发 run、不进打断路径，plan 53 Step 16 brain-inject 共享底层用）
 - `runSubagent(sessionOps, {sessionId?, task, timeoutMs?, cwd?})` —— **通用 subagent 调用骨架**（plan 22 subagent-bridge）：无 sessionId → newSession（spawn）/ 有 → 复用（resume）→ sendMessage 注入任务书 → 轮询 status 到 finished（有界超时；终态非 finished 提前抛 `ERR_SUBAGENT_BRIDGE_SESSION_ERROR`；白名单内探测 finalResponse 非空且 ≠ prevOutput 即视为完成——🟡-2 防陈旧：复用路径 sendMessage 前记录 prevOutput，探测相等继续轮询，宁等不返回上次结论）→ finalResponse 读输出 → `{output, sessionId}`。**判定语义（verdict/提醒）留在各消费方**——judge 命令 = 验证配置（**验证裁决**：错误映射回 ERR_JUDGE_*）；serve steer 监督端点 = 监督配置（**监督纠偏**——plan 25 从 judge 命名解耦：judge = 验证裁决 / steer = 监督纠偏，runSubagent 骨架通用，两角色共用）。错误码 `ERR_SUBAGENT_BRIDGE_*`（SPAWN/SEND/TIMEOUT/SESSION_ERROR/TRANSPORT——TRANSPORT 为轮询中途 status()/finalResponse() 传输错误统一归类，2026-08-10 对抗式审查 💭-9 处置）
 - `ToolStateTracker(client, {toolsDir, allowPrefixes?, stuckThreshold?, transport?}, hooks)` —— ⚠️ 未接线（审查：实现+测试完整，**无生产实例化**——消费方判定层（no_progress→STUCK / escalate / 审批）待接线；goal 监督原语候选）
 - `ToolStateStore` —— 工具状态文件（`{root}/.mypi/tools/<tool>/state.json + pitfalls.md + audits/`，Agent 级）
@@ -265,8 +265,8 @@ openhands（本项目）                          kimi acp-server（被管 agent
 - **`session/set_config_option({configId:'mode'})` 等价**（server.ts:458-462 同一 setMode 分发）——ACP 客户端两种方式都可触发
 
 **待接线消费方**（让 Bash 门控在生产生效）：
-- `e2e-mcp.ts` `e2e_spawn`（建大脑会话）→ `sessionNew({agent: {sessionMode: "default"}})`
-- `brain-link` `cu_run`（建小脑会话）→ 同上
+- `e2e-mcp.ts` `e2e_spawn`（建大脑会话）→ `sessionNew({agent: {sessionMode: "default"}})`——**已接线（plan 53 Step 15：e2e-mcp.ts:324 `sessionMode: "default"`）**
+- ~~`brain-link` `cu_run`（建小脑会话）~~ ——**已删（plan 53 Step 15：小脑确定性执行，cu_run 随 7 个生命周期工具移除，无小脑会话创建路径）**
 - openhands-mcp goal/lifecycle 已有 `--mode` flag 透传——默认值补 `"default"` 或由调用方传
 
 ## 壳侧约束下发（shell-guardrail，self-discipline 延续）

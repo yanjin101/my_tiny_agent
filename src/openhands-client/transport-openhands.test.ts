@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { OpenHandsClient } from "./commands.ts";
-import { OpenHandsTransport } from "./transport-openhands.ts";
+import { OpenHandsTransport, WS_RECONNECT, wsReconnectDelayMs } from "./transport-openhands.ts";
 import { Status } from "./types.ts";
 
 /** mock fetch 响应（对齐 Response 接口的最小实现） */
@@ -88,8 +88,18 @@ export async function run() {
 
   console.log("\n📦 openhands-client/transport-openhands");
 
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** 轮询等待条件成立（重连是 setTimeout 异步——断言需等待） */
+  async function waitFor(pred: () => boolean, timeoutMs = 2000): Promise<void> {
+    const t0 = Date.now();
+    while (!pred()) {
+      if (Date.now() - t0 > timeoutMs) throw new Error("waitFor 超时（条件未成立）");
+      await sleep(10);
+    }
+  }
+
   /** 构造带 mock fetch 的 transport（每测试独立 WS 实例数组，防并行测试污染） */
-  const makeTransport = (routes: Record<string, unknown>) => {
+  const makeTransport = (routes: Record<string, unknown>, options: { apiKey?: string } = {}) => {
     const wsInstances: MockWebSocket[] = [];
     class LocalMockWebSocket extends MockWebSocket {
       constructor(url: string) {
@@ -112,6 +122,7 @@ export async function run() {
       baseUrl: "http://127.0.0.1:8000",
       workspacePath: "D:/work",
       acpCommand: ["kimi", "acp"],
+      ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
       fetchImpl: fetchImpl as unknown as typeof fetch,
       WebSocketImpl: LocalMockWebSocket as unknown as typeof WebSocket,
     });
@@ -139,6 +150,17 @@ export async function run() {
       "workspace 是 LocalWorkspace 判别联合（kind + working_dir）",
     );
     assert.deepEqual(body.confirmation_policy, { kind: "NeverConfirm" }, "粗粒度授权 → NeverConfirm");
+    assert.ok(!("max_iterations" in body), "不传 maxIterations → 请求体无 max_iterations（默认壳 500）");
+  });
+
+  test("sessionNew 透传 maxIterations → 请求体顶层 max_iterations（小脑 max_iterations=1 一步一停，Step 11）", async () => {
+    const { transport } = makeTransport({ "/api/conversations": { id: "conv-1" } });
+    const session = await transport.sessionNew({ maxIterations: 1 });
+    assert.equal(session.sessionId, "conv-1");
+    const call = transport.calls.find((c) => c.method === "POST" && c.path === "/api/conversations");
+    assert.ok(call, "有 POST /api/conversations 调用");
+    const body = call!.body as Record<string, unknown>;
+    assert.equal(body.max_iterations, 1, "max_iterations 是顶层字段（StartConversationRequest 顶层，非 agent_settings 内）");
   });
 
   test("sessionNew 透传 mcpConfig 到 agent_settings（brain-link 挂载，D8）", async () => {
@@ -264,6 +286,49 @@ export async function run() {
     );
   });
 
+  test("WS：复用场景事件流连接（同会话不重连，换会话重连）", async () => {
+    // plan 53 复测根因回归：会话复用（state 有 session_id → 走 sessionPrompt 不调 sessionNew）
+    // 时 WS 事件流必须已连接——消费方（brain-link hook 检测）靠它收小脑 screen_* 完成事件。
+    const { transport, wsInstances } = makeTransport({
+      "/events": { success: true }, // 顺序在前：sessionPrompt → POST /{id}/events
+      "/api/conversations": { id: "conv-1" }, // sessionNew
+    });
+    await transport.sessionNew({});
+    assert.equal(wsInstances.length, 1, "sessionNew 建立 1 个 WS（conv-1）");
+    // 同会话复用 → 不重连
+    await transport.sessionPrompt({ sessionId: "conv-1", content: "continue" });
+    assert.equal(wsInstances.length, 1, "复用同会话不重连（幂等）");
+    // 换会话复用 → 重连到新会话事件流
+    await transport.sessionPrompt({ sessionId: "conv-2", content: "continue" });
+    assert.equal(wsInstances.length, 2, "换会话建立第 2 个 WS");
+    assert.ok(
+      wsInstances[1]!.url.includes("/sockets/events/conv-2"),
+      "新 WS 路径含 conv-2",
+    );
+  });
+
+  test("WS：复用会话后能收到事件（事件流真实连通）", async () => {
+    const { transport, wsInstances } = makeTransport({
+      "/events": { success: true },
+      "/api/conversations": { id: "conv-1" },
+    });
+    await transport.sessionNew({});
+    await transport.sessionPrompt({ sessionId: "conv-1", content: "continue" });
+    const received: unknown[] = [];
+    transport.onEvent((e) => received.push(e));
+    wsInstances[0]!.emit({
+      type: "ACPToolCallEvent",
+      tool_call_id: "tc-1",
+      title: "screen_perceive",
+      status: "success",
+    });
+    assert.equal(received.length, 1, "复用会话后收到工具完成事件");
+    const ev = received[0] as { kind: string; tool_call_id: string; tool_name: string };
+    assert.equal(ev.kind, "tool_call_terminal");
+    assert.equal(ev.tool_call_id, "tc-1");
+    assert.equal(ev.tool_name, "screen_perceive", "工具名从 title 解析");
+  });
+
   test("WS：ACPToolCallEvent → tool_call_terminal（终态，工具名在 title）", async () => {
     const { transport, wsInstances } = makeTransport({ "/api/conversations": { id: "conv-1" } });
     await transport.sessionNew({});
@@ -377,6 +442,109 @@ export async function run() {
     assert.equal(ev.kind, "observation", "kind=observation");
     assert.equal(ev.tool_name, "finish", "tool_name=finish");
     assert.ok(ev.text.includes("errHits"), `文本含结论 JSON（实际 ${ev.text.slice(0, 60)}）`);
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2.5 WS 断线自动重连（pit89 根治：连接常驻 + 异常断自动重拨）+ sessionGet（壳实时状态权威源）
+  // ---------------------------------------------------------------------------
+
+  test("WS：异常断 → 自动重连（退避后新建连接 + auth 重发 + 事件恢复）", async () => {
+    // pit89 坑 A：onclose 只清引用 → 事件流永久沉默 → 本地镜像滞后 → 状态判断失真；异常断必须自动重拨（电话类比）
+    const oldBase = WS_RECONNECT.baseDelayMs;
+    const oldMax = WS_RECONNECT.maxDelayMs;
+    WS_RECONNECT.baseDelayMs = 20; // 测试注入短延迟（防真实 1s 起步退避拖慢用例）
+    WS_RECONNECT.maxDelayMs = 200;
+    try {
+      const { transport, wsInstances } = makeTransport({ "/api/conversations": { id: "conv-1" } }, { apiKey: "k-1" });
+      await transport.sessionNew({}); // 建会话 → WS 拨通
+      const received: unknown[] = [];
+      transport.onEvent((e) => received.push(e));
+      const ws0 = wsInstances[0]!;
+      ws0.open(); // onopen → auth 重发（首连）
+      assert.ok(ws0.sent.some((s) => s.includes("auth")), "首连 onopen 发 auth");
+      assert.equal(wsInstances.length, 1, "初始 1 个 WS 连接");
+      // 异常断（非主动关）→ onclose → scheduleReconnect（退避后延迟重连）
+      ws0.onclose?.();
+      await waitFor(() => wsInstances.length >= 2, 1000); // 退避后新建连接
+      const ws1 = wsInstances[1]!;
+      assert.ok(ws1.url.includes("/sockets/events/conv-1"), "重连到同一会话事件流");
+      ws1.open();
+      assert.ok(ws1.sent.some((s) => s.includes("auth")), "重连 onopen 重发 auth");
+      // 事件恢复：新连接推送事件 → 消费方收到
+      ws1.emit({ type: "ACPToolCallEvent", tool_call_id: "tc-2", title: "screen_perceive", status: "success" });
+      await waitFor(() => received.length === 1);
+      assert.equal((received[0] as { kind: string }).kind, "tool_call_terminal", "重连后事件流恢复");
+    } finally {
+      WS_RECONNECT.baseDelayMs = oldBase;
+      WS_RECONNECT.maxDelayMs = oldMax;
+    }
+  });
+
+  test("WS：重连后再断 → 仍自动重连（attempts 递增，不因首次重连成功而停）", async () => {
+    const oldBase = WS_RECONNECT.baseDelayMs;
+    const oldMax = WS_RECONNECT.maxDelayMs;
+    WS_RECONNECT.baseDelayMs = 20;
+    WS_RECONNECT.maxDelayMs = 200;
+    try {
+      const { transport, wsInstances } = makeTransport({ "/api/conversations": { id: "conv-1" } });
+      await transport.sessionNew({});
+      wsInstances[0]!.onclose?.(); // 异常断 1
+      await waitFor(() => wsInstances.length >= 2);
+      wsInstances[1]!.onclose?.(); // 重连后又断（attempts 递增 → 下次退避翻倍）
+      await waitFor(() => wsInstances.length >= 3);
+      assert.ok(wsInstances[2]!.url.includes("/sockets/events/conv-1"), "再次自动重连同一会话");
+      assert.equal(wsInstances.length, 3, "断 2 次 → 重连 2 次（自愈持续）");
+    } finally {
+      WS_RECONNECT.baseDelayMs = oldBase;
+      WS_RECONNECT.maxDelayMs = oldMax;
+    }
+  });
+
+  test("WS：主动 close（换会话 / transport.close）→ 不触发重连（closingWs 防误重连）", async () => {
+    const { transport, wsInstances } = makeTransport({ "/events": { ok: true }, "/api/conversations": { id: "conv-1" } });
+    await transport.sessionNew({});
+    assert.equal(wsInstances.length, 1);
+    // 换会话（sessionPrompt 新会话）→ connectEventsWs 主动关旧 WS → 旧会话不重连
+    await transport.sessionPrompt({ sessionId: "conv-2", content: "x" });
+    assert.equal(wsInstances.length, 2, "主动换会话建新 WS（旧 WS 被主动 close）");
+    assert.ok(wsInstances[1]!.url.includes("/sockets/events/conv-2"), "新 WS 归属 conv-2");
+    await sleep(80); // 给重连定时器留时间（应无触发——closingWs 主动关）
+    assert.equal(wsInstances.length, 2, "主动关不触发重连（closingWs=true）");
+    // transport.close() → 主动关 → 无重连
+    await transport.close();
+    await sleep(80);
+    assert.equal(wsInstances.length, 2, "close() 主动关不重连");
+  });
+
+  test("WS：重连退避上限（多次断 → 延迟 ≤30s——纯函数断言退避序列与封顶）", () => {
+    const oldBase = WS_RECONNECT.baseDelayMs;
+    const oldMax = WS_RECONNECT.maxDelayMs;
+    WS_RECONNECT.baseDelayMs = 1000;
+    WS_RECONNECT.maxDelayMs = 30000;
+    try {
+      assert.equal(wsReconnectDelayMs(0), 1000, "首次 1s");
+      assert.equal(wsReconnectDelayMs(1), 2000, "第 2 次 2s");
+      assert.equal(wsReconnectDelayMs(2), 4000);
+      assert.equal(wsReconnectDelayMs(4), 16000);
+      assert.equal(wsReconnectDelayMs(5), 30000, "2^5=32s 封顶 30s");
+      assert.equal(wsReconnectDelayMs(10), 30000, "持续封顶 30s（不无限拉长）");
+    } finally {
+      WS_RECONNECT.baseDelayMs = oldBase;
+      WS_RECONNECT.maxDelayMs = oldMax;
+    }
+  });
+
+  test("sessionGet → GET /api/conversations/{id}（壳实时状态投影——状态判断权威源）", async () => {
+    const { transport } = makeTransport({
+      "/api/conversations/conv-1": { execution_status: "finished", session_id: "conv-1", title: "小脑会话" },
+    });
+    const st = await transport.sessionGet({ sessionId: "conv-1" });
+    assert.ok(
+      transport.calls.some((c) => c.method === "GET" && c.path === "/api/conversations/conv-1"),
+      "走 GET /api/conversations/{id} 端点",
+    );
+    assert.equal(st.execution_status, "finished", "壳权威 execution_status 投影");
+    assert.equal(st.session_id, "conv-1", "session_id 投影");
   });
 
   // ---------------------------------------------------------------------------

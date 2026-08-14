@@ -9,7 +9,7 @@
 //   acp 子进程）调工具 → kimi 权限门（manual → fallback-ask）→ ACP
 //   request_permission → **壳 _OpenHandsACPBridge.request_permission 回调（决策端，
 //   当前 auto-approve）**。本模块定义门控判定（约束 3 Bash 门控，plan 35 → plan 38 沙箱
-//   门控已废弃（2026-08-13，审批时点拿不到命令不可行）→ Bash 全拒 + cu_save_* 工具面）：
+//   门控已废弃（审批时点拿不到命令不可行）→ Bash 全拒 + cu_save_* 工具面）：
 //     - 观测面板保护命中（LAYOUT_GUARD_PATTERNS）→ reject（拒绝执行）
 //     - Bash 工具 → 无条件 reject（大脑文件读写用 cu_save_* 工具面，plan 40）
 //     - 白名单工具（screen_* MCP 等）→ approve（程序化秒批，不卡审批）
@@ -18,7 +18,7 @@
 //   源码、不注入运行时——注入由 service-manager 的 agent-server def 包装落地
 //   （生成 wrapper + patch 文件，plan 35）。参考源 = MYPI_REF
 //   （壳 _OpenHandsACPBridge.request_permission，acp_agent.py）。
-// 曾用名：acp-hook（2026-08-12 改名，术语表登记）。
+// 曾用名：acp-hook（已改名，术语表登记）。
 // 依赖方向：零业务模块依赖（纯函数 + 字符串生成）；无盘符硬编码。
 // =============================================================================
 
@@ -263,7 +263,7 @@ export function guardrailDecision(
 }
 
 /**
- * 门控决策（三态，约束 3 Bash 门控——plan 35 → plan 38 沙箱门控已废弃（2026-08-13，
+ * 门控决策（三态，约束 3 Bash 门控——plan 35 → plan 38 沙箱门控已废弃（
  * 审批时点 tool_call 无命令内容不可行）→ Bash 全拒）。判定顺序（优先级从高到低）：
  *   1. 观测面板保护命中（guardrailDecision）→ reject（观测面板干扰观测，最严格）
  *   2. Bash 工具名匹配 → 无条件 reject（大脑文件读写用 cu_save_* 工具面，plan 40）
@@ -281,7 +281,7 @@ export function decideApprovalGate(
   // 1 布局保护（默认 LAYOUT_GUARD_PATTERNS）
   const reason = guardrailDecision(toolCall, opts.layoutPatterns);
   if (reason !== null) return { action: "reject", reason };
-  // 2 Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控已废弃——2026-08-13 用户拍板：
+  // 2 Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控已废弃——用户拍板：
   //   ACP 审批时点 tool_call 无命令内容（title='Bash'、raw_input 空），沙箱路径判定拿不到命令
   //   不可行；大脑文件读写改由 plan 40 cu_save_* 工具面承接，bash 保持全拒）
   const name = (toolCall.tool ?? "").trim().toLowerCase();
@@ -376,7 +376,7 @@ _PATCH_MARKER = "_approval_gate_patched"
 
 def _tool_name(tool_call):
     """提取 tool 名（dict / 对象双形态；小写归一）。
-    ACP ToolCallUpdate 无 name/tool 字段——工具名在 title（2026-08-13 修正：kimi Bash 工具
+    ACP ToolCallUpdate 无 name/tool 字段——工具名在 title（修正：kimi Bash 工具
     title 是 "Running: echo ..."——首词是命令本身 echo/ls 非 bash；MCP 工具 title 是
     "mcp__screen_tools__screen_act"——提取末节 tool 名）或 raw_input（command）；
     壳回调收到的是 ACP SDK ToolCallUpdate 对象。"""
@@ -406,12 +406,12 @@ def _tool_name(tool_call):
 
 
 def _tool_name_from_title(title):
-    """title 形态（2026-08-13 集成验证实测修正——plan 38 验收 7 暴露）：
+    """title 形态（集成验证实测修正——plan 38 验收 7 暴露）：
     - kimi Bash 工具 title 是 "Running: echo ..."——**前缀是 Running:，首词是命令本身
       （echo/ls/cat），不是 bash**（此前假设 "Running: bash -c ..." 首词 bash 是错的，
       导致 Bash 分支从未命中 → pass → 壳原生 ask → 无人应答 cancelled）
     - MCP 工具 title 是 "mcp__server__tool"（如 mcp__screen_tools__screen_act）——**提取末节
-      tool 名**（白名单前缀 screen_ 匹配 tool 节，mcp__ 前缀本身匹配不上——2026-08-13 实测暴露，
+      tool 名**（白名单前缀 screen_ 匹配 tool 节，mcp__ 前缀本身匹配不上——实测暴露，
       此前白名单 approve 从未对 MCP 工具生效过，pass → 壳原生 auto-approve 掩盖）
     - 其他工具 title 是 "Reading ..."/"Writing ..."/"Searching ..."（工具名 + 动作）
     → "running:" 前缀 → 返回 "bash"；"mcp__" 前缀 → 取末节（tool 名）；其余前缀取首词。"""
@@ -584,7 +584,7 @@ def _decide(tool_call):
     if reason is not None:
         return ("reject", reason)
     name = _tool_name(tool_call)
-    # 2 Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控已废弃——2026-08-13 用户拍板：
+    # 2 Bash → 无条件 reject（plan 35 原状；plan 38 沙箱门控已废弃——用户拍板：
     #   ACP 审批时点 tool_call 无命令内容（title='Bash'、raw_input 空），沙箱路径判定拿不到命令
     #   不可行；大脑文件读写改由 plan 40 cu_save_* 工具面承接，bash 保持全拒）
     if name in _BASH_TOOL_NAMES:
@@ -612,7 +612,7 @@ def _reject_response(reason):
 def _approve_response(options=None):
     """构造 approve 响应（RequestPermissionResponse + outcome=AllowedOutcome(selected, option_id)）——
     白名单工具程序化秒批。
-    2026-08-13 plan 38 验收 7 实测修正：acp.schema **没有 SelectedOutcome**（ImportError → dict 兜底
+    plan 38 验收 7 实测修正：acp.schema **没有 SelectedOutcome**（ImportError → dict 兜底
     {"outcome":{"outcome":"selected"}} 缺 AllowedOutcome 必需字段 option_id → ValidationError → 审批
     响应无效 → 客户端视作 cancelled——approve 从未成功过）。SDK 原生用 AllowedOutcome(outcome="selected",
     option_id=option_id)（acp_agent.py:1426 取证）。option_id 取请求 options 首个选项（SDK 同款
@@ -628,7 +628,7 @@ def _approve_response(options=None):
 def _apply_approval_gate():
     """monkey-patch _OpenHandsACPBridge.request_permission（幂等；失败记日志不阻断启动）。
     注意：request_permission 在 _OpenHandsACPBridge（acp_agent.py:1041），**不在 ACPAgent**（:1500）
-    ——2026-08-12 plan 35 集成验证实证（patch ACPAgent 抛 AttributeError → fail-open 门控失效）。"""
+    ——plan 35 集成验证实证（patch ACPAgent 抛 AttributeError → fail-open 门控失效）。"""
     try:
         from openhands.sdk.agent.acp_agent import _OpenHandsACPBridge
     except Exception as exc:
@@ -677,14 +677,14 @@ _LOG.info("approval_gate: disabled（enabled=false），未注入 guardrail—�
  *   exec 本字符串后 runpy 起 openhands.agent_server。对齐壳 ACPAgent.request_permission
  *   （acp_agent.py）签名（self/options/session_id/tool_call/**kwargs）与响应
  *   （RequestPermissionResponse + outcome：reject → DeniedOutcome(cancelled)；
- *   approve → AllowedOutcome(selected, option_id)（2026-08-13 修正：acp.schema 无
+ *   approve → AllowedOutcome(selected, option_id)（修正：acp.schema 无
  *   SelectedOutcome，且 AllowedOutcome 必需 option_id——缺则 pydantic ValidationError）；
  *   否则调原方法放行）。
  * - opts.enabled === false → no-op（不注入，恢复 auto-approve）
  * - opts.layoutPatterns 注入自定义布局模式（默认 LAYOUT_GUARD_PATTERNS）
  * - opts.bashToolNames 注入 Bash 工具名（默认 ["bash"]）；opts.allowPrefixes 注入
  *   白名单前缀（默认 ["screen_"]）
- * - **沙箱门控（plan 38）已废弃（2026-08-13）**：Bash 分支改无条件 reject（审批时点
+ * - **沙箱门控（plan 38）已废弃**：Bash 分支改无条件 reject（审批时点
  *   tool_call 无命令内容，沙箱路径判定不可行）；opts.workspaceRoot / fileOps /
  *   dangerous 仍内嵌（_WORKSPACE_ROOT / _BASH_FILE_OPS / _BASH_DANGEROUS）但
  *   _bash_sandbox_decide **不再被 _decide 调用**（保留作参考实现）

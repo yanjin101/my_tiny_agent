@@ -4,7 +4,7 @@ OpenHands 控制面——主 agent（大脑）经命令行操控 openhands-clien
 
 ## 是什么
 
-openhands-client 的**首个消费方**：**18 命令**（help/run/resume/pause/interrupt/status/abort/confirm/finish/fork/navigate/goal/list/result/cleanup/judge/followup_start/followup_status）操控被管会话生命周期 + 官方 goal 后台自治循环 + judge 独立验证 + followup 委派启动（内部托管 followup mcp）。**纯适配层消费**（不做业务判定：无自动审批，confirm = 人工审批命令面）。**不是 LLM agent / 不是壳 / 不是小脑**。
+openhands-client 的**首个消费方**：**18 命令**（help/run/resume/pause/interrupt/status/abort/confirm/finish/fork/navigate/goal/list/result/cleanup/judge/followup_start/followup_status）操控被管会话生命周期 + 官方 goal 后台自治循环 + judge 独立验证 + followup 委派启动（内部托管 followup mcp）。**纯适配层消费**（不做业务判定：无自动审批，confirm = 人工审批命令面）。**不是 LLM agent / 不是壳 / 不是小脑**。**steer_start 已归档（plan 53 Step 16）**——旧 prompt 注入打断式纠偏移 `project_develop_docs/archive/2026-08-15-steer-archived/`，主 agent → 大脑外部注入改走 e2e_steer（e2e-mcp 工具面，独立通道防洗脑）。
 
 **双形态（2026-08-08 用户拍板 + 2026-08-10 v2）**：
 - **CLI 形态**：大脑/用户终端敲 `openhands-mcp <command>`——命令分发 = **注册表**（开闭原则：新增命令只加一项，`if (cmd ===` 零命中）

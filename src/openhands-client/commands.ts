@@ -65,15 +65,23 @@ export class OpenHandsClient {
     this.workflowRef = options.workflowRef ?? null;
     this.sessionOps = {
       newSession: async (opts) =>
-        this.transport.sessionNew({ ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}) }),
-      sendMessage: async (sessionId, content) => this.transport.sessionPrompt({ sessionId, content }),
+        this.transport.sessionNew({
+          ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
+          ...(opts?.maxIterations !== undefined ? { maxIterations: opts.maxIterations } : {}),
+        }),
+      sendMessage: async (sessionId, content, opts) =>
+        this.transport.sessionPrompt({ sessionId, content, ...(opts?.run !== undefined ? { run: opts.run } : {}) }),
       events: async (sessionId, limit) =>
         this.transport.sessionEventsSearch({ sessionId, ...(limit !== undefined ? { limit } : {}) }),
+      eventsPaged: async (sessionId, limit, pageId) =>
+        this.transport.sessionEventsSearchPaged({ sessionId, ...(limit !== undefined ? { limit } : {}), ...(pageId !== undefined ? { pageId } : {}) }),
       finalResponse: async (sessionId) => this.transport.sessionFinalResponse({ sessionId }),
       status: async (sessionId) => {
         const list = await this.transport.sessionListFull();
         return list.find((c) => c.sessionId === sessionId);
       },
+      sessionGet: async (sessionId) => this.transport.sessionGet({ sessionId }), // 壳实时状态（pit89：状态判断权威源——本地镜像仅镜像，不参与分支决策）
+      goalResumeAny: async (sessionId) => this.transport.sessionGoalResume({ sessionId }), // 任意会话版，不经状态机——steer 恢复用
     };
     // 恢复完成（读快照 + 挂 Fact 日志已由 StateStore/FactLog 构造完成）→ 进入 live
     this.phase.enterLive();
@@ -125,6 +133,7 @@ export class OpenHandsClient {
             ...(options.model !== undefined ? { model: options.model } : {}),
             ...(options.sessionMode !== undefined ? { sessionMode: options.sessionMode } : {}),
           },
+          ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
         });
         await this.transport.sessionPrompt({ sessionId: session.sessionId, content });
       }
@@ -139,6 +148,7 @@ export class OpenHandsClient {
               ...(options.model !== undefined ? { model: options.model } : {}),
               ...(options.sessionMode !== undefined ? { sessionMode: options.sessionMode } : {}),
             },
+            ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
           });
           await this.transport.sessionPrompt({ sessionId: session.sessionId, content });
         } catch (e2) {

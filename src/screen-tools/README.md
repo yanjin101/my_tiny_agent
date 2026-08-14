@@ -44,7 +44,8 @@ src/screen-tools/
 
 - `startScreenToolService({bridge?, server?})` —— stdio MCP server 入口（`ScreenToolServerOptions` 注入 input/output 供测试）
 - `startScreenToolServiceHttp({port, bridge?})` —— http 长驻入口（service 管理生命周期）
-- `ScreenMcpBridge.call(desktop_*, args)` / `listTools()` —— 引擎唯一后端入口（运行时工具面拉取，消费层不维护 SCREEN_TOOLS 副本）
+- `ScreenMcpBridge.call(desktop_*, args)` / `listTools()` —— 引擎唯一后端入口（运行时工具面拉取，消费层不维护 SCREEN_TOOLS 副本）；`listTools()` 消费引擎 tools/list 后调 `cacheScreenToolSchemas` 填充完整 schema 投影（plan 55）
+- `getScreenToolSchema(name)` / `cacheScreenToolSchemas(tools)` / `resetScreenToolSchemaCache()` —— 按名取工具 schema（plan 55 升级：**完整 schema 投影优先**（运行时拉取的引擎 schema，含 description——校验 + 描述同源），未缓存回退必填字段镜像（校验不依赖拉取成功）；`cacheScreenToolSchemas` 由 ScreenMcpBridge.listTools 填充；reset 供测试隔离）
 - `dispatchScreenTool(ctx, name, args)` —— 13 工具分发（未知工具抛 `ERR_SCREEN_TOOL_UNKNOWN`）
 - `digestPerceive(call, targetHwnd?, region?)` —— 感知消化三模式（全屏/窗口/区域）
 - `trackProgress` / `normalizeProgressKey` —— 指纹确定性信号（content_changed / no_progress）

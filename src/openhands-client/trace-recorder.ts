@@ -281,7 +281,7 @@ export class TraceRecorder {
         mkdirSync(this.dir, { recursive: true });
       } catch (e) {
         // 并发容错：recursive mkdir 在 Windows/并发场景可能抛 EEXIST（file already exists）
-        // ——目录已存在即视为就绪（坑：trace-recorder mkdir EEXIST，2026-08-12 测试暴露）
+        // ——目录已存在即视为就绪（坑：trace-recorder mkdir EEXIST，测试暴露）
         if (!(e as NodeJS.ErrnoException)?.code || (e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       }
       appendFileSync(file, JSON.stringify(span) + "\n", "utf-8");

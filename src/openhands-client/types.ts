@@ -88,6 +88,10 @@ export interface RunOptions {
   workDir?: string;
   /** MCP server 配置（screen 工具服务转发，D-T-3——壳 agent_settings.mcp_config） */
   mcpServers?: Record<string, unknown>;
+  /** 单次 run 的 agent step 上限（壳 StartConversationRequest.max_iterations——**创建时固定**，会话复用后不可改）。
+   *  小脑 maxIterations=1 一步一停（Step 11）：每次 run 只执行 1 步（1 次 LLM 决策 + 1 次工具调用）就停——
+   *  壳层硬约束，确定性，无需 interrupt（无竞态），不靠 LLM 自觉。 */
+  maxIterations?: number;
 }
 
 export interface ResumeOptions {
@@ -123,16 +127,23 @@ export interface AgentFinalResponse {
 
 /** 会话直通命名空间（消费方业务用——judge 验证等，不经状态机，操作任意会话；App 级 transport 无状态复用） */
 export interface SessionOps {
-  /** spawn 新会话（judge 无 MCP 工具面——证据由调用方注入消息，judge 自带 kimi bash/read 验证） */
-  newSession(opts?: { cwd?: string }): Promise<SessionInfo>;
-  /** 向任意会话发消息（send_message + run 一次完成） */
-  sendMessage(sessionId: string, content: string): Promise<{ ok: boolean }>;
+  /** spawn 新会话（judge 无 MCP 工具面——证据由调用方注入消息，judge 自带 kimi bash/read 验证）；
+   *  maxIterations = 单次 run 步数上限（创建时固定，透传 sessionNew——小脑 maxIterations=1 一步一停，Step 11） */
+  newSession(opts?: { cwd?: string; maxIterations?: number }): Promise<SessionInfo>;
+  /** 向任意会话发消息（send_message + run 一次完成；run=false 纯入队不触发 run——brain-inject 共享底层两态，plan 53 Step 16） */
+  sendMessage(sessionId: string, content: string, opts?: { run?: boolean }): Promise<{ ok: boolean }>;
   /** 读任意会话历史事件（judge 读大脑事件流证据） */
   events(sessionId: string, limit?: number): Promise<unknown[]>;
+  /** 读任意会话历史事件（分页——{items, next_page_id} 透传；cu_trace 全量回溯翻页用） */
+  eventsPaged(sessionId: string, limit?: number, pageId?: string): Promise<{ items: unknown[]; next_page_id: string | null }>;
   /** 读任意会话最终输出（verdict 载体） */
   finalResponse(sessionId: string): Promise<AgentFinalResponse>;
   /** 查任意会话状态（轮询 execution_status 到 finished） */
   status(sessionId: string): Promise<ConversationSummary | undefined>;
+  /** 壳实时状态（GET /api/conversations/{id}——状态判断权威源，pit89 根治：本地镜像可能滞后（WS 断 → state_update 丢失），消费方状态判断查壳实时不读镜像） */
+  sessionGet(sessionId: string): Promise<{ execution_status: string; session_id: string | null }>;
+  /** 任意会话 goal/resume（不经状态机，直接 transport.sessionGoalResume——steer 恢复用） */
+  goalResumeAny(sessionId: string): Promise<{ ok: boolean }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -261,14 +272,17 @@ export interface SessionInfo {
 
 export interface ITransport {
   readonly kind: string;
-  /** session/new：创建会话（mcpServers 传 screen 工具服务；agent = 小脑配置：快模型 + session mode） */
+  /** session/new：创建会话（mcpServers 传 screen 工具服务；agent = 小脑配置：快模型 + session mode；
+   *  maxIterations = 单次 run 步数上限（壳 StartConversationRequest.max_iterations，创建时固定——
+   *  小脑 maxIterations=1 一步一停，Step 11） */
   sessionNew(opts: {
     cwd?: string;
     mcpServers?: Record<string, unknown>;
     agent?: { model?: string; sessionMode?: string };
+    maxIterations?: number;
   }): Promise<SessionInfo>;
-  /** session/prompt：注入 workflow / 指令 */
-  sessionPrompt(opts: { sessionId: string; content: string }): Promise<{ ok: boolean }>;
+  /** session/prompt：注入 workflow / 指令（run=true 唤醒 agent loop；run=false 纯入队——plan 53 Step 16 共享注入底层两态） */
+  sessionPrompt(opts: { sessionId: string; content: string; run?: boolean }): Promise<{ ok: boolean }>;
   /** session/cancel：打断当前一轮 */
   sessionCancel(opts: { sessionId: string }): Promise<{ ok: boolean }>;
   /** session/resume：续接（跳过历史回放） */
@@ -281,8 +295,12 @@ export interface ITransport {
   sessionList(): Promise<SessionInfo[]>;
   /** 会话列表（官方 GET /api/conversations/search——带状态/标题，控制面投影） */
   sessionListFull(): Promise<ConversationSummary[]>;
+  /** 会话实时状态（官方 GET /api/conversations/{id}——壳权威 execution_status；pit89：消费方状态判断查壳实时，不读可能滞后的本地镜像） */
+  sessionGet(opts: { sessionId: string }): Promise<{ execution_status: string; session_id: string | null }>;
   /** 会话事件历史（官方 GET /api/conversations/{id}/events/search——观测面板历史加载） */
   sessionEventsSearch(opts: { sessionId: string; limit?: number }): Promise<unknown[]>;
+  /** 会话事件历史分页（官方 GET /api/conversations/{id}/events/search——响应 {items, next_page_id}；cu_trace 全量回溯翻页用，next_page_id 透传不丢弃） */
+  sessionEventsSearchPaged(opts: { sessionId: string; limit?: number; pageId?: string }): Promise<{ items: unknown[]; next_page_id: string | null }>;
   /** goal 循环启动（官方 POST /{id}/goal——objective + max_iterations；后台自治循环） */
   sessionGoalStart(opts: { sessionId: string; objective: string; maxIterations?: number }): Promise<{ ok: boolean }>;
   /** goal 循环停止（官方 POST /{id}/goal/stop——只停 loop，不删会话，可 resume） */

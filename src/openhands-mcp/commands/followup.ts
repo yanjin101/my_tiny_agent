@@ -1,7 +1,7 @@
 // =============================================================================
 // src/openhands-mcp/commands/followup.ts — followup 委派命令（followup_start/followup_status）
 // 从 src/openhands-tools/steer-mcp/steer-mcp.ts 移入（plan 27，内部托管——openhands-mcp
-// 统一工具面，独立 steer-mcp server 8127 停用移除）。2026-08-13 用户拍板改名：
+// 统一工具面，独立 steer-mcp server 8127 停用移除）。用户拍板改名：
 // steer → followup（委派启动语义；steer 语义回归 step 级注入原语，见术语表）。
 // 语义（术语表统一：followup mcp = subagent mcp + 委派启动业务逻辑）：
 //   followup_start = 异步委派 subagent（spawn/复用壳管控会话 + 注入任务书**即返** task_id

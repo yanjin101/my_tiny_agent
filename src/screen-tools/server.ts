@@ -15,6 +15,7 @@ import type { Readable, Writable } from "node:stream";
 
 import { dispatchScreenTool, type DispatchContext } from "./dispatch.ts";
 import { withTimeout } from "./timeout.ts";
+import { SCREEN_TYPE_TIMEOUT_MS } from "./screen-bridge.ts";
 import type { MCPToolInfo } from "../tools/builtins/mcp/mcp-client.ts";
 
 /** 单工具调用超时（对齐一步 ≤5s 验收标准） */
@@ -98,9 +99,12 @@ export function startScreenToolServer(options: ScreenToolServerOptions): ScreenT
       const p = params as { name?: unknown; arguments?: Record<string, unknown> } | undefined;
       const name = String(p?.name ?? "");
       try {
+        // plan 53 Step 15：screen_type 超时放宽（长文本人类化输入 52 字符可 >5s 实证——统一 5s 预算例外；
+        // 其余工具保持 toolTimeoutMs 对齐一步 ≤5s 验收标准；与 screen-bridge per-tool 超时一致）
+        const toolTimeout = name === "screen_type" ? SCREEN_TYPE_TIMEOUT_MS : toolTimeoutMs;
         const result = await withTimeout(
           dispatchScreenTool(ctx, name, p?.arguments ?? {}),
-          toolTimeoutMs,
+          toolTimeout,
           name,
         );
         respond({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });

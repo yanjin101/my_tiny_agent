@@ -34,8 +34,9 @@ export interface HttpMcpServerOptions {
   port: number;
   /** MCP server 名（serverInfo.name） */
   name: string;
-  /** tools/list 返回的工具定义（tools/call 用 callTool 分发） */
-  tools: ToolDef[];
+  /** tools/list 返回的工具定义（tools/call 用 callTool 分发）；
+   *  传函数 = **惰性 provider**（每次请求新建 McpServer 时动态求值——tools/list 描述可动态拼装/带重试，plan 55 http 模式用） */
+  tools: ToolDef[] | (() => ToolDef[] | Promise<ToolDef[]>);
   /** tools/call 分发（抛错 → isError 返回） */
   callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   /** serverInfo.version */
@@ -60,10 +61,12 @@ export function jsonSchemaToZodShape(inputSchema: Record<string, unknown> | unde
   return shape;
 }
 
-/** 新建一个 McpServer 实例（每请求一个——connect 只能连一次，参考源实测） */
-function makeMcpServer(name: string, version: string, tools: ToolDef[], callTool: HttpMcpServerOptions["callTool"]): McpServer {
+/** 新建一个 McpServer 实例（每请求一个——connect 只能连一次，参考源实测）；
+ *  tools 为函数 → 本请求求值（惰性 provider——tools/list 动态拼装，plan 55） */
+async function makeMcpServer(name: string, version: string, tools: ToolDef[] | (() => ToolDef[] | Promise<ToolDef[]>), callTool: HttpMcpServerOptions["callTool"]): Promise<McpServer> {
+  const resolved = typeof tools === "function" ? await tools() : tools;
   const srv = new McpServer({ name, version }, { capabilities: { tools: {} } });
-  for (const t of tools) {
+  for (const t of resolved) {
     // ⚠️ 参数透传：SDK tool() 的 schema 必须是 "raw shape"（普通对象 + 值 = zod 类型）——
     // 用工具真实 inputSchema 转 zod raw shape（字段 any + required 可选性），参数完整透传
     const shape = jsonSchemaToZodShape(t.inputSchema);
@@ -98,7 +101,7 @@ export async function startHttpMcpServer(options: HttpMcpServerOptions): Promise
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // 无状态模式（kimi 每次连接独立初始化）
     });
-    const mcpServer = makeMcpServer(name, version, tools, callTool);
+    const mcpServer = await makeMcpServer(name, version, tools, callTool);
     try {
       await mcpServer.connect(transport);
       await transport.handleRequest(req, res, undefined);

@@ -34,7 +34,7 @@ export class InMemoryTransport implements ITransport {
     this.sessions = new Set(options.preloadedSessions ?? []);
   }
 
-  async sessionNew(opts: { cwd?: string; mcpServers?: Record<string, unknown> }): Promise<SessionInfo> {
+  async sessionNew(opts: { cwd?: string; mcpServers?: Record<string, unknown>; maxIterations?: number }): Promise<SessionInfo> {
     this.calls.push(`sessionNew:${JSON.stringify(opts)}`);
     if (this.options.failSessionNew) throw new Error("in-memory sessionNew failed");
     const sessionId = `mem-${this.nextId++}`;
@@ -42,7 +42,7 @@ export class InMemoryTransport implements ITransport {
     return { sessionId };
   }
 
-  async sessionPrompt(opts: { sessionId: string; content: string }): Promise<{ ok: boolean }> {
+  async sessionPrompt(opts: { sessionId: string; content: string; run?: boolean }): Promise<{ ok: boolean }> {
     this.calls.push(`sessionPrompt:${JSON.stringify(opts)}`);
     this.promptCalls++;
     if (this.options.failPrompt) throw new Error("in-memory sessionPrompt failed");
@@ -88,9 +88,19 @@ export class InMemoryTransport implements ITransport {
     }));
   }
 
+  async sessionGet(opts: { sessionId: string }): Promise<{ execution_status: string; session_id: string | null }> {
+    this.calls.push(`sessionGet:${JSON.stringify(opts)}`);
+    return { execution_status: "idle", session_id: opts.sessionId }; // 骨架：内存会话恒 idle（真实状态在壳）
+  }
+
   async sessionEventsSearch(opts: { sessionId: string; limit?: number }): Promise<unknown[]> {
     this.calls.push(`sessionEventsSearch:${JSON.stringify(opts)}`);
     return []; // 骨架：无事件存储；serve 测试断言调用即可
+  }
+
+  async sessionEventsSearchPaged(opts: { sessionId: string; limit?: number; pageId?: string }): Promise<{ items: unknown[]; next_page_id: string | null }> {
+    this.calls.push(`sessionEventsSearchPaged:${JSON.stringify(opts)}`);
+    return { items: [], next_page_id: null }; // 骨架：无事件存储；翻页接口只回空页
   }
 
   async sessionGoalStart(opts: { sessionId: string; objective: string; maxIterations?: number }): Promise<{ ok: boolean }> {

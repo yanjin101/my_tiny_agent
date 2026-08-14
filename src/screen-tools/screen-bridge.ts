@@ -18,6 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { McpClient, McpClientError, type McpServerConfig, type MCPToolInfo } from "../tools/builtins/mcp/mcp-client.ts";
+import { cacheScreenToolSchemas } from "./types.ts"; // plan 55：完整 schema 缓存填充（getScreenToolSchema 投影源——校验 + 描述同源）
 
 /** 默认 screen-mcp 脚本路径（src/screen-mcp/bin/screen-mcp.js）；不存在返回 null */
 export function resolveScreenMcpBin(): string | null {
@@ -37,6 +38,8 @@ export interface ScreenMcpBridgeOptions {
   bin?: string;
   /** 单次工具调用超时（默认 5000，对齐一步 ≤5s 验收标准） */
   callTimeoutMs?: number;
+  /** screen_type 超时（plan 53 Step 15：长文本人类化输入 52 字符可 >5s 实证——默认 30s 放宽；测试注入短超时断言 per-tool 生效） */
+  screenTypeTimeoutMs?: number;
   /** 测试注入：McpClient 工厂（默认真实 McpClient） */
   clientFactory?: (server: McpServerConfig) => McpClient;
 }
@@ -54,6 +57,8 @@ export class ScreenMcpBridgeError extends Error {
 }
 
 const DEFAULT_CALL_TIMEOUT_MS = 5000;
+/** screen_type 长文本人类化输入超时放宽（plan 53 Step 15：52 字符 × 60-150ms 人类化间隔可 >5s 实证——上限 30s） */
+export const SCREEN_TYPE_TIMEOUT_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // desktop_* → screen_* 映射（S11：消费层编排零改动，桥接层适配）
@@ -100,6 +105,7 @@ const TOOL_MAP: Record<string, MappedCall> = {
 export class ScreenMcpBridge {
   private readonly script: string;
   private readonly callTimeoutMs: number;
+  private readonly screenTypeTimeoutMs: number;
   private readonly clientFactory: (server: McpServerConfig) => McpClient;
   private client: McpClient | null = null;
   private closed = false;
@@ -114,6 +120,7 @@ export class ScreenMcpBridge {
     }
     this.script = script;
     this.callTimeoutMs = options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+    this.screenTypeTimeoutMs = options.screenTypeTimeoutMs ?? SCREEN_TYPE_TIMEOUT_MS;
     this.clientFactory = options.clientFactory ?? ((server) => new McpClient(server));
   }
 
@@ -144,7 +151,10 @@ export class ScreenMcpBridge {
     const mapped = this.mapTool(tool, args);
     let result;
     try {
-      result = await this.withTimeout(client.callTool(mapped.tool, mapped.args), this.callTimeoutMs, tool);
+      // plan 53 Step 15：screen_type 超时放宽（长文本人类化输入 52 字符可 >5s 实证——统一 5s 预算例外；
+      // 其余工具保持 callTimeoutMs 对齐一步 ≤5s 验收标准）
+      const timeout = mapped.tool === "screen_type" ? this.screenTypeTimeoutMs : this.callTimeoutMs;
+      result = await this.withTimeout(client.callTool(mapped.tool, mapped.args), timeout, tool);
     } catch (e) {
       throw this.mapError(tool, e);
     }
@@ -156,7 +166,10 @@ export class ScreenMcpBridge {
     await this.ensureReady();
     const client = this.client;
     if (client === null) throw new ScreenMcpBridgeError("ERR_SCREEN_MCP_NOT_READY", "screen-mcp 桥未就绪");
-    return await client.listTools();
+    const tools = await client.listTools();
+    // plan 55：填充完整 schema 缓存（getScreenToolSchema 完整投影——校验 + 描述同源；不维护第二份 SCREEN_TOOLS）
+    cacheScreenToolSchemas(tools);
+    return tools;
   }
 
   /** 关闭：kill screen-mcp 子进程 */

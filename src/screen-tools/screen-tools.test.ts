@@ -25,7 +25,7 @@ import { dispatchScreenTool } from "./dispatch.ts";
 import { startScreenToolServer } from "./server.ts";
 import { startScreenToolService } from "./index.ts";
 import { ScreenMcpBridge, ScreenMcpBridgeError, resolveScreenMcpBin } from "./screen-bridge.ts";
-import { EXPOSED_TOOL_NAMES } from "./types.ts";
+import { EXPOSED_TOOL_NAMES, getScreenToolSchema, cacheScreenToolSchemas, resetScreenToolSchemaCache } from "./types.ts";
 import { McpClientError } from "../tools/builtins/mcp/mcp-client.ts";
 
 export async function run() {
@@ -493,6 +493,116 @@ export async function run() {
     await bridge.call("desktop_input", { mode: "type", hwnd: 5, text: "a", send: "none" });
     assert.equal(calls[0], 'screen_type:{"hwnd":5,"text":"a","enter":false}', `type 逐字符语义（实际 ${calls[0]}）`);
     bridge.close();
+  });
+
+  test("ScreenMcpBridge：screen_type 超时放宽（per-tool——plan 53 Step 15：长文本人类化 52 字符可 >5s 实证）", async () => {
+    // 挂起 client（永不 resolve）——断言各工具用各自的超时预算
+    const hangClient = {
+      initialize: async () => ({}),
+      callTool: async () => new Promise(() => {}),
+      close: () => {},
+    };
+    // screen_type（desktop_input mode=type → screen_type）→ 用 screenTypeTimeoutMs（100ms 注入断言
+    // per-tool 生效；生产默认 30s 放宽），不用 callTimeoutMs
+    const bridgeType = new ScreenMcpBridge({
+      bin: "/mock/screen-mcp.js",
+      callTimeoutMs: 10_000,
+      screenTypeTimeoutMs: 100,
+      clientFactory: () => hangClient as never,
+    });
+    await assert.rejects(
+      bridgeType.call("desktop_input", { mode: "type", hwnd: 5, text: "a", send: "none" }),
+      (e: Error) => {
+        assert.ok(e instanceof ScreenMcpBridgeError, "ScreenMcpBridgeError");
+        assert.ok(e.message.includes("100ms"), `screen_type 用放宽超时（实际 ${e.message}——不用统一 callTimeoutMs）`);
+        return true;
+      },
+    );
+    bridgeType.close();
+    // 其他工具（desktop_windows_list）→ 仍用统一 callTimeoutMs（100ms 注入）——不受 screen_type 放宽影响
+    const bridgeOther = new ScreenMcpBridge({
+      bin: "/mock/screen-mcp.js",
+      callTimeoutMs: 100,
+      screenTypeTimeoutMs: 1000,
+      clientFactory: () => hangClient as never,
+    });
+    await assert.rejects(
+      bridgeOther.call("desktop_windows_list", {}),
+      (e: Error) => {
+        assert.ok(e.message.includes("100ms"), `非 screen_type 用统一 callTimeoutMs（实际 ${e.message}）`);
+        return true;
+      },
+    );
+    bridgeOther.close();
+  });
+
+  // ---------------------------------------------------------------------------
+  // plan 55：getScreenToolSchema 完整 schema 投影（运行时缓存优先，未缓存回退必填字段镜像）
+  // ---------------------------------------------------------------------------
+
+  test("getScreenToolSchema：未缓存 → 回退必填字段镜像（校验不依赖拉取成功）", () => {
+    resetScreenToolSchemaCache();
+    const s = getScreenToolSchema("screen_click");
+    assert.ok(s, "白名单工具可得");
+    assert.ok(!s!.description.includes("绝对像素"), "未缓存 → 镜像描述（无引擎语义）");
+    assert.deepEqual(s!.inputSchema.required, ["x", "y"], "必填字段镜像（校验用）");
+    assert.equal(getScreenToolSchema("screen_nonexistent"), null, "非白名单 → null");
+  });
+
+  test("getScreenToolSchema：缓存完整 schema → 完整投影（含参数 description——校验 + 描述同源）", () => {
+    resetScreenToolSchemaCache();
+    cacheScreenToolSchemas([
+      {
+        name: "screen_click",
+        description: "screen_click：屏幕绝对像素坐标点击（非归一化）",
+        inputSchema: {
+          type: "object",
+          properties: {
+            x: { type: "number", description: "屏幕绝对像素 x" },
+            y: { type: "number", description: "屏幕绝对像素 y" },
+          },
+          required: ["x", "y"],
+        },
+      },
+      { name: "screen_window_move", description: "内部原语（非白名单）", inputSchema: { type: "object", properties: {} } },
+    ]);
+    const s = getScreenToolSchema("screen_click");
+    assert.ok(s, "缓存命中");
+    assert.ok(s!.description.includes("绝对像素"), "完整 description 投影（引擎语义——非镜像模板）");
+    assert.ok(s!.inputSchema.properties.x!.description?.includes("绝对像素"), "参数 description 投影");
+    assert.deepEqual(s!.inputSchema.required, ["x", "y"], "required 投影");
+    assert.equal(getScreenToolSchema("screen_window_move"), null, "非白名单 → null（缓存含内部原语也不外露）");
+    assert.equal(getScreenToolSchema("screen_nonexistent"), null, "非白名单 → null");
+  });
+
+  test("ScreenMcpBridge.listTools：填充完整 schema 缓存（getScreenToolSchema 投影源——listTools 后校验 + 描述同源）", async () => {
+    resetScreenToolSchemaCache();
+    const fakeClient = {
+      initialize: async () => ({}),
+      listTools: async () => [
+        {
+          name: "screen_click",
+          description: "screen_click：屏幕绝对像素坐标点击（引擎契约）",
+          inputSchema: {
+            type: "object",
+            properties: { x: { type: "number", description: "屏幕绝对像素 x" }, y: { type: "number", description: "屏幕绝对像素 y" } },
+            required: ["x", "y"],
+          },
+        },
+      ],
+      callTool: async () => ({ content: [] }),
+      close: () => {},
+    };
+    const bridge = new ScreenMcpBridge({ bin: "/mock/screen-mcp.js", clientFactory: () => fakeClient as never });
+    try {
+      const tools = await bridge.listTools();
+      assert.equal(tools.length, 1, "listTools 返回引擎工具面");
+      const s = getScreenToolSchema("screen_click");
+      assert.ok(s!.description.includes("绝对像素"), "listTools 后 getScreenToolSchema 完整投影（校验 + 描述同源）");
+      assert.ok(s!.inputSchema.properties.x!.description?.includes("绝对像素"), "参数 description 投影");
+    } finally {
+      bridge.close();
+    }
   });
 
   // ---------------------------------------------------------------------------

@@ -54,6 +54,7 @@ const makeOps = (cfg: OpsConfig = {}): { ops: SessionOps; calls: string[] } => {
       return { ok: true };
     },
     events: async () => [],
+    eventsPaged: async () => ({ items: [], next_page_id: null }),
     finalResponse: async () => {
       calls.push("finalResponse");
       if (cfg.finalResponseError) throw cfg.finalResponseError;
@@ -69,6 +70,8 @@ const makeOps = (cfg: OpsConfig = {}): { ops: SessionOps; calls: string[] } => {
       const st = statuses.shift() ?? "finished";
       return { sessionId: sid, executionStatus: st, title: null };
     },
+    goalResumeAny: async () => ({ ok: true }), // 未用（run-subagent 不走 goal/resume——仅 SessionOps 契约完整性）
+    sessionGet: async (sid: string) => ({ execution_status: statuses[0] ?? "idle", session_id: sid }), // 未用（run-subagent 不查壳实时状态——仅 SessionOps 契约完整性）
   };
   return { ops, calls };
 };

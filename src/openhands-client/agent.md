@@ -25,7 +25,7 @@
 | PhaseGuard/FactLog/StateStore/EventBus/state-machine | ✅ 已接线（commands.ts 内部构造，随 OpenHandsClient 消费） |
 | trace-recorder | ✅ 已接线（goal-session → traces → judge 证据源） |
 | approval.ts / guardrail.ts | ⚠️ 已归档（plan 36 死代码处置——零生产消费方，guardrail LLM 无注入；代码移 `project_develop_docs/archive/2026-08-12-dead-code/`，复用从 archive 取回） |
-| approval-gate.ts（approvalGatePatchCode） | ✅ 已接线（plan 35 约束 3 Bash 门控——wrapper + patch 注入；**manual config 下 kimi 产 ask → 壳回调被调 → approval-gate reject Bash**，集成验证铁证 `Tool "Bash" was not run because the approval request was cancelled.`；`_tool_name`/`_layout_reject` 支持 ACP ToolCallUpdate title/raw_input 提取——2026-08-12 修复；APPROVAL_GATE_ENABLED=false 可关；曾用名 acp-hook，2026-08-12 改名） |
+| approval-gate.ts（approvalGatePatchCode） | ✅ 已接线（plan 35 约束 3 Bash 门控——wrapper + patch 注入；**manual config 下 kimi 产 ask → 壳回调被调 → approval-gate reject Bash**，集成验证铁证 `Tool "Bash" was not run because the approval request was cancelled.`；`_tool_name`/`_layout_reject` 支持 ACP ToolCallUpdate title/raw_input 提取——修复；APPROVAL_GATE_ENABLED=false 可关；曾用名 acp-hook，已改名） |
 | tool-state-tracker.ts | ⚠️ 未接线（无实例化；goal 监督候选） |
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）
@@ -45,13 +45,13 @@
 2. FINISHED→run 前先 resetTaskState（IDLE，保留 session_id 复用）；WAITING/STUCK 态 resetTaskState 会清 session_id（防复用死锁）——勿改此语义
 3. 会话复用：state 有 session_id → sessionPrompt 复用；无/失败 → sessionNew（fallback 孤儿清理同旧逻辑）
 4. transport 错误必须带 `.code`（`ERR_OPENHANDS_CLIENT_TRANSPORT`）——serve 兜底按 .code 透传不吞码
-5. connectEventsWs 覆盖旧 WS 前必须 close（App 级 transport 复用防泄漏 + 双事件流污染镜像）
+5. connectEventsWs 覆盖旧 WS 前必须 close（App 级 transport 复用防泄漏 + 双事件流污染镜像）；**WS 事件流连接常驻 + 异常断自动重连**（Step 14：会话建立拨通一通到底，onclose 非主动断 → scheduleReconnect 1s 指数退避 ≤30s + onopen 重发 auth——事件流是状态同步/完成信号唯一通道，断连必须自愈；主动关（换会话）置 closingWs 不触发重连）
 6. 事件透传原样 emit（engine.*/signal.*），零判定——判定权在消费方 ToolStateTracker
 7. 不写用户主目录/盘符硬编码（no-user-path）；路径 env 注入 + 平台回退
 8. 错误码 `ERR_OPENHANDS_CLIENT_*` 前缀（COMMAND/TRANSPORT/...）
 9. 新增持久化字段 → 双轨写（engine.state 快照 + facts.jsonl 续接），恢复读快照不重放
 10. 新增事件类型必须追完整消费链（types.ts 联合 → parseWsEvent 投影 → handleTransportEvent 透传 → 测试）；壳/跨项目事件事实先源码取证（event_service/acp_agent/sockets.py），不凭直觉（坑 68）
-11. **ACP 门控测试必须 manual 模式**（kimi mode 决定审批流：manual 产 ask 壳回调被调 / yolo/auto 直接 approve 回调零调用——yolo 实验 ≠ manual，2026-08-12 教训）；壳回调收到 ACP `ToolCallUpdate`（title/raw_input，无 name/tool），patch 提取勿用 name/tool（详见 README「ACP 工具门控机制」）
+11. **ACP 门控测试必须 manual 模式**（kimi mode 决定审批流：manual 产 ask 壳回调被调 / yolo/auto 直接 approve 回调零调用——yolo 实验 ≠ manual 教训）；壳回调收到 ACP `ToolCallUpdate`（title/raw_input，无 name/tool），patch 提取勿用 name/tool（详见 README「ACP 工具门控机制」）
 
 ## 文档地图
 

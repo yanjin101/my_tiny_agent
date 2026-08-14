@@ -10,6 +10,7 @@
 import koffi from "koffi";
 
 import type { WindowInfo } from "../types.ts";
+import { humanizeDelayMs } from "../type-delay.ts";
 
 /** Win32 错误码前缀（CLI Harness 标准） */
 export const ERR_PREFIX = "ERR_SCREEN_MCP_FFI";
@@ -350,7 +351,9 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** 键盘输入文本（逐字符：ASCII 用虚拟键码，Unicode 用 SendInput KEYEVENTF_UNICODE）。
  *  间隔人类化（pit83）：默认 60-150ms 随机（模拟人类 + 防丢字符——40ms 固定间隔对真实
- *  应用如浏览器地址栏仍可能丢输入）；humanize:false 用固定 delayMs（默认 40，测试/内部用）。 */
+ *  应用如浏览器地址栏仍可能丢输入）；**长文本自动提速（plan 53 Step 15：>30 字符压缩间隔，
+ *  总预算 3.5s——52 字符人类化间隔 60-150ms 超 5s 上限实证）**；humanize:false 用固定
+ *  delayMs（默认 40，测试/内部用）。 */
 export async function typeText(
   text: string,
   opts: { delayMs?: number; humanize?: boolean } = {},
@@ -364,7 +367,7 @@ export async function typeText(
     } else {
       typeUnicodeChar(ch);
     }
-    await sleep(humanize ? 60 + Math.floor(Math.random() * 90) : fixedMs);
+    await sleep(humanize ? humanizeDelayMs(text.length) : fixedMs);
   }
 }
 

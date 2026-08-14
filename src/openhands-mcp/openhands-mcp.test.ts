@@ -134,7 +134,7 @@ export async function run() {
   // 1. help --json 契约
   // ---------------------------------------------------------------------------
 
-  test("help → 顶层 CLIHelpResponse（version/base_dir/commands + 18 命令名 + params 键无 --，scanner 直接消费）", async () => {
+  test("help → 顶层 CLIHelpResponse（version/base_dir/commands + 19 命令名 + params 键无 --，scanner 直接消费）", async () => {
     const calls: string[] = [];
     const r = await runCli(["help"], makeOptions(calls));
     assert.equal(r.exitCode, 0);
@@ -153,7 +153,7 @@ export async function run() {
     assert.equal(d.base_dir, "D:/proj");
     const names = d.commands.map((c) => c.name);
     const expected = ["help", "run", "resume", "pause", "interrupt", "status", "abort", "confirm", "finish", "fork", "navigate", "goal", "list", "result", "cleanup", "judge", "followup_start", "followup_status"];
-    assert.equal(names.length, 18, "命令表 18 项（含 help + judge + followup 内部托管）");
+    assert.equal(names.length, 18, "命令表 18 项（含 help + judge + followup 内部托管；steer_start 已归档——steer 由 e2e_steer 替代，plan 53 Step 16）");
     for (const n of expected) assert.ok(names.includes(n), `含 ${n}`);
     // params properties 键无 -- 前缀（对齐 cli-harness scanner 契约）
     const runCmd = d.commands.find((c) => c.name === "run")!;

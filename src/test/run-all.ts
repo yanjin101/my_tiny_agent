@@ -59,6 +59,7 @@ async function runAll() {
     await runOnly("brain-save", "../openhands-tools/brain-save-mcp.test.ts", "run");
     await runOnly("e2e-mcp", "../openhands-tools/e2e-mcp.test.ts", "run");
     await runOnly("followup", "../openhands-mcp/commands/followup.test.ts", "run");
+    await runOnly("brain-inject", "../openhands-tools/brain-inject.test.ts", "run");
     await runOnly("capability-runtime", "../capability/runtime/runtime.test.ts", "run");
     await runOnly("capability", "../capability/capability.test.ts", "run");
     await runOnly("workflow", "../workflow/workflow.test.ts", "run");
@@ -68,9 +69,11 @@ async function runAll() {
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
     await runOnly("layout-norm", "../screen-mcp/src/layout-norm.test.ts", "run");
+    await runOnly("type-delay", "../screen-mcp/src/type-delay.test.ts", "run");
     await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
+    await runOnly("browser-test", "../../built-in-cli/browser-test/browser-test.test.ts", "run");
     // 命中即停（不跑全量段）；未命中 → exitCode 1 + 自然退出（不强制 exit）
     if (!matched) {
       console.error(`\n⚠️ --only ${onlyFilter} 未命中任何已注册模块（对照上方模块名）`);
@@ -149,9 +152,13 @@ async function runAll() {
   const e2eMcpTest = await import("../openhands-tools/e2e-mcp.test.ts");
   await e2eMcpTest.run();
 
-  // followup 委派命令测试（plan 27 从 openhands-tools/steer-mcp 移入 openhands-mcp 内部托管；2026-08-13 steer→followup 改名）
+  // followup 委派命令测试（plan 27 从 openhands-tools/steer-mcp 移入 openhands-mcp 内部托管；steer→followup 改名）
   const followupTest = await import("../openhands-mcp/commands/followup.test.ts");
   await followupTest.run();
+
+  // brain-inject 共享注入底层测试（plan 53 Step 16——busy 保护 + run 两态；旧 steer 已归档，steer 由 e2e_steer 替代）
+  const brainInjectTest = await import("../openhands-tools/brain-inject.test.ts");
+  await brainInjectTest.run();
 
   // capability runtime 测试（原 agent-gateway 迁入，plan 44：声明加载 + kimi provider 三路径）
   const capabilityRuntimeTest = await import("../capability/runtime/runtime.test.ts");
@@ -187,6 +194,10 @@ async function runAll() {
   const layoutNormTest = await import("../screen-mcp/src/layout-norm.test.ts");
   await layoutNormTest.run();
 
+  // screen-mcp 键盘输入间隔决策测试（plan 53 Step 15——screen_type 长文本提速，纯函数零 Win32 依赖）
+  const typeDelayTest = await import("../screen-mcp/src/type-delay.test.ts");
+  await typeDelayTest.run();
+
   // session-start-env hook 测试（plan 35 约束 3 三分屏环境准备——env.md → AGENTS.md 专属节）
   const sessionStartEnvTest = await import("../../.agents/hooks/session-start-env/handler.test.ts");
   await sessionStartEnvTest.run();
@@ -198,6 +209,10 @@ async function runAll() {
   // trace 消费 CLI 测试（plan 30：目录分层 + 分组 + 原始事件流，built-in-cli/trace）
   const traceTest = await import("../../built-in-cli/trace/trace.test.ts");
   await traceTest.run();
+
+  // browser-test 前端验收 CLI 测试（plan 54：Node 壳 mock spawn——不真跑浏览器）
+  const browserTest = await import("../../built-in-cli/browser-test/browser-test.test.ts");
+  await browserTest.run();
 
   // check 引擎自测（built-in-cli/check，本项目已迁移，直接复用）
   const msTest = await import("../../built-in-cli/check/src/checkers/module-structure.test.ts");

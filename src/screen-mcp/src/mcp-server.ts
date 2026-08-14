@@ -685,12 +685,17 @@ function scrollPage(args: Record<string, unknown>): CmdResult {
   return { cmd: "scroll_page", ok: true, x, y, hwnd, direction, confirm_with: "screen_perceive" };
 }
 
-/** 确定性原语：热键（ctrl,shift,v 逗号分隔） */
-function hotkey(args: Record<string, unknown>): CmdResult {
-  const keys = String(args.keys ?? "").split(",").map((k) => k.trim().toLowerCase());
+/**
+ * 解析 hotkey keys（纯函数，plan 57 抽出可单测）："ctrl,shift,v" → {modifiers, main}。
+ * 修饰键（ctrl/shift/alt/win）→ modifiers；主键（单字符/pageup/pagedown/enter/tab/escape）→ main。
+ * main null + modifiers 空（无任何可解析键，如 "foo"）→ 无法解析（未知键不放宽）。
+ * 返回 {modifiers, main, valid}——valid=false = 无法解析（纯修饰键 valid=true：main null 但 modifiers 非空）。
+ */
+export function parseHotkeyKeys(keys: string): { modifiers: number[]; main: number | null; valid: boolean } {
+  const parts = String(keys ?? "").split(",").map((k) => k.trim().toLowerCase());
   const modifiers: number[] = [];
   let main: number | null = null;
-  for (const k of keys) {
+  for (const k of parts) {
     if (k === "ctrl" || k === "control") modifiers.push(VK.CONTROL);
     else if (k === "shift") modifiers.push(VK.SHIFT);
     else if (k === "alt") modifiers.push(VK.MENU);
@@ -703,8 +708,17 @@ function hotkey(args: Record<string, unknown>): CmdResult {
     else if (k === "tab") main = 0x09;
     else if (k === "escape" || k === "esc") main = 0x1b;
   }
-  if (main === null) return { cmd: "hotkey", ok: false, error: "ERR_SCREEN_MCP_KEY: 无法解析按键" };
-  keyPress(main, modifiers);
+  // plan 57：放宽——main null 但 modifiers 非空（纯修饰键如 ctrl,shift 切输入法）→ 合法；
+  //   main null 且 modifiers 空（无任何可解析键）→ 无法解析（未知键不放宽）
+  const valid = main !== null || modifiers.length > 0;
+  return { modifiers, main, valid };
+}
+
+/** 确定性原语：热键（ctrl,shift,v 逗号分隔；plan 57 支持纯修饰键 ctrl,shift 切输入法） */
+function hotkey(args: Record<string, unknown>): CmdResult {
+  const { modifiers, main, valid } = parseHotkeyKeys(String(args.keys ?? ""));
+  if (!valid) return { cmd: "hotkey", ok: false, error: "ERR_SCREEN_MCP_KEY: 无法解析按键" };
+  keyPress(main, modifiers); // main null → keyPress 纯修饰路径（修饰按下+抬起，无主键）
   return { cmd: "hotkey", ok: true, keys: String(args.keys) };
 }
 

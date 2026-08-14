@@ -124,7 +124,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   },
   {
     name: "screen_hotkey",
-    description: "向窗口发送快捷键，keys 逗号分隔（如 ctrl,shift,v）。",
+    description: "向窗口发送快捷键，keys 逗号分隔（如 ctrl,shift,v）。**支持纯修饰键（plan 57）**：keys 可只含修饰键（如 ctrl,shift——切换输入法，主键可选），修饰键按下+抬起。",
     inputSchema: { type: "object", properties: { hwnd: { type: "number" }, keys: { type: "string", description: "逗号分隔的键名" } }, required: ["hwnd", "keys"] },
   },
   {

@@ -92,6 +92,7 @@ let fns: {
   mouseEvent: koffi.KoffiFunction;
   keybdEvent: koffi.KoffiFunction;
   sendInput: koffi.KoffiFunction;
+  mapVirtualKey: koffi.KoffiFunction;
 } | null = null;
 
 /** 解析并缓存全部 FFI 函数（首次 win32() 后执行） */
@@ -125,6 +126,7 @@ function ffi(): NonNullable<typeof fns> {
     mouseEvent: user32.func("void mouse_event(unsigned int flags, int dx, int dy, unsigned int data, int extra)"),
     keybdEvent: user32.func("void keybd_event(unsigned char vk, unsigned char scan, unsigned long flags, int extra)"),
     sendInput: user32.func("unsigned int SendInput(unsigned int cInputs, void *pInputs, int cbSize)"),
+    mapVirtualKey: user32.func("unsigned int MapVirtualKeyW(unsigned int uCode, unsigned int uMapType)"), // plan 57：VK → 扫描码（SendInput 纯修饰键）
   };
   return fns;
 }
@@ -377,13 +379,50 @@ export function mouseClick(x: number, y: number): void {
   f.mouseEvent(0x0004, 0, 0, 0, 0); // LEFTUP
 }
 
-/** 键盘按键（keybd_event：按下+抬起，含修饰键） */
-export function keyPress(vkCode: number, modifiers: number[] = []): void {
+/**
+ * 键盘按键（keybd_event：按下+抬起，含修饰键；vkCode null = 纯修饰键——修饰按下+抬起无主键，
+ * plan 57：支持 Ctrl+Shift 切输入法等纯修饰键组合）。
+ * 纯修饰键用 **SendInput + KEYEVENTF_SCANCODE**（带扫描码的修饰键才被 Windows 识别为输入法
+ * 切换等系统快捷键——keybd_event 纯 VK 无扫描码对系统快捷键无效，plan 57 实机验证发现）。
+ */
+export function keyPress(vkCode: number | null, modifiers: number[] = []): void {
   const f = ffi();
+  // 纯修饰键（无主键）：SendInput + 扫描码（系统快捷键识别——输入法切换）
+  if (vkCode === null && modifiers.length > 0) {
+    sendModifierChord(modifiers);
+    return;
+  }
   for (const m of modifiers) f.keybdEvent(m, 0, 0, 0); // 修饰键按下
-  f.keybdEvent(vkCode, 0, 0, 0); // 主键按下
-  f.keybdEvent(vkCode, 0, 0x0002, 0); // KEYEVENTF_KEYUP
+  if (vkCode !== null) {
+    f.keybdEvent(vkCode, 0, 0, 0); // 主键按下
+    f.keybdEvent(vkCode, 0, 0x0002, 0); // KEYEVENTF_KEYUP
+  }
   for (const m of [...modifiers].reverse()) f.keybdEvent(m, 0, 0x0002, 0); // 修饰键抬起
+}
+
+/**
+ * 纯修饰键组合（如 Ctrl+Shift 切输入法）——SendInput + KEYEVENTF_SCANCODE（plan 57）：
+ * 修饰键全按下（带扫描码）→ 短暂保持 → 修饰键全抬起（带扫描码）。
+ * 扫描码 = MapVirtualKey(vk, MAPVK_VK_TO_VSC=0)；dwFlags = KEYEVENTF_SCANCODE（0x0008）。
+ */
+function sendModifierChord(modifiers: number[]): void {
+  const f = ffi();
+  const scancodes = modifiers.map((vk) => f.mapVirtualKey(vk, 0)); // MAPVK_VK_TO_VSC
+  // INPUT 结构（28 字节：type(4) + union(24)，ki.wVk@4 + wScan@6 + dwFlags@12）
+  const input = Buffer.alloc(28);
+  input.writeUInt32LE(1, 0); // INPUT_KEYBOARD = 1
+  for (const [i, vk] of modifiers.entries()) {
+    input.writeUInt16LE(vk, 4); // ki.wVk
+    input.writeUInt16LE(scancodes[i]! & 0xffff, 6); // ki.wScan
+    input.writeUInt32LE(0x0008, 12); // ki.dwFlags = KEYEVENTF_SCANCODE
+    f.sendInput(1, input, 28);
+  }
+  for (const [i, vk] of modifiers.entries()) {
+    input.writeUInt16LE(vk, 4);
+    input.writeUInt16LE(scancodes[i]! & 0xffff, 6);
+    input.writeUInt32LE(0x0008 | 0x0002, 12); // + KEYEVENTF_KEYUP
+    f.sendInput(1, input, 28);
+  }
 }
 
 /** 字符间延迟（防目标应用处理不过来丢字符——坑：极速批量 SendInput 打字不全） */

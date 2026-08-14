@@ -71,6 +71,7 @@ async function runAll() {
     await runOnly("screen-mcp-ffi", "../screen-mcp/src/win32/ffi.test.ts", "run"); // plan 56：Win32 FFI 输入法检测（mock LCID 判定）
     await runOnly("layout-norm", "../screen-mcp/src/layout-norm.test.ts", "run");
     await runOnly("type-delay", "../screen-mcp/src/type-delay.test.ts", "run");
+    await runOnly("hotkey-parse", "../screen-mcp/src/hotkey-parse.test.ts", "run"); // plan 57：hotkey 纯修饰键解析（纯函数）
     await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
@@ -202,6 +203,10 @@ async function runAll() {
   // screen-mcp 键盘输入间隔决策测试（plan 53 Step 15——screen_type 长文本提速，纯函数零 Win32 依赖）
   const typeDelayTest = await import("../screen-mcp/src/type-delay.test.ts");
   await typeDelayTest.run();
+
+  // screen-mcp hotkey 解析测试（plan 57——纯修饰键支持，纯函数零 Win32 依赖）
+  const hotkeyParseTest = await import("../screen-mcp/src/hotkey-parse.test.ts");
+  await hotkeyParseTest.run();
 
   // session-start-env hook 测试（plan 35 约束 3 三分屏环境准备——env.md → AGENTS.md 专属节）
   const sessionStartEnvTest = await import("../../.agents/hooks/session-start-env/handler.test.ts");

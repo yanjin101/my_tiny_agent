@@ -5,11 +5,11 @@
 //   - 测试执行改串行（{name, fn} 注册 + 末尾逐测试 await——本项目模式，参考 src/ocr/ocr.test.ts）
 //   - mock 数据去盘符（proj → /mock/proj 等，no-user-path 硬规则）
 // 覆盖（plan 闭环验证目标）：
-//   1 唯一 MCP 面：server 只暴露 14 个 screen_*（tools/list 断言）——无 desktop_* 外露
+//   1 唯一 MCP 面：server 只暴露 17 个 screen_*（tools/list 断言）——无 desktop_* 外露
 //   2 screen-mcp 内部封装：dispatch 只经 ctx.call 调 desktop_*（screen-bridge.ts 是唯一依赖点）
 //   3 确定性信号：指纹（content_changed/no_progress/region 归一化/Map 上限）+ 节流 + 超时
 //   4 消化摘要：digestPerceive 窗口/区域/全屏三模式
-//   5 dispatch 映射：13 工具 → 参数转换（mock call + mock Python exec）
+//   5 dispatch 映射：17 工具 → 参数转换（mock call + mock Python exec）
 //   6 server 协议：initialize / tools/list / tools/call（成功 + 错误）
 // 不依赖真实引擎/屏幕/Python（mock call/exec 注入；桥接层 mock）。
 // =============================================================================
@@ -39,7 +39,7 @@ export async function run() {
   console.log("\n📦 screen-tools（screen 工具服务）");
 
   // ---------------------------------------------------------------------------
-  // 1. 工具定义（14 个 screen_*，无 desktop_* 外露）
+  // 1. 工具定义（17 个 screen_*，无 desktop_* 外露）
   //    （工具面唯一事实源 = screen-mcp 引擎，消费层不再维护副本——工具面验证归引擎 self-test）
   // ---------------------------------------------------------------------------
 
@@ -311,6 +311,25 @@ export async function run() {
     assert.deepEqual(calls, [["screen_input_method", {}]], "直接调引擎 screen_input_method（无 desktop_* 映射）");
     assert.equal(r.input_method, "zh", "输入法状态透传");
     assert.equal(r.hwnd, 42, "hwnd 透传");
+  });
+
+  test("dispatch：screen_icons → 引擎原生直传（plan 59 YOLO 图标检测——参数原样透传，默认全屏）", async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const call = async (tool: string, args: Record<string, unknown>) => {
+      calls.push([tool, args]);
+      return { ok: true, icons: [{ x1: 10, y1: 20, x2: 30, y2: 40, conf: 0.9 }], count: 1 };
+    };
+    const r = (await dispatchScreenTool({ call }, "screen_icons", { x: 100, y: 200, width: 400, height: 300 })) as {
+      ok: boolean;
+      count: number;
+    };
+    assert.deepEqual(calls, [["screen_icons", { x: 100, y: 200, width: 400, height: 300 }]], "参数原样透传（引擎 Number 容错）");
+    assert.equal(r.ok, true, "ok 透传");
+    assert.equal(r.count, 1, "图标数透传");
+    // 无参 → 引擎默认全屏
+    const calls2: Array<[string, Record<string, unknown>]> = [];
+    await dispatchScreenTool({ call: async (t, a) => { calls2.push([t, a]); return { ok: true, icons: [], count: 0 }; } }, "screen_icons", {});
+    assert.deepEqual(calls2, [["screen_icons", {}]], "无参透传（默认全屏语义在引擎侧）");
   });
 
   test("dispatch：未知工具抛 ERR_SCREEN_TOOL_UNKNOWN", async () => {
@@ -625,8 +644,8 @@ export async function run() {
   // 顺序执行（真正串行——沿用本项目测试模式，不 Promise.all 立即入队）
   // ---------------------------------------------------------------------------
 
-  test("startScreenToolService：白名单过滤（mock 引擎 15 工具 → 暴露 14 个 screen_*，plan 56 +screen_input_method）", async () => {
-    // 构造引擎视角 15 工具（14 暴露 + 1 内部原语 screen_window_move）
+  test("startScreenToolService：白名单过滤（mock 引擎 16 工具 → 暴露 15 个 screen_*，plan 56 +screen_input_method + plan 59 screen_icons）", async () => {
+    // 构造引擎视角 16 工具（15 暴露 + 1 内部原语 screen_window_move）
     const engineTools = [
       ...EXPOSED_TOOL_NAMES.map((n) => ({ name: n, description: `mock ${n}`, inputSchema: { type: "object", properties: {} } })),
       { name: "screen_window_move", description: "内部原语", inputSchema: { type: "object", properties: {} } },
@@ -649,21 +668,24 @@ export async function run() {
       assert.ok(tools.some((t) => t.name === "screen_windows_list"), "白名单含 screen_windows_list（hwnd 事实源——plan 36）");
       assert.ok(tools.some((t) => t.name === "screen_screen_size"), "白名单含 screen_screen_size（归一化基准——plan 36）");
       assert.ok(tools.some((t) => t.name === "screen_input_method"), "白名单含 screen_input_method（输入法检测——plan 56）");
+      assert.ok(tools.some((t) => t.name === "screen_icons"), "白名单含 screen_icons（YOLO 图标检测——plan 59）");
     } finally {
       bridge.close();
     }
   });
 
-  test("OBSERVE_TOOL_NAMES：大脑只读观察白名单 = 感知类 6 工具（操作类不在内——plan 56 只读通道约束）", () => {
+  test("OBSERVE_TOOL_NAMES：大脑只读观察白名单 = 感知类 7 工具（操作类不在内——plan 56 只读通道约束 + plan 59 screen_icons）", () => {
     // 感知类全集（读）——与 cu_act 同源引擎
     for (const observe of OBSERVE_TOOL_NAMES) {
       assert.ok(EXPOSED_TOOL_NAMES.includes(observe), `观察白名单工具 ${observe} ∈ 暴露白名单（小脑可见）`);
     }
-    assert.equal(OBSERVE_TOOL_NAMES.length, 6, "观察白名单恰 6 个（perceive/region/title/list/size/input_method）");
+    assert.equal(OBSERVE_TOOL_NAMES.length, 7, "观察白名单恰 7 个（perceive/region/title/list/size/input_method + icons）");
     // 操作类（写）不在内——大脑只决策不下手，操作经 cu_act 小脑执行
     for (const op of ["screen_act", "screen_back", "screen_click", "screen_hotkey", "screen_type", "screen_scroll_page", "screen_layout_windows", "screen_clear_obstacles"]) {
       assert.ok(!OBSERVE_TOOL_NAMES.includes(op), `操作类 ${op} 不得进观察白名单（只读通道约束）`);
     }
+    // plan 59：YOLO 视觉通道必在观察白名单（大脑 cu_observe 查图形元素——只读推理零副作用）
+    assert.ok(OBSERVE_TOOL_NAMES.includes("screen_icons"), "screen_icons ∈ 观察白名单（YOLO 视觉通道）");
   });
 
   for (const { name, fn } of tests) {

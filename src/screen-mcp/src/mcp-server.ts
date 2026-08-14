@@ -2,10 +2,11 @@
 // src/screen-mcp/src/mcp-server.ts — stdio MCP server（小脑工具通道）
 // 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/mcp-server.ts（参考源 = MYPI_REF），
 //   适配：vision import 改 ../ocr/*（复用 07 已移植 src/ocr/，不重复移植 vision 层）。
-// 工具面 = SCREEN_TOOLS（15 个契约，对齐 openhand_service/tools/types.ts；14 暴露 + screen_window_move 内部原语，plan 56 +screen_input_method）。
+// 工具面 = SCREEN_TOOLS（16 个契约，对齐 openhand_service/tools/types.ts；15 暴露 + screen_window_move 内部原语，plan 56 +screen_input_method + plan 59 screen_icons YOLO）。
 // 实现分层（design §4/§5）：
 //   - screen_perceive：截图（GDI）→ win OCR（Python 子进程，英文准）→ 消化摘要
 //   - screen_perceive_region：区域截图 → Paddle det+批量 rec（中文准）→ 双通道合并
+//   - screen_icons：区域截图 → YOLO 图标检测（本地 onnx，plan 59）→ 像素框 + 置信度
 //   - 确定性原语（标题/激活/布局/清遮挡/输入）：Win32 FFI 直调，不依赖 OCR
 // =============================================================================
 
@@ -41,6 +42,7 @@ import {
   VK,
 } from "./win32/ffi.ts";
 import { GdiCaptureSession } from "./win32/capture-session.ts";
+import { YoloEngine } from "./vision/yolo.ts";
 
 /** 截图辅助（design 2.5）：优先会话复用（消除 GDI 上下文重建），失败回退一次性捕获 */
 function captureWithSession(ctx: ScreenToolContext, x: number, y: number, w: number, h: number): Buffer {
@@ -87,6 +89,8 @@ function respondError(id: number | string | null | undefined, code: number, mess
 export interface ScreenToolContext {
   /** Paddle 引擎（懒加载单例） */
   getPaddle(): Promise<PaddleOcr>;
+  /** YOLO 图标检测引擎（plan 59 惰性单例；null = 模型缺失/加载失败——降级不阻断） */
+  getYolo(): Promise<YoloEngine | null>;
   /** 截图缓存（指纹命中不重跑 OCR） */
   cache: ScreenshotCache;
   /** 常驻 win OCR 进程（S12，null = 环境不可用，Paddle 兜底） */
@@ -469,13 +473,56 @@ async function perceiveRegion(
   return result;
 }
 
+/**
+ * YOLO 图标检测（plan 59——本地 onnx，视觉通道）：区域截图（默认全屏）→ letterbox 640
+ * → 推理 → decode（cxcywh→xyxy 回映射 + conf 过滤）→ NMS → 像素框列表。
+ * 坐标相对所选区域左上角（与 screen_perceive_region 元素语义一致）；模型缺失/推理异常
+ * → {ok:false, error}（best-effort 不阻断其他感知）。
+ */
+async function detectIcons(ctx: ScreenToolContext, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const size = getScreenSize();
+  const x = args.x !== undefined ? Number(args.x) : 0;
+  const y = args.y !== undefined ? Number(args.y) : 0;
+  const width = args.width !== undefined ? Number(args.width) : size.width - x;
+  const height = args.height !== undefined ? Number(args.height) : size.height - y;
+  // 参数校验（防非法 Bitmap / 越界区域）
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || x < 0 || y < 0 || x + width > size.width || y + height > size.height) {
+    return { ok: false, error: `ERR_SCREEN_MCP_YOLO_REGION: 非法区域 ${x},${y},${width}x${height}（屏幕 ${size.width}x${size.height}）` };
+  }
+
+  const yolo = await ctx.getYolo();
+  if (yolo === null) {
+    return { ok: false, error: "ERR_SCREEN_MCP_YOLO_MODEL: YOLO 引擎不可用（icon_detect.onnx 缺失或加载失败）" };
+  }
+
+  try {
+    const bmp = captureWithSession(ctx, x, y, width, height);
+    const { decodeBmp } = await import("../../ocr/bmp.ts");
+    const img = decodeBmp(bmp);
+    if (img.width === 0 || img.height === 0) {
+      return { ok: false, error: "ERR_SCREEN_MCP_YOLO_CAPTURE: 截图失败（空图像）" };
+    }
+    const boxes = await yolo.detect(img.rgba, img.width, img.height);
+    // 坐标保留区域相对（与 screen_perceive_region 元素一致）；像素取整 + conf 保留 3 位
+    const icons = boxes.map((b) => ({
+      x1: Math.round(b.x1),
+      y1: Math.round(b.y1),
+      x2: Math.round(b.x2),
+      y2: Math.round(b.y2),
+      conf: Math.round(b.conf * 1000) / 1000,
+    }));
+    return { ok: true, icons, count: icons.length };
+  } catch (e) {
+    return { ok: false, error: `ERR_SCREEN_MCP_YOLO: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 /** 确定性原语：窗口标题（GetWindowTextW，毫秒级，不依赖 OCR） */
 function windowTitle(hwnd: number): WindowTitleResult {
   const title = getWindowTitle(hwnd);
   const rect = getWindowRect(hwnd);
   return { cmd: "window_title", ok: title !== null, hwnd, title, rect };
 }
-
 /** 确定性原语：窗口列表（S11，对齐 nuphus desktop_windows_list——顶层 x/y/width/height 字段，toWindows 兼容） */
 function windowsList(): { windows: Array<Record<string, unknown>> } {
   const windows = listWindows().map((w) => ({
@@ -753,6 +800,7 @@ export async function startMcpServer(): Promise<void> {
   // Paddle 懒加载单例 + 常驻 win OCR（S12：环境不可用则 null，Paddle 兜底）
   // + GDI 截图会话（design 2.5：会话复用省上下文重建；启动失败回退一次性捕获）
   let paddlePromise: Promise<PaddleOcr> | null = null;
+  let yoloPromise: Promise<YoloEngine | null> | null = null; // plan 59：YOLO 惰性单例（加载失败 → null 降级）
   const winOcr = winOcrAvailable() ? new WinOcrServer() : null;
   const captureSession = new GdiCaptureSession(null); // 屏幕 DC 会话（全屏/区域/行带）
   const sessionOk = captureSession.start();
@@ -761,6 +809,15 @@ export async function startMcpServer(): Promise<void> {
     getPaddle: () => {
       if (!paddlePromise) paddlePromise = PaddleOcr.create();
       return paddlePromise;
+    },
+    getYolo: () => {
+      if (!yoloPromise) {
+        yoloPromise = YoloEngine.create().catch((e) => {
+          console.error(`[screen-mcp] YOLO 引擎加载失败（screen_icons 降级不可用）: ${e instanceof Error ? e.message : String(e)}`);
+          return null;
+        });
+      }
+      return yoloPromise;
     },
     cache: new ScreenshotCache(),
     winOcr,
@@ -783,6 +840,8 @@ export async function startMcpServer(): Promise<void> {
     screen_windows_list: async () => windowsList(),
     screen_screen_size: async () => screenSize(),
     screen_input_method: async () => inputMethod(), // plan 56：输入法检测（毫秒级零 OCR）
+    // plan 59：YOLO 图标检测（视觉通道——OCR 文本互补；本地 onnx 推理）
+    screen_icons: async (args) => detectIcons(ctx, args),
     screen_window_move: async (args) => windowMove(args),
   };
 

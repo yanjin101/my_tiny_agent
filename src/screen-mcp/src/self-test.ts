@@ -6,7 +6,7 @@
 //   ① 性能：全图 win OCR ≤0.5s / 区域 Paddle ≤1.0s / 完整感知 ≤1.5s
 //   ② 引擎：det/rec session 加载 + 批量推理
 //   ③ 确定性原语：窗口标题/布局/激活不依赖 OCR（OCR 故障时仍可用）
-//   ④ 工具面：14 个 screen_* 契约全覆盖（SCREEN_TOOLS 全契约，含内部原语——非暴露面）
+//   ④ 工具面：18 个 screen_* 契约全覆盖（SCREEN_TOOLS 全契约，含内部原语——非暴露面）
 // perf 输出各环节耗时明细（截图/win OCR/det/rec/合并），供性能分析。
 // =============================================================================
 
@@ -184,8 +184,9 @@ export async function runSelfTest(): Promise<SelfTestResult> {
   const toolNames = SCREEN_TOOLS.map((t) => t.name);
   checks.push({
     name: "tool-surface",
-    // S11：14 个工具（11 原契约 + 3 确定性原语 screen_windows_list/screen_screen_size/screen_window_move）
-    ok: toolNames.length === 14 && toolNames.includes("screen_perceive") && toolNames.includes("screen_perceive_region") && toolNames.includes("screen_windows_list"),
+    // 16 个工具（14 原契约 + 3 确定性原语 screen_windows_list/screen_screen_size/screen_window_move
+    //   + plan 56 screen_input_method + plan 59 screen_icons YOLO 图标检测）
+    ok: toolNames.length === 16 && toolNames.includes("screen_perceive") && toolNames.includes("screen_perceive_region") && toolNames.includes("screen_windows_list") && toolNames.includes("screen_icons"),
     detail: `${toolNames.length} 个工具: ${toolNames.join(", ")}`,
   });
 

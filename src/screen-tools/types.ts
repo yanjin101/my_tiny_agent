@@ -20,10 +20,11 @@ export interface ScreenToolSchema {
 }
 
 // ---------------------------------------------------------------------------
-// 暴露面白名单：引擎 SCREEN_TOOLS 15 个——含 1 个内部原语
+// 暴露面白名单：引擎 SCREEN_TOOLS 19 个——含 1 个内部原语
 //   （screen_window_move，消费层编排经 desktop_* 调用，不直接给小脑）。
-//   小脑可见工具面 = 白名单 14 个（plan 36：+screen_windows_list hwnd 事实源 +
-//   screen_screen_size 归一化基准——搭屏 workflow 能力；plan 56：+screen_input_method 输入法检测）。
+//   小脑可见工具面 = 白名单 15 个（plan 36：+screen_windows_list hwnd 事实源 +
+//   screen_screen_size 归一化基准——搭屏 workflow 能力；plan 56：+screen_input_method 输入法检测；
+//   plan 59：+screen_icons YOLO 图标检测）。
 //   **schema 单一事实源在引擎**（ScreenMcpBridge.listTools 运行时拉），本表只定
 //   暴露面（业务边界）。
 // ---------------------------------------------------------------------------
@@ -42,11 +43,13 @@ export const EXPOSED_TOOL_NAMES: readonly string[] = [
   "screen_windows_list", // plan 36 新增：hwnd 事实源（小脑枚举窗口 → 按标题匹配三窗口）
   "screen_screen_size", // plan 36 新增：归一化→绝对计算基准（搭屏 workflow 用）
   "screen_input_method", // plan 56 新增：输入法检测（毫秒级零 OCR——大脑只读观察，cu_observe 白名单含）
+  "screen_icons", // plan 59 新增：YOLO 图标检测（像素框+置信度——OCR 文本互补的视觉通道）
 ];
 
 // ---------------------------------------------------------------------------
 // plan 56：大脑只读观察白名单（cu_observe 只读通道——感知类（读），操作类不在内：
 //   大脑只决策不下手，操作类（click/type/hotkey/act/scroll/layout）只走 cu_act 小脑执行）
+// plan 59：+screen_icons（YOLO 视觉通道——只读推理零副作用，进观察白名单）
 // ---------------------------------------------------------------------------
 export const OBSERVE_TOOL_NAMES: readonly string[] = [
   "screen_perceive",
@@ -55,6 +58,7 @@ export const OBSERVE_TOOL_NAMES: readonly string[] = [
   "screen_windows_list",
   "screen_screen_size",
   "screen_input_method", // plan 56：输入法检测（毫秒级零 OCR——大脑自己看，根治盲切输入法）
+  "screen_icons", // plan 59：YOLO 图标检测（大脑查图形元素——OCR 文本互补）
 ];
 
 // ---------------------------------------------------------------------------
@@ -80,6 +84,7 @@ const SCREEN_TOOL_REQUIRED_ARGS: Readonly<Record<string, Readonly<Record<string,
   screen_windows_list: {},
   screen_screen_size: {},
   screen_input_method: {}, // plan 56：无参（前台窗口输入法状态查询）
+  screen_icons: {}, // plan 59：全可选参数（x/y/width/height——默认全屏）
 };
 
 // ---------------------------------------------------------------------------

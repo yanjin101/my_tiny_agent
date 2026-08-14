@@ -6,7 +6,7 @@
 //   McpClient 复用 src/tools/builtins/mcp/mcp-client.ts（06 已移植，签名兼容）；
 //   错误码前缀沿用 ERR_SCREEN_MCP_*。
 // 原 nuphus-mcp（Rust）被替换为自研 screen-mcp（TS：v6 双通道 + 自动放大 +
-//   low_conf + 14 个 screen_* 工具）。本桥是消费层与 screen-mcp 引擎的唯一后端
+//   low_conf + 18 个 screen_* 工具）。本桥是消费层与 screen-mcp 引擎的唯一后端
 //   入口：call(desktop_*, args) 内部映射 screen_*（工具名 + 参数 + 返回值适配），
 //   screen_* 细节不外露——小脑只见 screen_* 工具（唯一 MCP 面）。
 // 命名：从 NuphusBridge / ERR_NUPHUS_* 归位为 ScreenMcpBridge / ERR_SCREEN_MCP_*。

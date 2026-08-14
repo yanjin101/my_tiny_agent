@@ -1,7 +1,7 @@
 // =============================================================================
 // src/screen-mcp/src/types.ts — screen-mcp 类型（先类型后实现）
 // 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/types.ts（参考源 = MYPI_REF）
-// 工具契约对齐 openhand_service/tools/types.ts（15 个 screen_* 契约冻结参考：14 暴露 + 1 内部原语——plan 36 白名单扩展 + plan 56 screen_input_method），
+// 工具契约对齐 openhand_service/tools/types.ts（16 个 screen_* 契约冻结参考：15 暴露 + 1 内部原语——plan 36 白名单扩展 + plan 56 screen_input_method + plan 59 screen_icons），
 //   内部实现替换 nuphus（Paddle 批量推理 + Win32 FFI），返回结构不变——消费层零改动。
 // =============================================================================
 
@@ -21,8 +21,9 @@ export interface ScreenToolSchema {
 }
 
 /**
- * 15 个 screen_* 工具定义（契约对齐 openhand_service/tools/types.ts SCREEN_TOOLS，
- *   逐字提取冻结参考：14 暴露 + 1 内部原语——plan 36 白名单扩展 + plan 56 +screen_input_method）。
+ * 16 个 screen_* 工具定义（契约对齐 openhand_service/tools/types.ts SCREEN_TOOLS，
+ *   逐字提取冻结参考：15 暴露 + 1 内部原语——plan 36 白名单扩展 + plan 56 +screen_input_method
+ *   + plan 59 screen_icons）。
  * 新增工具须两边同步。
  */
 export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
@@ -157,6 +158,20 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
     description:
       "确定性输入法检测（plan 56，Win32 GetKeyboardLayout，毫秒级零 OCR）：返回当前前台窗口输入法状态 {ok, input_method: en|zh|null, hwnd, window_title}——input_method=null 表示无前台窗口/LCID 无法判定。**用于输入前确认输入法**（大脑/小脑输入前查状态，根治盲切输入法）。",
     inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "screen_icons",
+    description:
+      "YOLO 图标检测（plan 59——本地 onnx 推理 icon_detect.onnx，返回像素框+置信度，OCR 文本互补）：截取屏幕区域 {x,y,width,height}（可选，默认全屏）→ letterbox 640 → 推理 → cxcywh→xyxy 回映射 + conf 过滤（0.25）+ NMS（iou 0.5）→ 返回检测到的图标/按钮像素框列表。**坐标相对所选区域左上角**（默认全屏 = 屏幕绝对坐标）。返回 {ok, icons: [{x1,y1,x2,y2,conf}], count}；模型缺失/推理异常 → {ok:false, error}（不阻断其他感知）。**用途**：识别图形元素（图标/按钮——OCR 读不了的），与 OCR 文本互补构成大脑眼睛完整感知。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        x: { type: "number", description: "可选：区域左上角 x（屏幕绝对坐标，默认 0）" },
+        y: { type: "number", description: "可选：区域左上角 y（默认 0）" },
+        width: { type: "number", description: "可选：区域宽（默认 = 屏幕宽 - x）" },
+        height: { type: "number", description: "可选：区域高（默认 = 屏幕高 - y）" },
+      },
+    },
   },
   {
     name: "screen_window_move",

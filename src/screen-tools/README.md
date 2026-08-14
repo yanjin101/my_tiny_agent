@@ -4,7 +4,7 @@ screen 工具服务的**消费层**——小脑唯一 MCP 面（MCP stdio / stre
 
 ## 是什么
 
-screen 工具服务 = 大脑（本 agent）控制小脑（kimi）操作屏幕的唯一通道：**14 个 screen_* 工具**（暴露面白名单，见 types.ts `EXPOSED_TOOL_NAMES`），经 MCP server 暴露给 kimi 会话。screen-mcp 引擎细节（截图 + v6 双通道 OCR + 择优 + digest 确定性信号）由 `ScreenMcpBridge` 封装，小脑只见 screen_*，不见 desktop_* 内部原语。**plan 56：新增 `OBSERVE_TOOL_NAMES`（感知类白名单 6 个：perceive/region/title/list/size/input_method）——brain-link cu_observe 只读观察通道用（大脑眼睛，同步返回）**。
+screen 工具服务 = 大脑（本 agent）控制小脑（kimi）操作屏幕的唯一通道：**15 个暴露 screen_* 工具**（暴露面白名单，见 types.ts `EXPOSED_TOOL_NAMES`），经 MCP server 暴露给 kimi 会话。screen-mcp 引擎细节（截图 + v6 双通道 OCR + 择优 + digest 确定性信号 + YOLO 图标检测）由 `ScreenMcpBridge` 封装，小脑只见 screen_*，不见 desktop_* 内部原语。**plan 56/59：`OBSERVE_TOOL_NAMES`（感知类白名单 7 个：perceive/region/title/list/size/input_method/icons）——brain-link cu_observe 只读观察通道用（大脑眼睛，同步返回）**。
 
 **链路（08 移植，computer-use 未注册拍板延续）**：
 - `index.ts` 门面组装：`ScreenMcpBridge`（spawn 自研 screen-mcp）+ `dispatchScreenTool`（14 工具分发）+ `startScreenToolServer`（stdio 协议）

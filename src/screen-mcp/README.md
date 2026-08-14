@@ -1,6 +1,6 @@
 # screen-mcp
 
-screen 工具服务的**引擎**（自研 MCP server：截图 + Win32 FFI + v6 双通道 OCR + 自动放大 + 14 个 screen_* 工具）。移植自参考源 `mcp_service/mcp_tools/screen-mcp/`（参考源 = MYPI_REF），09 移植：复制实现 + scope 原语解耦改造——**vision 层不重复移植**，复用 07 已移植的 `src/ocr/`（同源，import 改为 `../ocr/*`）。
+screen 工具服务的**引擎**（自研 MCP server：截图 + Win32 FFI + v6 双通道 OCR + 自动放大 + YOLO 图标检测 + 15 个暴露 screen_* 工具）。移植自参考源 `mcp_service/mcp_tools/screen-mcp/`（参考源 = MYPI_REF），09 移植：复制实现 + scope 原语解耦改造——**vision 层不重复移植**，复用 07 已移植的 `src/ocr/`（同源，import 改为 `../ocr/*`）。
 
 ## 是什么
 

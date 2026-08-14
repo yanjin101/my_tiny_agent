@@ -28,7 +28,7 @@ export {
   type ScreenToolServerOptions,
   type ScreenToolSchema,
   EXPOSED_TOOL_NAMES,
-  OBSERVE_TOOL_NAMES, // plan 56：大脑只读观察白名单（cu_observe 用——感知类 6 工具）
+  OBSERVE_TOOL_NAMES, // plan 56：大脑只读观察白名单（cu_observe 用——感知类 7 工具，plan 59 +screen_icons）
   digestPerceive,
   extractPerceive,
   trackProgress,
@@ -48,7 +48,7 @@ export async function startScreenToolService(options: {
   server?: Omit<ScreenToolServerOptions, "call" | "tools">;
 }): Promise<{ server: ScreenToolServer; bridge: ScreenMcpBridge; tools: MCPToolInfo[] }> {
   const bridge = new ScreenMcpBridge(options.bridge);
-  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 14 个，plan 56 +screen_input_method）
+  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 15 个，plan 56 +screen_input_method + plan 59 screen_icons）
   const tools = (await bridge.listTools()).filter((t) => EXPOSED_TOOL_NAMES.includes(t.name));
   const server = startScreenToolServer({
     ...options.server,
@@ -65,7 +65,7 @@ export async function startScreenToolServiceHttp(options: {
 }): Promise<{ server: import("./http-mcp.ts").HttpMcpServer; bridge: ScreenMcpBridge }> {
   const { startHttpMcpServer } = await import("./http-mcp.ts");
   const bridge = new ScreenMcpBridge(options.bridge);
-  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 14 个，plan 56 +screen_input_method）
+  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 15 个，plan 56 +screen_input_method + plan 59 screen_icons）
   const tools = (await bridge.listTools()).filter((t) => EXPOSED_TOOL_NAMES.includes(t.name));
   const server = await startHttpMcpServer({
     port: options.port,

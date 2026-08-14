@@ -72,6 +72,7 @@ async function runAll() {
     await runOnly("layout-norm", "../screen-mcp/src/layout-norm.test.ts", "run");
     await runOnly("type-delay", "../screen-mcp/src/type-delay.test.ts", "run");
     await runOnly("hotkey-parse", "../screen-mcp/src/hotkey-parse.test.ts", "run"); // plan 57：hotkey 纯修饰键解析（纯函数）
+    await runOnly("yolo", "../screen-mcp/src/vision/yolo.test.ts", "run"); // plan 59：YOLO 图标检测纯函数（letterbox/decode/nms——零真实模型）
     await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
@@ -207,6 +208,10 @@ async function runAll() {
   // screen-mcp hotkey 解析测试（plan 57——纯修饰键支持，纯函数零 Win32 依赖）
   const hotkeyParseTest = await import("../screen-mcp/src/hotkey-parse.test.ts");
   await hotkeyParseTest.run();
+
+  // screen-mcp YOLO 图标检测纯函数测试（plan 59——letterbox/decode/nms，mock 零真实模型）
+  const yoloTest = await import("../screen-mcp/src/vision/yolo.test.ts");
+  await yoloTest.run();
 
   // session-start-env hook 测试（plan 35 约束 3 三分屏环境准备——env.md → AGENTS.md 专属节）
   const sessionStartEnvTest = await import("../../.agents/hooks/session-start-env/handler.test.ts");

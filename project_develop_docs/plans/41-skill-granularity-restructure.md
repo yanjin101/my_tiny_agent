@@ -1,4 +1,4 @@
-# Plan: 41-workflow-granularity-restructure — 工作流粒度重构（阶段化 + 红线分层）
+# Plan: 41-skill-granularity-restructure — 工作流粒度重构（阶段化 + 红线分层）
 
 > 创建日期: 2026-08-13 23:00
 > 场景: 用户拍板工作流粒度重构——develop-workflow 单文件 281 行全量注入导致"上下文占用过大时遗忘不遵循"；参考 kimi-code agent-core-dev skill 体系拆「入口 + 阶段 + 主题」，消费模式改「入口注入 + 阶段文件按需 Read」，red lines 三层分层。防腐化（skill-freshness check）用户拍板先拆后补（后续 plan）。

@@ -55,9 +55,10 @@ whenToUse: 用户要求端到端测试 / 验收功能结果 / 验证"给个 goal
 
 ### Step 2：执行（系统自主闭环）
 
-- **前置准备（pit80 同源预防，已兑现落点）**：`e2e_spawn` 前检查 `.mypi/openhands/e2e-mcp-brain/engine.state` 的 `execution_status`——非 `idle` → 重置为 idle（上次实验状态残留会导致 e2e_spawn 报"goal 要求状态 ∈ [idle]，当前 finished/running"；pit80：机制自证误当验收判据 + e2e-mcp 状态残留）
+- **前置准备 1（pit80 同源预防，已兑现落点）**：`e2e_spawn` 前检查 `.mypi/openhands/e2e-mcp-brain/engine.state` 的 `execution_status`——非 `idle` → 重置为 idle（上次实验状态残留会导致 e2e_spawn 报"goal 要求状态 ∈ [idle]，当前 finished/running"；pit80：机制自证误当验收判据 + e2e-mcp 状态残留）
+- **前置准备 2（pit87 同源预防）**：`/new` 会话前先确认 e2e-mcp 服务就绪（探测 8126 可连 / service status）——kimi MCP 挂载点 = 会话启动 `connectAll`，服务未起就开新会话 = 必然 fetch failed 且 /reload 不重载 MCP（pit87：MCP 挂载时点 = 会话启动，失败必须 /new）
 - `e2e_spawn {goal, acceptance}` → 建大脑会话给 goal（唯一动手步骤）
-- 后台 `e2e_observe` 轮询（run_in_background，不前台 sleep——坑 11/51/56）→ 等完成通知
+- **观测 = CronCreate 定时唤醒（pit82：主 agent 侧定时监督归属 = CronCreate 程序化，禁止后台子 agent / bash sleep 轮询）**——`CronCreate` 建每 30-60s fire 定时任务（prompt = "观察大脑会话 {id} 进度"）→ fire 时主 agent 自己调 `e2e_observe` 看进度 → 转达用户 → 不判停滞不介入 → 会话 finished 后 `CronDelete` 清理
 - `e2e_result` → 拿 final_response + errHits（机制证据，仅作参考不作验收）
 - 主 agent 零执行指令：不 curl 打 API、不读 jsonl、不 CDP、不干预执行
 

@@ -25,7 +25,7 @@ Orient → Design → Implement → Test → Verify
 
 ## 阶段推进（workflow 强制——plan 48 拍板）
 
-> **本 skill 是知识源（怎么写），阶段推进走 workflow（强制门禁）**——两存并行职责分工明确（2026-08-14 拍板）。
+> **本 skill 是知识源（怎么写），阶段推进走 workflow（强制门禁）**——两存并行职责分工明确（已拍板）。
 
 主 agent 开发时每阶段干完跑：
 

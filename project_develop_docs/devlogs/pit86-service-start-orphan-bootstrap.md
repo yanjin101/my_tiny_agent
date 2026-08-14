@@ -1,6 +1,6 @@
 # pit86: service start 端口预检无孤儿兜底——残留进程占端口直接报错卡壳
 
-> 创建日期: 2026-08-14
+> 创建日期: 2026-08-14 10:37
 > 场景: 端到端测试前置拉起服务时，`service start` 报 `ERR_SERVICE_PORT_BUSY`（screen-tools 8123 被 PID 3212 残留进程占用），主 agent 被迫手动 `service stop` 清理后再 start——"先清理再启动"的决策抛给了 agent。
 
 ## 现象

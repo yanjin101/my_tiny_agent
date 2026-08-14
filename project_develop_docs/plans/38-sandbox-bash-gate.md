@@ -4,7 +4,7 @@
 > 场景: 大脑自治闭环需要读写自身 workspace 文件（复盘迭代：workflow/坑记录/审计），当前 Bash 无条件 reject（plan 35）——扩展为**沙箱门控**（底座功能，用户拍板：先做好沙箱，再研究先验知识 API）。
 > 状态：已完成（2026-08-13 收尾——实现/审查/处置全绿；**方向重定向：沙箱机制废弃**——集成验证实测发现 ACP 审批时点 tool_call 只有 title='Bash'、无命令内容（kimi 审批先于命令提交），沙箱路径判定拿不到命令不可行；用户拍板"不搞沙箱机制，太重了，通过限制工具面实现"——大脑文件读写改由 **plan 40 cu_save_* 工具面**承接（初拟名 cu_file_*，2026-08-13 拍板定名 cu_save_*：命令内写死路径，见 plan 40）；本 plan 实现（decideBashSandbox）**保留作参考但不再接线**）
 > 关联 spec: `project_develop_docs/specs/modules/approval-gate.md`（沙箱门控登记——方向重定向后标注废弃）
-> 关联 design: `project_develop_docs/designs/modules/approval-gate-sandbox.md`
+> 关联 design: `project_develop_docs/designs/archive/approval-gate-sandbox-2026-08-13-abandoned.md`（plan 38 沙箱机制废弃，2026-08-15 归档）
 > Blocked by: plan 37（已完成——沙箱门控为其复测暴露的大脑执行能力底座）
 
 ## 变更范围

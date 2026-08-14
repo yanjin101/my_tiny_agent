@@ -16,6 +16,7 @@
 ```mermaid
 graph TD
     subgraph "cordis 框架（node_modules，隔离第三方）"
+19
         CORDIS[@deepseek-ai/cordis<br/>Context/Service/plugin/inject]
     end
     subgraph "cordis-host 宿主（src/cordis-host）"

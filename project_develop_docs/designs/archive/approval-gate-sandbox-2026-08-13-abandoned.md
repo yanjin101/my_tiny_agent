@@ -1,5 +1,6 @@
 # approval-gate 沙箱门控设计
 
+> 归档日期: 2026-08-15（plan 38 沙箱机制废弃——2026-08-13 用户拍板"不搞沙箱机制，太重了，通过限制工具面实现"；大脑文件写改由 plan 40 cu_save_* 工具面承接，见 `specs/modules/approval-gate.md`「方向重定向」节）
 > 创建日期: 2026-08-13 03:30
 > 场景: 大脑自治闭环需要读写自身 workspace 文件（复盘迭代），当前 Bash 无条件 reject（plan 35）——扩展为**沙箱门控**（只放行 workspace 内文件读写，其他全 reject）。底座功能（用户拍板：先做好沙箱，再研究先验知识 API）。
 > 关联 spec: `project_develop_docs/specs/modules/approval-gate.md`（沙箱门控登记）

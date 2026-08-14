@@ -104,23 +104,23 @@
 | 4 | 主 agent cron | 判停滞介入（v1）vs 空闲唤醒提醒（v2） | **空闲唤醒提醒** | 停滞判定已归官方 goal 循环（PAUSED/ERROR/STUCK 早停），cron 若再自主介入 = 裁判职责残留，降级为提醒用户看进度 |
 | 5 | 环境准备约束 | 工具门（cu_env_check 硬前提）vs 身份级注入（system prompt）vs SessionStart hook 机制 | **SessionStart hook + 环境文件 + AGENTS 注入** | "出发点就错了"——用户要的不是机械锁（工具门），是"任务开始执行的机制"（创建时注入，重启时重读环境文件）；SessionStart hook（kimi 原生，startup/resume 触发，已实证 kimi acp 执行）是任务开始机制，环境文件 = 用户最新指示（动态），AGENTS.md = 注入通道 |
 
-## 角色-工具面分层（v2 修订）
+## 角色-工具面分层（v2 修订，plan 53 后更新）
 
 ```
-主 agent（观测者）──▶ e2e MCP（观测工具面：e2e_observe / e2e_intervene / e2e_result）
+主 agent（观测者）──▶ e2e MCP（观测工具面：e2e_observe / e2e_events / e2e_intervene / e2e_result / e2e_steer）
     │                  只挂 e2e MCP——看不到 cu_*/screen_*（约束工具面）
-    │                  e2e_spawn（建大脑给 goal，官方 goal 循环）
+    │                  e2e_spawn（建大脑给 goal，方案 C 纯注入驱动——弃官方 goal 循环，plan 53 Step 8）
     │                  ⚠️ 只观测 + 用户叫停才介入（不自主判停滞）
     ▼
-大脑（闭环执行者）──▶ brain-control cu_*（cu_run / cu_get_events / cu_review / cu_abort）
-    │                  大脑自主闭环（写 workflow → 驱动小脑 → 观察 → 复盘 → 迭代）
+大脑（闭环执行者）──▶ brain-link cu_*（cu_act / cu_status / cu_get_events / cu_trace）
+    │                  大脑自主闭环（决策下一步 → cu_act 单动作下发 → 被注入唤醒 → 复盘 → 迭代）
     ▼
-小脑（执行者）──────▶ screen-tools screen_*（感知/操作）
+小脑（纯执行器）──────▶ screen-tools screen_*（感知/操作）——brain-link 直调（Step 15 确定性执行，不经小脑 LLM）
     ▼
-裁判（程序化）──────▶ 官方 judge_goal（LLM 裁判）+ errHits（确定性验收）——抽离出主 agent
+裁判（程序化）──────▶ errHits 确定性验收 + 大脑自主判断（结论 JSON）——抽离出主 agent
 ```
 
-**主 agent 观测流程（v2）**：`service start` → `e2e_spawn`（注入 goal + 验收标准，官方 goal 循环）→ **和用户一起 `e2e_observe` 看进度**（不自主判停滞）→ **用户叫停时 `e2e_intervene`**（终止 goal / 切回开发）→ `e2e_result` 收结论（程序判定 errHits）→ `service stop`。停滞判定归官方 goal 循环早停，主 agent cron 只做空闲唤醒提醒。
+**主 agent 观测流程（v2 + plan 53）**：`service start` → `e2e_spawn`（注入 goal + 验收标准，方案 C 纯注入驱动）→ **和用户一起 `e2e_observe` 看进度**（不自主判停滞）→ **用户叫停时 `e2e_intervene`**（stop_goal 命令链 / abort / finish）→ 主 agent 纠偏走 `e2e_steer`（run=false 纯入队，不打断）→ `e2e_result` 收结论（程序判定 errHits）→ `service stop`。停滞判定归大脑自主判断 + hook 事件驱动（无官方 goal 循环），主 agent cron 只做空闲唤醒提醒。
 
 ## 裁判职责抽离（v2 新增，核心）
 

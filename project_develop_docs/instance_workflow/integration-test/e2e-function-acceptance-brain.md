@@ -39,7 +39,7 @@
 
 1. `mytiny-service start`（后台）+ e2e-mcp 8126 拉起（后台）→ status 确认
 2. `e2e_spawn { goal, acceptance }` → 拿会话 id（唯一动手步骤）
-3. 后台 `e2e_observe` 轮询（run_in_background）→ 等完成通知
+3. **观测 = CronCreate 定时唤醒**（pit82：主 agent 侧定时监督归属 = CronCreate 程序化——**禁止后台子 agent 轮询 / bash sleep 轮询**；fire 时主 agent 自己调 `e2e_observe` 看进度 → 转达用户 → 不判停滞不介入）→ 会话 finished → `e2e_result` 收结论 → CronDelete 清理
 4. `e2e_result` → 拿 final_response + errHits
 5. **结果验收**：`node check-mermaid.mjs project_develop_docs/designs/agent-core-port.md` 独立核对 vs final_response（判定一致 + 定位一致 = 通过）
 6. `service stop` 收尾

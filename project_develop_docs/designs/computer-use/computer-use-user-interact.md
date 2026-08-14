@@ -3,6 +3,7 @@
 > 创建日期: 2026-08-13 01:00
 > 场景: e2e 验证实证后定稿 computer_use 类 goal 的完整用户交互链路——搭屏（goal 前置）→ 执行 → stop（一体停止），封装为 `computer_use_user_interact` 层，与通用"大脑控制小脑"机制解耦；补小脑搭屏能力（hwnd 通道 + 归一化坐标），stop 语义程序保障。
 > 关联 spec: `project_develop_docs/specs/computer-use/computer-use-user-interact.md`
+> 演进标注（2026-08-15，plan 53 Step 15）：本文描述 plan 37 时代形态（cu_run 小脑执行 workflow）——**小脑已改确定性执行**（brain-link 直调 screen-tools，cu_run/7 个生命周期工具已删）：搭屏 = 大脑拆原子 screen_* 步骤逐个 cu_act 下发（plan 53 Step 15）；stop 收尾无需要停的小脑。本文保留历史设计供追溯，机制细节以 spec `computer-use-user-interact.md` + `cerebellum-hook-event-driven.md` 为准。
 
 ## 目标终态
 

@@ -12,8 +12,8 @@
 ### 什么要做
 
 - `src/openhands-tools/` 模块（消费方独立目录，与 openhands-mcp/serve 对称）+ 测试
-- **cu_* 工具面（brain-link，10 工具）**：cu_run（workflow **路径读取注入全文**——server 读文件注入 instruction）/ cu_abort / cu_resume / cu_pause / cu_interrupt / cu_confirm / cu_finish / cu_cleanup / cu_status / cu_get_events（长轮询）——**cu_review 已移除（plan 40 收尾）**：复盘沉淀改为方法论 skill（review skill）+ cu_save_* 命令（独立 stdio MCP，见决策表）
-- **e2e_* 工具面（e2e-mcp，4 工具）**：e2e_spawn（官方 goal 循环启动——**computer_use 类 goal 走 computer-use-user-interact 封装层注入**（搭屏前置 + computer_use 执行纪律 + 闭环协议引用），非 computer_use 回退通用模板）/ e2e_observe（进度快照，无副作用）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
+- **cu_* 工具面（brain-link，4 工具）**：cu_act（**单动作确定性执行**——brain-link 直接调 screen-tools（8123），不经小脑 LLM 文本注入（plan 53 Step 15）/ cu_status（上次执行结果 + step + stalled）/ cu_get_events（增量事件长轮询）/ cu_trace（全量事件历史回溯，壳事件搜索封装）——**cu_review 已移除（plan 40 收尾）**：复盘沉淀改为方法论 skill（review skill）+ cu_save_* 命令（独立 stdio MCP，见决策表）；**7 个生命周期工具已删（plan 53 Step 15）**：cu_pause/cu_interrupt/cu_resume/cu_abort/cu_confirm/cu_finish/cu_cleanup——小脑改确定性执行后无 LLM run，8 态控制失去对象
+- **e2e_* 工具面（e2e-mcp，6 工具）**：e2e_spawn（**方案 C 纯注入驱动——普通会话 + 注入闭环指令，弃官方 goal 循环（plan 53 Step 8）**；**computer_use 类 goal 走 computer-use-user-interact 封装层注入**（搭屏前置 + computer_use 执行纪律 + 闭环协议引用），非 computer_use 回退通用模板）/ e2e_observe（进度快照，无副作用）/ e2e_events（事件流观测——壳事件 API，与观测页同源，plan 53）/ e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ e2e_steer（主 agent → 大脑外部注入，run=false 纯入队，plan 53 Step 16）/ e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 - **http-mcp.ts**：MCP streamable-http 传输层（共享，brain-link/e2e-mcp 两用）
 - **timeout.ts**：withTimeout 超时包装（零依赖）
 - **MCP 协议**：brain-link 手写 stdio JSON-RPC 2.0（对齐参考源，协议版本 2024-11-05）；e2e-mcp 用官方 SDK（McpServer + StdioServerTransport + streamableHttp，SDK 1.30.0 已装）
@@ -57,8 +57,8 @@
 
 ## 测试接缝（Seam）
 
-- **主接缝 1** = `src/openhands-tools/brain-link.test.ts`（参考源照搬）：虚拟 stdio PairIO 注入，测 initialize / tools-list（10 个 cu_* 全在、brain_* 全不在、**cu_review 不在**——plan 40 移除）/ ping / 未知工具 isError
-- **主接缝 2** = `src/openhands-tools/e2e-mcp.test.ts`（参考源照搬 + SKILL.md 内联适配）：mock client 注入（setClientFactory 记录 goalStart/goalStop/status/abort/finish/result 调用），测工具面只含 e2e_* / spawn 必填校验 / observe 快照 / intervene 三分发 + 未知拒绝 / result errHits 验收三分支
+- **主接缝 1** = `src/openhands-tools/brain-link.test.ts`（参考源照搬）：虚拟 stdio PairIO 注入，测 initialize / tools-list（4 个 cu_* 全在、brain_* 全不在、**cu_review 不在**——plan 40 移除、**7 个生命周期工具不在**——plan 53 Step 15）/ ping / 未知工具 isError
+- **主接缝 2** = `src/openhands-tools/e2e-mcp.test.ts`（参考源照搬 + SKILL.md 内联适配）：mock client 注入（setClientFactory 记录 goalStart/goalStop/status/abort/finish/result 调用），测工具面只含 e2e_*（6 工具）/ spawn 必填校验 / observe 快照 / intervene 三分发 + 未知拒绝 / result errHits 验收三分支 / e2e_steer 入队
 - 真实壳调用（REST/WS 集成）不在单测覆盖（参考源同：e2e 阶段验证）
 - 全量验收 = `npm run verify`
 
@@ -85,11 +85,13 @@ export interface ToolDef {
   inputSchema: Record<string, unknown>;
 }
 
-// brain-link：cu_* 工具（cu_run/cu_abort/cu_resume/cu_pause/cu_interrupt/
-//   cu_confirm/cu_finish/cu_cleanup/cu_status/cu_get_events——10 工具；cu_review
-//   已移除（plan 40 收尾：复盘 → review skill + cu_save_* 独立 stdio MCP））
+// brain-link：cu_* 工具（cu_act/cu_status/cu_get_events/cu_trace——4 工具；cu_review
+//   已移除（plan 40 收尾：复盘 → review skill + cu_save_* 独立 stdio MCP）；
+//   cu_pause/cu_interrupt/cu_resume/cu_abort/cu_confirm/cu_finish/cu_cleanup 已删
+//   （plan 53 Step 15：小脑确定性执行无 LLM run，生命周期控制失去对象））
 //   - startBrainLinkServer({input, output, toolTimeoutMs?, goalMemoryRoot?}) 手写 stdio MCP
 //   - 大脑控制小脑（http 长驻 :8125，service 托管）
+//   - cu_act 直接调 screen-tools（8123）执行（Step 15 确定性执行，不经小脑 LLM）
 
 // brain-save-mcp（plan 40）：cu_save_* 3 工具（cu_save_workflow/cu_save_pitfall/
 //   cu_save_audit——命令内写死目标路径，wrap-before-exposing：大脑不传 path，零逃逸面）
@@ -97,9 +99,10 @@ export interface ToolDef {
 //     cu_save = 写自己 workspace 文件本地操作）；壳为大脑会话 spawn，进程随会话生灭
 //   - startBrainSaveMcpServer({input, output, goalMemoryRoot?}) 官方 SDK（McpServer + StdioServerTransport）
 
-// e2e-mcp：e2e_* 4 工具（e2e_spawn/e2e_observe/e2e_intervene/e2e_result）
+// e2e-mcp：e2e_* 6 工具（e2e_spawn/e2e_observe/e2e_events/e2e_intervene/e2e_steer/e2e_result）
 //   - setClientFactory(factory) 测试注入；handleCall(tool, args) 直接调用（不经协议层）
-//   - 官方 goal 循环（goalStart/goalStop/goalResume/result）+ errHits 确定性验收
+//   - 方案 C 纯注入驱动（弃官方 goal 循环，plan 53 Step 8）+ errHits 确定性验收
+//   - e2e_steer：主 agent → 大脑外部注入（run=false 纯入队，plan 53 Step 16）
 
 // http-mcp.ts：startHttpMcpServer(options)（streamable-http 传输层，共享）
 // timeout.ts：withTimeout(promise, ms, label) → TimeoutError
@@ -121,8 +124,8 @@ ERR_OPENHANDS_TOOLS_UNKNOWN_TOOL / ERR_OPENHANDS_TOOLS_SAVE_GOALKEY / ERR_OPENHA
 ## 成功标准
 
 - [ ] `npm run typecheck` / `npm run test` / `npm run check` / `npm run verify` 全过
-- [ ] brain-link.test.ts 全绿（10 cu_* 工具面 + 无 cu_review 断言）
-- [ ] e2e-mcp.test.ts 全绿（4 e2e_* + spawn 必填 + intervene 分发 + result errHits 三分支）
+- [ ] brain-link.test.ts 全绿（4 cu_* 工具面 + 无 cu_review/无生命周期工具断言）
+- [ ] e2e-mcp.test.ts 全绿（6 e2e_* + spawn 必填 + intervene 分发 + result errHits 三分支 + e2e_steer 入队）
 - [ ] 无 screen 链路 import：`grep -rn "dispatch\|screen-bridge\|digest\|layout\|throttle\|screen-mcp" src/openhands-tools/` 无 import 命中
 - [ ] 无硬编码路径：`grep -rn "mcp_service\|computer_use_goal_runtime" src/openhands-tools/` 无命中（注释除外）
 - [ ] 无 `let brainClient` 模块级残留（per-session keyed 状态）

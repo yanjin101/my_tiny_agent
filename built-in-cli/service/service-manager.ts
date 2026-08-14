@@ -4,7 +4,7 @@
 //   - ROOT 去盘符硬编码（no-user-path 硬规则）：SERVICE_PROJECT_ROOT ?? import.meta.url 上溯 3 级
 //   - 目录：PID_FILE = <ROOT>/.mypi/service/service.pid.json（参考源 goal_runtime/.run 不适配本项目）
 //   - 服务注册表 6+1 个（B1 决策）：screen-tools（本仓真实消费方）/ openhands-mcp（控制面
-//     service，plan 27——内部托管 followup mcp，独立 steer-mcp 8127 已停用移除（steer→followup 改名 2026-08-13））/ brain-dashboard
+//     service，plan 27——内部托管 followup mcp，独立 steer-mcp 8127 已停用移除（steer→followup 改名））/ brain-dashboard
 //     （观测页静态托管，plan 28——node:http 自包含 + 薄转发壳 REST）/ e2e-mcp（主 agent
 //     观测工具面，plan 33——e2e_spawn/observe/intervene/result + http 8126，主 agent 只挂
 //     e2e MCP）/ brain-link（约束 1 落地，plan 34——大脑会话挂 brain-link cu_* 工具面驱动
@@ -134,11 +134,11 @@ export function serviceDefs(env: { projectRoot: string; agentServerPy?: string; 
     },
     {
       // openhands-mcp 控制面 service（plan 27：service 级 + HTTP JSON API + 内部托管 followup mcp；
-      // 原独立 steer-mcp server 8127 停用移除——followup_start/followup_status 注册进 openhands-mcp 工具面（steer→followup 改名 2026-08-13））
+      // 原独立 steer-mcp server 8127 停用移除——followup_start/followup_status 注册进 openhands-mcp 工具面（steer→followup 改名））
       key: "openhands-mcp",
       command: process.execPath, // node（tsx cli.mjs 由 node 直接执行）
       args: [tsxCli, join(env.projectRoot, "src", "openhands-mcp", "main.ts"), "--http", "--port", String(PORTS.openhandsMcp)],
-      // e2e 测试发现缺口（2026-08-11）：未注入 OPENHANDS_BASE_URL → openhands-mcp 用 InMemoryTransport
+      // e2e 测试发现缺口：未注入 OPENHANDS_BASE_URL → openhands-mcp 用 InMemoryTransport
       // （goal/run 不连真实壳，壳侧无会话、观测页看不到）。agent-server 配置时注入真实壳地址；
       // 未配置 → 不注入（InMemory 兜底，B1 精神——agent-server 缺配置不阻塞 openhands-mcp 启动）
       env:
@@ -350,7 +350,7 @@ export const defaultIo: ServiceIo = {
 // screen-mcp（自研 MCP 引擎）/ idle-watchdog（agent-server 空闲回收 watchdog，plan 29）/
 // e2e-mcp（主 agent 观测工具面，plan 33——新增服务必须同步 ORPHAN_PATTERNS，防占 8126 端口）/
 // brain-link（约束 1 托管，plan 34——大脑驱动小脑工具面，防占 8125 端口）。
-// pit 79 修复（2026-08-11）：① agent_server → openhands\.agent_server（精确匹配
+// pit 79 修复：① agent_server → openhands\.agent_server（精确匹配
 //   `python -m openhands.agent_server`，防误伤命令行含 SERVICE_AGENT_SERVER_* env 的自身进程）；
 //   ② 枚举用 -cmatch（大小写敏感）——env 变量名大写 AGENT_SERVER 不再匹配小写模式。
 // 对抗式审查 F5：idle-watchdog → idle-watchdog\.ts（精确匹配实际命令行

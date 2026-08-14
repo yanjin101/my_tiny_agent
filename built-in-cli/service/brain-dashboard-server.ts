@@ -16,7 +16,7 @@
 // =============================================================================
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -375,6 +375,30 @@ export async function startBrainDashboardServer(options: BrainDashboardOptions =
       if (data === null) return;
       const items = (data as Record<string, unknown>)?.items;
       json(res, 200, { ok: true, items: Array.isArray(items) ? items : [] });
+      return;
+    }
+
+    // ---- GET /api/events/{sessionId} — 本地历史回退（读记录端 C 落盘 traces/events/，壳挂时观测页仍可看历史）----
+    if (method === "GET" && path.startsWith("/api/events/")) {
+      let id: string;
+      try { id = decodeURIComponent(path.slice("/api/events/".length)); }
+      catch { id = ""; } // 非法 %XX → 400
+      if (!safeSessionId(id)) {
+        json(res, 400, { ok: false, code: "ERR_BRAIN_DASHBOARD_PARAM", message: "sessionId 非法（文件名安全校验失败）" });
+        return;
+      }
+      const limit = parseLimit(url.searchParams.get("limit"), 200) ?? 200;
+      try {
+        const file = join(eventsDir, `${id}.jsonl`);
+        if (!existsSync(file)) { json(res, 200, { ok: true, events: [], total: 0 }); return; }
+        const raw = readFileSync(file, "utf-8");
+        const lines = raw.split("\n").filter((l) => l.trim().length > 0);
+        const tail = lines.slice(-limit);
+        const events = tail.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((x) => x !== null);
+        json(res, 200, { ok: true, events, total: lines.length });
+      } catch (e) {
+        json(res, 500, { ok: false, code: "ERR_BRAIN_DASHBOARD_EVENTS_READ", message: `本地事件读取失败: ${e instanceof Error ? e.message : String(e)}` });
+      }
       return;
     }
 

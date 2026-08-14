@@ -26,7 +26,8 @@ let shellBase = localStorage.getItem(LS_KEY) || window.SHELL_BASE_URL || DEFAULT
 let sessions = [];
 let brainSessionId = null;
 let cbSessionId = null;
-let userOverride = { brain: false, cb: false }; // 🟡-5 处置（agent-98）：用户手动选择后不被 30s 自动选择覆盖
+// 手动选择仅当前页面会话内有效（30s tick 不覆盖）；刷新重置 → 自动选最新（pit92：不持久化——持久化会锁定旧手动选择导致面板错位）
+let userOverride = { brain: false, cb: false };
 let wsBrain = null;
 let wsCb = null;
 let lastBrainId = null;
@@ -131,31 +132,34 @@ async function loadSessions() {
     const cbSel = $("cb-select");
     brainSel.innerHTML = '<option value="">自动</option>';
     cbSel.innerHTML = '<option value="">自动</option>';
+    // 分类过滤：左端（小脑）只列 cerebellum 会话、右端（大脑）只列 brain 会话——防选错端导致面板错位（pit93-3）
     for (const s of sessions) {
+      const c = classifySession(s);
       const label = `${String(s.id).slice(0, 8)} [${s.execution_status}]`;
-      brainSel.appendChild(new Option(label, s.id));
-      cbSel.appendChild(new Option(label, s.id));
+      if (c === "cerebellum") cbSel.appendChild(new Option(label, s.id));
+      if (c === "brain") brainSel.appendChild(new Option(label, s.id));
     }
-    // 默认选择：活跃（running/paused/waiting）优先，按分类识别；兜底按 created_at 最新两个
+    // 默认选择：分类内按 created_at 最新（显式排序，不依赖壳返回数组顺序——坑 92：数组顺序非契约，刷新默认选旧）
+    const pickLatest = (list, kind) => {
+      const cands = list.filter((s) => classifySession(s) === kind);
+      if (cands.length === 0) return null;
+      return cands.sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0].id;
+    };
     const active = sessions.filter((s) => ["running", "paused", "waiting_for_confirmation"].includes(s.execution_status));
     const pool = active.length > 0 ? active : sessions;
-    let newBrain = null;
-    let newCb = null;
-    for (const s of pool) {
-      const c = classifySession(s);
-      if (c === "brain" && !newBrain) newBrain = s.id;
-      if (c === "cerebellum" && !newCb) newCb = s.id;
-    }
-    if (!newCb && !newBrain && pool.length >= 2) {
-      const sorted = [...pool].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-      newBrain = sorted[0].id;
-      newCb = sorted[1].id;
-    } else if (!newCb && pool.length >= 1) {
-      const others = sessions.filter((s) => s.id !== newBrain);
-      if (others.length > 0) newCb = others[0].id;
-    } else if (!newBrain && pool.length >= 1) {
-      const others = sessions.filter((s) => s.id !== newCb);
-      if (others.length > 0) newBrain = others[0].id;
+    let newBrain = pickLatest(pool, "brain");
+    let newCb = pickLatest(pool, "cerebellum");
+    const latestRest = (excludeId) => sessions
+      .filter((s) => s.id !== excludeId)
+      .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+    if (!newBrain && !newCb) {
+      // 都 null（无分类命中）→ 按 created_at 取最新两个
+      const sorted = latestRest("");
+      if (sorted.length >= 2) { newBrain = sorted[0].id; newCb = sorted[1].id; }
+      else if (sorted.length === 1) newBrain = sorted[0].id;
+    } else {
+      if (!newCb && newBrain) { const rest = latestRest(newBrain); if (rest.length > 0) newCb = rest[0].id; }
+      if (!newBrain && newCb) { const rest = latestRest(newCb); if (rest.length > 0) newBrain = rest[0].id; }
     }
     // 🟡-5 处置（agent-98）：用户手动选择过 → 保留原值，不被 30s 自动选择覆盖
     brainSessionId = userOverride.brain ? brainSessionId : newBrain;
@@ -176,6 +180,7 @@ async function loadSessions() {
 
 // ---- 大脑思考累积块（坑 63-2）：完整显示一段思考，非 token 碎片；超 2000 字固化折叠 ----
 function brainThinking(ts, delta) {
+  if (!delta || delta.length === 0) return;
   if (!brainThinkingEl) {
     brainThinkingEl = document.createElement("div");
     brainThinkingEl.className = "event ev-thought thinking-block";
@@ -191,6 +196,9 @@ function brainThinking(ts, delta) {
     $("brain-feed").scrollTop = $("brain-feed").scrollHeight;
   }
   const body = brainThinkingEl.querySelector(".thought-body");
+  const prev = body.textContent;
+  // 累积全量模式防重（pit93）：壳某场景可能推"已输出全量"而非增量——delta 与块尾相同 → 跳过
+  if (delta.length >= 4 && prev.slice(-delta.length) === delta) return;
   body.textContent += delta;
   $("brain-feed").scrollTop = $("brain-feed").scrollHeight;
   if (body.textContent.length > 2000) {
@@ -209,9 +217,10 @@ function extractErrHits(text) {
   return items.length > 0 ? items : null;
 }
 
-/** 小脑结论大字区（左面板顶部固定，errHits 非空红字醒目） */
-function setConclusion(text, errHits) {
-  const box = $("cb-conclusion");
+/** 结论大字区（面板顶部固定，errHits 非空红字醒目）——cb-conclusion（小脑）/ brain-conclusion（大脑）共用 */
+function setConclusion(boxId, text, errHits) {
+  const box = $(boxId);
+  if (!box) return;
   box.hidden = false;
   box.classList.toggle("errhit", errHits !== null && errHits.length > 0);
   box.innerHTML = "";
@@ -238,6 +247,8 @@ function extractMessageText(e) {
 }
 
 // ---- 事件 → 面板映射（design §4.3）----
+/** 事件去重集合（pit93）：同一事件 id 只处理一次——防壳 WS 重复推送 / 历史+实时双渲染 */
+const processedEventIds = new Set();
 function normKind(e) {
   return String(e.kind ?? e.type ?? "");
 }
@@ -247,6 +258,10 @@ function isKind(e, names) {
 }
 
 function handleEvent(sessionKind, e) {
+  if (e && typeof e.id === "string" && e.id.length > 0) {
+    if (processedEventIds.has(e.id)) return; // 重复事件跳过
+    processedEventIds.add(e.id);
+  }
   const k = normKind(e);
   const ts = e.timestamp ?? Date.now();
   const panel = sessionKind === "brain" ? "brain-feed" : "cb-feed";
@@ -289,8 +304,15 @@ function handleEvent(sessionKind, e) {
     if (sessionKind === "brain" && brainThinkingEl) brainThinkingEl = null; // 思考结束固化
     const s = extractMessageText(e);
     if (s.length > 0) {
-      if (sessionKind === "brain") appendEvent("brain-feed", "ev-brain-msg", ts, `大脑: ${s.slice(0, 120)}`);
-      else appendEvent("cb-feed", "ev-stage", ts, `阶段汇报: ${s.slice(0, 300)}`);
+      if (sessionKind === "brain") {
+        appendEvent("brain-feed", "ev-brain-msg", ts, `大脑: ${s.slice(0, 120)}`);
+        // 大脑结论区：结论性质消息（含结论 JSON/“结论”字样）→ 固定框显示；errHits 仅作验收红标（有则红字+完成）
+        const errHits = extractErrHits(s);
+        if (errHits !== null || /结论|conclusion/i.test(s)) {
+          setConclusion("brain-conclusion", s, errHits);
+          if (errHits !== null) setStage("完成");
+        }
+      } else appendEvent("cb-feed", "ev-stage", ts, `阶段汇报: ${s.slice(0, 300)}`);
     }
     return;
   }
@@ -306,9 +328,11 @@ function handleEvent(sessionKind, e) {
         const errHits = extractErrHits(content);
         if (sessionKind === "brain") {
           appendEvent("brain-feed", "ev-conclusion", ts, `大脑结论: ${content.slice(0, 400)}`);
+          setConclusion("brain-conclusion", content, errHits);
+          setStage("完成");
         } else {
           appendEvent("cb-feed", "ev-conclusion", ts, `小脑结论: ${content.slice(0, 400)}`, { errhit: errHits !== null });
-          setConclusion(content, errHits);
+          setConclusion("cb-conclusion", content, errHits);
           setStage("完成");
         }
       }
@@ -349,31 +373,45 @@ function connect() {
 // ---- 历史加载（托管服务同源 /api/sessions/{id}/events，初始填充两面板）----
 async function loadHistory(sessionId, sessionKind) {
   if (!sessionId) return;
+  let events = [];
+  // 主通道：壳 REST 转发（live 历史——壳活着时）
   try {
     const res = await fetch(`${BASE}/api/sessions/${encodeURIComponent(sessionId)}/events?limit=100`);
-    if (!res.ok) return;
-    const data = await res.json();
-    const events = data.items ?? data.events ?? [];
-    const feedId = sessionKind === "brain" ? "brain-feed" : "cb-feed";
-    $(feedId).innerHTML = "";
-    if (sessionKind === "cerebellum") $("cb-conclusion").hidden = true; // 重置结论大字区
-    for (const e of events) handleEvent(sessionKind, e);
-    $(feedId).scrollTop = $(feedId).scrollHeight;
-  } catch { /* 历史加载失败不阻塞 */ }
+    if (res.ok) { const data = await res.json(); events = data.items ?? data.events ?? []; }
+  } catch { /* 壳转发失败 → 回退本地 */ }
+  // 回退：本地落盘（记录端 C traces/events/——壳挂时仍可看历史，pit93-2）
+  if (events.length === 0) {
+    try {
+      const res = await fetch(`${BASE}/api/events/${encodeURIComponent(sessionId)}?limit=200`);
+      if (res.ok) { const data = await res.json(); events = data.events ?? []; }
+    } catch { /* 本地也无 → 空历史 */ }
+  }
+  const feedId = sessionKind === "brain" ? "brain-feed" : "cb-feed";
+  if (events.length === 0) {
+    appendEvent(feedId, "ev-system", Date.now(), `历史加载失败: 壳不可达且本地无落盘（会话 ${String(sessionId).slice(0, 8)}）`);
+    return;
+  }
+  $(feedId).innerHTML = "";
+  if (sessionKind === "cerebellum") $("cb-conclusion").hidden = true; // 重置结论大字区
+  if (sessionKind === "brain") $("brain-conclusion").hidden = true; // 重置大脑结论大字区
+  for (const e of events) handleEvent(sessionKind, e);
+  $(feedId).scrollTop = $(feedId).scrollHeight;
 }
 
 // ---- 手动切换会话 / 壳地址配置 ----
+function setOverride(kind, id) {
+  if (kind === "brain") brainSessionId = id; else cbSessionId = id;
+  userOverride[kind] = true; // 仅当前页面会话内有效（pit92：不持久化——刷新自动选最新，防手动选择锁定导致面板错位）
+}
 $("cb-select").addEventListener("change", (ev) => {
   if (!ev.target.value) return;
-  cbSessionId = ev.target.value;
-  userOverride.cb = true; // 🟡-5 处置（agent-98）：手动选择后不被自动选择覆盖
+  setOverride("cb", ev.target.value); // 🟡-5 处置：手动选择仅当前页面（刷新自动选最新）
   connect();
   loadHistory(cbSessionId, "cerebellum");
 });
 $("brain-select").addEventListener("change", (ev) => {
   if (!ev.target.value) return;
-  brainSessionId = ev.target.value;
-  userOverride.brain = true; // 🟡-5 处置（agent-98）：手动选择后不被自动选择覆盖
+  setOverride("brain", ev.target.value); // 🟡-5 处置：手动选择仅当前页面（刷新自动选最新）
   connect();
   loadHistory(brainSessionId, "brain");
 });

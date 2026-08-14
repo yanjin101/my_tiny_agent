@@ -1,0 +1,14 @@
+{
+  "name": "@mypi/browser-test",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "前端验收 CLI — headless Chrome DOM 确定性验收（open/read/assert/self-test），CLI Harness 标准",
+  "bin": {
+    "browser-test": "./bin/browser-test.js"
+  },
+  "scripts": {
+    "self-test": "node bin/browser-test.js self-test",
+    "test": "node --import tsx --input-type=module -e \"import('./browser-test.test.ts').then(m => m.run())\""
+  }
+}

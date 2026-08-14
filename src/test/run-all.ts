@@ -68,6 +68,7 @@ async function runAll() {
     await runOnly("ocr", "../ocr/ocr.test.ts", "run");
     await runOnly("win-ocr", "../ocr/win-ocr.test.ts", "run");
     await runOnly("screen-tools", "../screen-tools/screen-tools.test.ts", "run");
+    await runOnly("screen-mcp-ffi", "../screen-mcp/src/win32/ffi.test.ts", "run"); // plan 56：Win32 FFI 输入法检测（mock LCID 判定）
     await runOnly("layout-norm", "../screen-mcp/src/layout-norm.test.ts", "run");
     await runOnly("type-delay", "../screen-mcp/src/type-delay.test.ts", "run");
     await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
@@ -193,6 +194,10 @@ async function runAll() {
   // screen-mcp 三列布局归一化测试（plan 36——纯函数，零 Win32 依赖）
   const layoutNormTest = await import("../screen-mcp/src/layout-norm.test.ts");
   await layoutNormTest.run();
+
+  // screen-mcp Win32 FFI 输入法检测测试（plan 56——lcidToInputMethod 纯函数判定，mock LCID，零真实输入法依赖）
+  const screenMcpFfiTest = await import("../screen-mcp/src/win32/ffi.test.ts");
+  await screenMcpFfiTest.run();
 
   // screen-mcp 键盘输入间隔决策测试（plan 53 Step 15——screen_type 长文本提速，纯函数零 Win32 依赖）
   const typeDelayTest = await import("../screen-mcp/src/type-delay.test.ts");

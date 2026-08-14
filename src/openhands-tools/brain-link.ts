@@ -42,7 +42,7 @@ import {
   type ScreenToolsCaller,
   type ToolDef,
 } from "./types.ts";
-import { EXPOSED_TOOL_NAMES, getScreenToolSchema, cacheScreenToolSchemas, type ScreenToolSchema } from "../screen-tools/types.ts";
+import { EXPOSED_TOOL_NAMES, OBSERVE_TOOL_NAMES, getScreenToolSchema, cacheScreenToolSchemas, type ScreenToolSchema } from "../screen-tools/types.ts";
 
 /** 单工具调用超时（长轮询除外） */
 const TOOL_TIMEOUT_MS = 30_000;
@@ -74,7 +74,7 @@ const HOOK_STALL_LIMIT = 3;
 const TRACE_MAX_PAGES = 20;
 
 /**
- * screen_* 白名单判定（前缀匹配——13 暴露工具 + screen_window_move 内部原语；新增 screen_* 自动涵盖）。
+ * screen_* 白名单判定（前缀匹配——14 暴露工具 + screen_window_move 内部原语；新增 screen_* 自动涵盖）。
  * 兼容两种形态（plan 53 端到端复测第二轮根因）：壳事件流里小脑 MCP 工具名 = kimi ACP 完整格式
  * `mcp__screen_tools__screen_windows_list`（transport 从 ACPToolCallEvent.title 原样解析），
  * 旧判定 `startsWith("screen_")` 直接 miss → hook 检测不到完成信号 → 不注入大脑。取最后一段
@@ -188,7 +188,7 @@ function isScreenToolSchema(t: unknown): t is ScreenToolSchema {
 /**
  * 拉取 screen-tools 工具面 schema（tools/list——cu_act 工具描述注入，plan 55）。
  * 复用 callScreenToolHttp 的 http JSON-RPC client（httpPostJson + parseJsonRpc）：initialize → tools/list，
- * 返回白名单 13 工具完整 schema（含 description——引擎 SCREEN_TOOLS 是单一事实源，运行时拉取不静态镜像）；
+ * 返回白名单 14 工具完整 schema（含 description——引擎 SCREEN_TOOLS 是单一事实源，运行时拉取不静态镜像）；
  * 失败 → null + stderr 日志（`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS]` 前缀沿用）——降级纯枚举名，不阻断 cu_act。
  */
 async function fetchScreenToolSchemasHttp(): Promise<ScreenToolSchema[] | null> {
@@ -244,7 +244,7 @@ async function fetchScreenToolSchemas(caller: ScreenToolsCaller): Promise<Screen
 
 /**
  * 拼装 cu_act 的 tool 参数描述（**索引层，渐进式设计（plan 55 v2）**）：
- * 只列 13 个工具名 + 首句一句话语义（≈500 字符，不塞全量 4.4KB description）——
+ * 只列 14 个工具名 + 首句一句话语义（≈500 字符，不塞全量 4.4KB description）——
  * 详细 schema（参数名/坐标基准/必填/坑提示）经 `cu_schema {tool}` 按需查询（类似 CLI `subcommand --help`）。
  * schemas null/空（screen-tools 不可达/拉取失败）→ 降级纯枚举名表述（功能不阻断——描述是增强非必需）。
  */
@@ -265,6 +265,23 @@ function firstSentence(description: string): string {
   const dot = trimmed.search(/[。.!！]/);
   if (dot > 0) return trimmed.slice(0, dot + 1);
   return trimmed.length > 80 ? `${trimmed.slice(0, 80)}…` : trimmed;
+}
+
+/**
+ * 拼装 cu_observe 的 tool 参数描述（plan 56——**只列 OBSERVE_TOOL_NAMES 观察白名单子集**，
+ * 复用 plan 55 schema 缓存/拉取链：schemas 是全部白名单 schema，过滤出观察子集做索引层；
+ * schemas null/空（screen-tools 不可达/拉取失败）→ 降级纯枚举名（功能不阻断）。
+ */
+function buildCuObserveToolDescription(schemas: ScreenToolSchema[] | null): string {
+  if (schemas === null || schemas.length === 0) {
+    return `大脑只读观察的 screen_* 感知类工具（白名单——直接调 screen-tools，同步返回，不经 hook 注入）：${OBSERVE_TOOL_NAMES.join("/")}`;
+  }
+  const observeSchemas = schemas.filter((s) => OBSERVE_TOOL_NAMES.includes(s.name));
+  return [
+    "大脑只读观察的 screen_* 感知类工具（白名单——直接调 screen-tools，同步返回，不经 hook 注入）。",
+    "工具索引（渐进式：详细参数/坐标用 cu_schema {tool} 按需查询）：",
+    ...observeSchemas.map((s) => `- ${s.name}：${firstSentence(s.description)}`),
+  ].join("\n");
 }
 
 /** 拼装单工具完整 schema 详情（cu_schema {tool} 返回——参数名/必填/坑提示全量；渐进式详情层） */
@@ -353,10 +370,33 @@ const CU_SCHEMA_TOOL = {
   inputSchema: {
     type: "object",
     properties: {
-      tool: { type: "string", description: "要查询详情的 screen_* 工具（如 screen_click）——白名单 13 个之一" },
+      tool: { type: "string", description: "要查询详情的 screen_* 工具（如 screen_click）——白名单 14 个之一" },
     },
     required: ["tool"],
   },
+} as const;
+
+/**
+ * cu_observe 静态部分（plan 56——大脑只读观察通道（眼睛））：工具描述 + args 参数；
+ * tool 参数 description 动态拼装观察白名单 schema（buildCuObserveTool——只列 OBSERVE_TOOL_NAMES 子集）。
+ */
+const CU_OBSERVE_BASE = {
+  name: "cu_observe",
+  description:
+    "只读观察通道（plan 56，大脑眼睛）：**直接调 screen-tools 感知类工具，同步返回**（不经 cu_act→hook 注入异步链路）——决策前看屏幕/窗口/输入法状态，边看边做。**只读白名单**（tool ∈ OBSERVE_TOOL_NAMES——perceive/region/title/list/size/input_method 感知类全集，与 cu_act 同源引擎）；**操作类（click/type/hotkey/act/scroll/layout）经此通道不可达**——大脑只决策不下手，操作一律 cu_act 小脑执行。参数：tool（必填，∈ 观察白名单，完整语义见 inputSchema description）、args（可选——部分工具无参）。返回 {ok, tool, result|error}。",
+  argsSchema: {
+    type: "object",
+    additionalProperties: true,
+    description: "工具参数 JSON（透传 screen-tools；部分工具无参可省）",
+  },
+} as const;
+
+/** cu_input_method 工具定义（plan 56——输入法检测，毫秒级零 OCR，无参数） */
+const CU_INPUT_METHOD_TOOL = {
+  name: "cu_input_method",
+  description:
+    "输入法检测（plan 56，毫秒级零 OCR——Win32 GetKeyboardLayout 确定性）：返回当前**前台窗口**输入法状态 {ok, input_method: en|zh|null, hwnd, window_title}——**输入前先查状态**（确认已切英文再 type），根治盲切输入法（input_method=null = 无前台窗口/无法判定）。无参数。",
+  inputSchema: { type: "object", properties: {} },
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -657,6 +697,57 @@ async function dispatchSingleAction(ctx: TargetCtx, tool: string, args: Record<s
   };
 }
 
+/**
+ * cu_observe 只读观察（plan 56——大脑眼睛）：tool ∈ OBSERVE_TOOL_NAMES（感知类白名单）→
+ *   直接调 screen-tools（复用 callScreenToolHttp 链路），**同步返回感知结果**（不经 cu_act→hook
+ *   注入异步链路——大脑这一轮内直接拿结果决策）；tool 不在白名单（操作类 click/type/hotkey/act/
+ *   scroll/layout 或未知）→ 拒绝（ERR_OPENHANDS_TOOLS_OBSERVE——大脑只决策不下手）。
+ *   **只读保证**：白名单全是感知类（读）；本通道不递增 hook step、不触发注入（观察不打断大脑）。
+ */
+async function dispatchObserve(ctx: TargetCtx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!OBSERVE_TOOL_NAMES.includes(tool)) {
+    throw new Error(
+      `[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: tool 非法（${tool}）——cu_observe 是只读观察通道，仅感知类工具（${OBSERVE_TOOL_NAMES.join(", ")}）；操作类（click/type/hotkey/act/scroll/layout）经 cu_act 小脑执行`,
+    );
+  }
+  // 🟡-3 修复（plan 56 审查）：必填参数校验与 cu_act 同源（getScreenToolSchema）——
+  // 缺参不静默走引擎默认值（如 perceive_region 缺参返回 100×100@(0,0) 区域，大脑拿非预期感知）
+  const schema = getScreenToolSchema(tool);
+  const required = schema?.inputSchema.required ?? [];
+  const missing = required.filter((f) => !(f in args));
+  if (missing.length > 0) {
+    throw new Error(`[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: ${tool} 缺必填参数: ${missing.join(", ")}（schema 必填: ${required.join(", ") || "无"}）`);
+  }
+  // 同步请求-响应（观察不注入大脑、不递增 step——大脑决策通道，与 cu_act 行动通道并行）
+  const exec = await withTimeout(ctx.screenTools.call(tool, args), SCREEN_TOOL_CALL_TIMEOUT_MS, `screen-tools.${tool}`)
+    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
+  if (!exec.ok) {
+    return { ok: false, tool, error: exec.error };
+  }
+  return { ok: true, tool, result: exec.result };
+}
+
+/**
+ * cu_input_method 输入法检测（plan 56——大脑自己看，毫秒级零 OCR）：调 screen-tools
+ *   screen_input_method（复用 http 链路——brain-link 不 import src/screen-mcp/，经 8123 tools/call）。
+ *   返回 {ok, input_method: en|zh|null, hwnd, window_title}——输入前查状态，根治盲切输入法。
+ */
+async function dispatchInputMethod(ctx: TargetCtx): Promise<Record<string, unknown>> {
+  const exec = await withTimeout(ctx.screenTools.call("screen_input_method", {}), SCREEN_TOOL_CALL_TIMEOUT_MS, "screen-tools.screen_input_method")
+    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
+  if (!exec.ok) {
+    return { ok: false, error: exec.error };
+  }
+  // 归一化契约（screen-mcp 返回 {ok, input_method, hwnd, window_title}——容错缺字段）
+  const r = exec.result as Record<string, unknown> | undefined;
+  return {
+    ok: true,
+    input_method: (r?.input_method === "en" || r?.input_method === "zh" ? r.input_method : null),
+    ...(typeof r?.hwnd === "number" ? { hwnd: r.hwnd } : {}),
+    ...(typeof r?.window_title === "string" ? { window_title: r.window_title } : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // cu_trace 全量回溯（plan 53 Step 4——壳事件搜索封装 + 事件加工 + 游标/类型过滤）
 // ---------------------------------------------------------------------------
@@ -837,7 +928,8 @@ class BrainLinkServer {
       return this.buildCuSchemaResult(tool);
     }
     if (name === "cu_status" || name === "cu_get_events" ||
-        name === "cu_act" || name === "cu_trace") {
+        name === "cu_act" || name === "cu_trace" ||
+        name === "cu_observe" || name === "cu_input_method") { // plan 56：只读观察通道（大脑眼睛）
       const ctx = await this.ensureCerebellum();
       return this.callCerebellum(ctx, name, args);
     }
@@ -899,6 +991,24 @@ class BrainLinkServer {
         }
         return toTraceResult(rawEvents, after, type);
       }
+      case "cu_observe": {
+        // plan 56：只读观察通道（大脑眼睛）——tool ∈ OBSERVE_TOOL_NAMES 白名单，
+        // 直接调 screen-tools 同步返回（不经 cu_act→hook 注入）；操作类 → 拒绝（ERR_OPENHANDS_TOOLS_OBSERVE）
+        const tool = typeof args.tool === "string" ? args.tool : "";
+        const rawArgs = args.args;
+        let toolArgs: Record<string, unknown>;
+        if (rawArgs === undefined) {
+          toolArgs = {};
+        } else if (typeof rawArgs === "object" && rawArgs !== null && !Array.isArray(rawArgs)) {
+          toolArgs = rawArgs as Record<string, unknown>;
+        } else {
+          throw new Error("[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: args 必须是对象（工具参数 JSON）");
+        }
+        return dispatchObserve(ctx, tool, toolArgs);
+      }
+      case "cu_input_method":
+        // plan 56：输入法检测（毫秒级零 OCR——大脑自己看，经 screen-tools 8123，不 import screen-mcp）
+        return dispatchInputMethod(ctx);
       default:
         throw new Error(`unknown cerebellum tool: ${name}`);
     }
@@ -951,12 +1061,35 @@ class BrainLinkServer {
     };
   }
 
-  /** 完整工具面（cu_status/cu_get_events/cu_act/cu_schema/cu_trace——cu_act 描述动态拼装索引层；stdio/http 两模式共用） */
+  /**
+   * 构建 cu_observe 工具定义（plan 56：tool 参数 description 动态拼装观察白名单 schema——
+   * 复用 plan 55 schema 缓存/拉取链，只列 OBSERVE_TOOL_NAMES 子集；失败降级纯枚举名）。
+   */
+  async buildCuObserveTool(): Promise<ToolDef> {
+    const schemas = await this.ensureScreenToolSchemas();
+    return {
+      name: CU_OBSERVE_BASE.name,
+      description: CU_OBSERVE_BASE.description,
+      inputSchema: {
+        type: "object",
+        properties: {
+          tool: { type: "string", description: buildCuObserveToolDescription(schemas) },
+          args: CU_OBSERVE_BASE.argsSchema,
+        },
+        required: ["tool"],
+      },
+    };
+  }
+
+  /** 完整工具面（cu_status/cu_get_events/cu_act/cu_schema/cu_trace + plan 56 cu_observe/cu_input_method——
+   *  cu_act/cu_observe 描述动态拼装索引层；stdio/http 两模式共用） */
   async buildToolsList(): Promise<ToolDef[]> {
     return [
       STATIC_TOOLS[0]!,
       STATIC_TOOLS[1]!,
       await this.buildCuActTool(),
+      await this.buildCuObserveTool(), // plan 56：大脑只读观察通道（眼睛）
+      CU_INPUT_METHOD_TOOL, // plan 56：输入法检测（毫秒级零 OCR）
       CU_SCHEMA_TOOL,
       STATIC_TOOLS[2]!,
     ];

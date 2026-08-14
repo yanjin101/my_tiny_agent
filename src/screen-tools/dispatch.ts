@@ -1,5 +1,5 @@
 // =============================================================================
-// src/screen-tools/dispatch.ts — screen 工具分发（13 个 screen_*）
+// src/screen-tools/dispatch.ts — screen 工具分发（14 个 screen_*）
 // 移植自参考源 openhand_service/tools/dispatch.ts（参考源 = MYPI_REF），
 //   保留逻辑（冻结参考复制，剔除废弃的 screen_scroll——滚动统一用
 //   screen_scroll_page 键盘翻页，坑 23/28）。超时包装统一在 server.ts 层做
@@ -129,7 +129,7 @@ async function cmdHotkey(ctx: DispatchContext, hwnd: number, keys: string[]): Pr
   return { cmd: "hotkey", keys, ok: true };
 }
 
-/** 13 工具分发（对齐 engine dispatchScreenTool）——未知工具抛 ERR_SCREEN_TOOL_UNKNOWN */
+/** 14 工具分发（对齐 engine dispatchScreenTool）——未知工具抛 ERR_SCREEN_TOOL_UNKNOWN */
 export async function dispatchScreenTool(
   ctx: DispatchContext,
   name: string,
@@ -177,6 +177,10 @@ export async function dispatchScreenTool(
       return (await ctx.call("desktop_windows_list", {})) as Record<string, unknown>;
     case "screen_screen_size":
       return (await ctx.call("desktop_screen_size", {})) as Record<string, unknown>;
+    // plan 56 新增（大脑只读观察——cu_observe/cu_input_method）：引擎原生 screen_* 工具，
+    //   bridge mapTool 对 screen_* 名直接透传（无需 desktop_* 映射）
+    case "screen_input_method":
+      return (await ctx.call("screen_input_method", {})) as Record<string, unknown>;
     default:
       throw new Error(`[ERR_SCREEN_TOOL_UNKNOWN] 未知 screen 工具: ${name}`);
   }

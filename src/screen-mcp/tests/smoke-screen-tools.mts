@@ -38,12 +38,12 @@ async function main() {
     await client.initialize();
     step("spawn 工具服务 + MCP initialize", true, "握手成功");
 
-    // tools/list → 13 个 screen_*（唯一 MCP 面，无 desktop_* 外露——plan 36 白名单 13）
+    // tools/list → 14 个 screen_*（唯一 MCP 面，无 desktop_* 外露——plan 36 白名单 + plan 56 screen_input_method）
     const tools = await client.listTools();
     const screen = tools.filter((t) => t.name.startsWith("screen_"));
     step(
       "tools/list",
-      screen.length === 13 && screen.length === tools.length,
+      screen.length === 14 && screen.length === tools.length,
       `${tools.length} 个工具，全部 screen_*`,
     );
 

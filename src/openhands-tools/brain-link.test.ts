@@ -1,8 +1,9 @@
 // =============================================================================
 // 测试：brain-link MCP server（协议分发 + 工具面 + target 路由 + plan 53 hook/事件加工/cu_trace）
-// 覆盖（plan 验收标准 + 2026-08-14 审查第二轮修复 + Step 15 确定性执行大改）：
+// 覆盖（plan 验收标准 + 2026-08-14 审查第二轮修复 + Step 15 确定性执行大改 + plan 56 只读观察）：
 //   1 MCP 协议：initialize / tools/list / tools/call / ping
-//   2 工具面：cu_*（cerebellum）四件套暴露（cu_act/cu_status/cu_get_events/cu_trace）；
+//   2 工具面：cu_*（cerebellum）七件套暴露（cu_act/cu_status/cu_get_events/cu_trace/cu_schema +
+//     plan 56 cu_observe/cu_input_method）；
 //     **无 7 个生命周期工具（Step 15 删：cu_pause/cu_interrupt/cu_resume/cu_abort/cu_confirm/
 //       cu_finish/cu_cleanup——小脑确定性执行后无 LLM run，8 态控制失去对象）**；无 brain_*——
 //     监督入口统一 e2e；无 cu_review——plan 40；无 cu_run——Step 12
@@ -10,6 +11,8 @@
 //     不经小脑 LLM 文本注入（不 sessionNew/不 sessionPrompt 小脑）；执行结果（成功/失败/超时）
 //     **直接注入大脑决策请求**（sessionPrompt 断言——hook 信号源 = 直接调用结果，非 WS 事件流检测）；
 //     **非法 tool/缺必填参数 → 拒绝（ERR_OPENHANDS_TOOLS_CU_ACT）**
+//   3b plan 56 只读观察：cu_observe 感知类同步返回（不经 cu_act→hook 注入）+ 操作类拒绝
+//     （ERR_OPENHANDS_TOOLS_OBSERVE——白名单约束）；cu_input_method 输入法状态返回
 //   4 cu_status（Step 15 语义）：上次执行结果 + 累计步数（不再依赖小脑会话状态机）
 //   5 hook 管线（节流/熔断/大脑状态检查保留）：节流窗口内连续 cu_act 并入最近注入；连续 N 步
 //     同动作无进展熔断（不同动作下发恢复）；大脑 IDLE 立即注入 / busy 延迟 / 持续 busy 放弃
@@ -232,7 +235,7 @@ export async function run() {
     server.close();
   });
 
-  test("tools/list 暴露 cu_* 五件套（cu_act/cu_status/cu_get_events/cu_schema/cu_trace；无 7 生命周期工具——Step 15）", async () => {
+  test("tools/list 暴露 cu_* 七件套（cu_act/cu_status/cu_get_events/cu_schema/cu_trace + plan 56 cu_observe/cu_input_method；无 7 生命周期工具——Step 15）", async () => {
     const io = new PairIO();
     // 🟡-1 修复（plan 55 审查）：注入 listTools=null 的 screenTools mock——避免该用例直连真实 8123
     // （默认 caller 的 listTools = fetchScreenToolSchemasHttp 真实 HTTP；本用例只断言工具名，
@@ -244,9 +247,11 @@ export async function run() {
     const names = (parsed.result.tools as Array<{ name: string }>).map((t) => t.name);
     for (const expected of [
       "cu_act", "cu_status", "cu_get_events", "cu_schema", "cu_trace", // Step 15 保留四件套 + plan 55 v2 cu_schema（渐进式详情层）
+      "cu_observe", "cu_input_method", // plan 56：大脑只读观察通道（眼睛）+ 输入法检测
     ]) {
       assert.ok(names.includes(expected), `缺少工具 ${expected}`);
     }
+    assert.equal(names.length, 7, `工具面恰 7 个（实际 ${names.length}——plan 56 5→7）`);
     // Step 15：删 7 个生命周期工具（小脑确定性执行后无 LLM run，8 态控制失去对象——用户三拍板）
     for (const gone of ["cu_pause", "cu_interrupt", "cu_resume", "cu_abort", "cu_confirm", "cu_finish", "cu_cleanup"]) {
       assert.ok(!names.includes(gone), `不应再暴露 ${gone}（Step 15 删）`);
@@ -502,6 +507,64 @@ export async function run() {
     assert.equal(data.ok, false, "拉取失败 cu_schema 降级（ok:false）");
     assert.equal(data.tool, "screen_click", "查询目标正确");
     assert.ok(Array.isArray(data.available) && data.available.includes("screen_click"), "降级仍给白名单（工具存在性可知）");
+    server.close();
+  });
+
+  // -------------------------------------------------------------------------
+  // plan 56：大脑只读观察通道（cu_observe + cu_input_method）
+  // -------------------------------------------------------------------------
+
+  test("plan 56：cu_observe 只读通道——感知类同步返回（直接调 screen-tools，不经 cu_act→hook 注入）", async () => {
+    const io = new PairIO();
+    const mock = makeMockTransport();
+    const st = makeMockScreenTools(() => ({
+      ok: true,
+      result: { ok: true, window_focus: "fullscreen", elements_count: 3, texts: ["File"], errHits: [], targets: [] },
+    }));
+    const server = makeServer(io, mock, { brainSessionId: "brain-1", screenTools: st.caller });
+    const text = await callTool(io, 10, "cu_observe", { tool: "screen_perceive", args: { target_hwnd: 1182174 } });
+    const data = JSON.parse(text) as { ok: boolean; tool: string; result: { elements_count: number } };
+    assert.equal(data.ok, true, "观察成功");
+    assert.equal(data.tool, "screen_perceive", "观察工具名");
+    assert.equal(data.result.elements_count, 3, "同步拿到感知摘要（不经 cu_act→hook 注入异步链路）");
+    assert.deepEqual(st.calls, [["screen_perceive", { target_hwnd: 1182174 }]], "直接调 screen-tools（tool+args 透传）");
+    await sleep(100);
+    assert.equal(mock.sessionPromptCalls.length, 0, "观察不经注入（同步返回，不触发大脑决策请求）");
+    server.close();
+  });
+
+  test("plan 56：cu_observe 操作类拒绝（白名单约束——大脑只决策不下手，ERR_OPENHANDS_TOOLS_OBSERVE）", async () => {
+    const io = new PairIO();
+    const mock = makeMockTransport();
+    const st = makeMockScreenTools();
+    const server = makeServer(io, mock, { screenTools: st.caller });
+    io.send({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "cu_observe", arguments: { tool: "screen_click", args: { x: 1, y: 2 } } } });
+    const resp = await io.waitResponse((l) => l.includes('"isError":true'));
+    const parsed = JSON.parse(resp);
+    const text = String(parsed.result.content[0].text);
+    assert.ok(text.includes("ERR_OPENHANDS_TOOLS_OBSERVE"), "操作类拒绝（错误码）");
+    assert.ok(text.includes("cu_act"), "注明操作类经 cu_act 小脑执行");
+    assert.equal(st.calls.length, 0, "拒绝发生在调用前（白名单拦截——不调 screen-tools）");
+    server.close();
+  });
+
+  test("plan 56：cu_input_method 返回输入法状态（mock screen_input_method → {input_method, hwnd, window_title}，毫秒级零 OCR）", async () => {
+    const io = new PairIO();
+    const mock = makeMockTransport();
+    const st = makeMockScreenTools(() => ({
+      ok: true,
+      result: { ok: true, input_method: "en", hwnd: 42, window_title: "test.md - mypi - Visual Studio Code" },
+    }));
+    const server = makeServer(io, mock, { screenTools: st.caller });
+    const text = await callTool(io, 10, "cu_input_method", {});
+    const data = JSON.parse(text) as { ok: boolean; input_method: string; hwnd: number; window_title: string };
+    assert.equal(data.ok, true);
+    assert.equal(data.input_method, "en", "输入法状态透传（en/zh）");
+    assert.equal(data.hwnd, 42, "前台窗口 hwnd");
+    assert.equal(data.window_title, "test.md - mypi - Visual Studio Code", "前台窗口标题");
+    assert.deepEqual(st.calls, [["screen_input_method", {}]], "调 screen-tools screen_input_method（经 http 8123——不 import screen-mcp）");
+    await sleep(100);
+    assert.equal(mock.sessionPromptCalls.length, 0, "输入法查询纯查询（不触发注入）");
     server.close();
   });
 

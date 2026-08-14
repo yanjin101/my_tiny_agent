@@ -10,7 +10,7 @@
 import { ScreenMcpBridge, ScreenMcpBridgeError, resolveScreenMcpBin, type ScreenMcpBridgeOptions } from "./screen-bridge.ts";
 import { dispatchScreenTool, type DispatchContext } from "./dispatch.ts";
 import { startScreenToolServer, type ScreenToolServer, type ScreenToolServerOptions } from "./server.ts";
-import { EXPOSED_TOOL_NAMES, type ScreenToolSchema } from "./types.ts";
+import { EXPOSED_TOOL_NAMES, OBSERVE_TOOL_NAMES, type ScreenToolSchema } from "./types.ts";
 import { digestPerceive, extractPerceive, trackProgress, normalizeProgressKey } from "./digest.ts";
 import { throttledMouse, MOUSE_MIN_INTERVAL_MS } from "./throttle.ts";
 import { withTimeout, TimeoutError } from "./timeout.ts";
@@ -27,6 +27,8 @@ export {
   type ScreenToolServer,
   type ScreenToolServerOptions,
   type ScreenToolSchema,
+  EXPOSED_TOOL_NAMES,
+  OBSERVE_TOOL_NAMES, // plan 56：大脑只读观察白名单（cu_observe 用——感知类 6 工具）
   digestPerceive,
   extractPerceive,
   trackProgress,
@@ -46,7 +48,7 @@ export async function startScreenToolService(options: {
   server?: Omit<ScreenToolServerOptions, "call" | "tools">;
 }): Promise<{ server: ScreenToolServer; bridge: ScreenMcpBridge; tools: MCPToolInfo[] }> {
   const bridge = new ScreenMcpBridge(options.bridge);
-  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 13 个）
+  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 14 个，plan 56 +screen_input_method）
   const tools = (await bridge.listTools()).filter((t) => EXPOSED_TOOL_NAMES.includes(t.name));
   const server = startScreenToolServer({
     ...options.server,
@@ -63,7 +65,7 @@ export async function startScreenToolServiceHttp(options: {
 }): Promise<{ server: import("./http-mcp.ts").HttpMcpServer; bridge: ScreenMcpBridge }> {
   const { startHttpMcpServer } = await import("./http-mcp.ts");
   const bridge = new ScreenMcpBridge(options.bridge);
-  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 13 个）
+  // 工具面 schema 唯一事实源 = 引擎（MCP tools/list 运行时），暴露面按白名单过滤（小脑可见 14 个，plan 56 +screen_input_method）
   const tools = (await bridge.listTools()).filter((t) => EXPOSED_TOOL_NAMES.includes(t.name));
   const server = await startHttpMcpServer({
     port: options.port,

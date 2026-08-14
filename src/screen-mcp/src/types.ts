@@ -1,7 +1,7 @@
 // =============================================================================
 // src/screen-mcp/src/types.ts — screen-mcp 类型（先类型后实现）
 // 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/types.ts（参考源 = MYPI_REF）
-// 工具契约对齐 openhand_service/tools/types.ts（14 个 screen_* 契约冻结参考：13 暴露 + 1 内部原语——plan 36 白名单扩展），
+// 工具契约对齐 openhand_service/tools/types.ts（15 个 screen_* 契约冻结参考：14 暴露 + 1 内部原语——plan 36 白名单扩展 + plan 56 screen_input_method），
 //   内部实现替换 nuphus（Paddle 批量推理 + Win32 FFI），返回结构不变——消费层零改动。
 // =============================================================================
 
@@ -21,8 +21,9 @@ export interface ScreenToolSchema {
 }
 
 /**
- * 14 个 screen_* 工具定义（契约对齐 openhand_service/tools/types.ts SCREEN_TOOLS，
- *   逐字提取冻结参考：13 暴露 + 1 内部原语——plan 36 白名单扩展）。新增工具须两边同步。
+ * 15 个 screen_* 工具定义（契约对齐 openhand_service/tools/types.ts SCREEN_TOOLS，
+ *   逐字提取冻结参考：14 暴露 + 1 内部原语——plan 36 白名单扩展 + plan 56 +screen_input_method）。
+ * 新增工具须两边同步。
  */
 export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
@@ -149,6 +150,12 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_screen_size",
     description: "确定性屏幕尺寸（Win32 只读，零 OCR）：返回 {width, height}（对齐 nuphus desktop_screen_size 语义）。",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "screen_input_method",
+    description:
+      "确定性输入法检测（plan 56，Win32 GetKeyboardLayout，毫秒级零 OCR）：返回当前前台窗口输入法状态 {ok, input_method: en|zh|null, hwnd, window_title}——input_method=null 表示无前台窗口/LCID 无法判定。**用于输入前确认输入法**（大脑/小脑输入前查状态，根治盲切输入法）。",
     inputSchema: { type: "object", properties: {} },
   },
   {

@@ -2,7 +2,7 @@
 // src/screen-mcp/src/mcp-server.ts — stdio MCP server（小脑工具通道）
 // 移植自参考源 mcp_service/mcp_tools/screen-mcp/src/mcp-server.ts（参考源 = MYPI_REF），
 //   适配：vision import 改 ../ocr/*（复用 07 已移植 src/ocr/，不重复移植 vision 层）。
-// 工具面 = SCREEN_TOOLS（14 个契约，对齐 openhand_service/tools/types.ts；13 暴露 + screen_window_move 内部原语）。
+// 工具面 = SCREEN_TOOLS（15 个契约，对齐 openhand_service/tools/types.ts；14 暴露 + screen_window_move 内部原语，plan 56 +screen_input_method）。
 // 实现分层（design §4/§5）：
 //   - screen_perceive：截图（GDI）→ win OCR（Python 子进程，英文准）→ 消化摘要
 //   - screen_perceive_region：区域截图 → Paddle det+批量 rec（中文准）→ 双通道合并
@@ -25,6 +25,7 @@ import {
   captureScreenRegion,
   captureWindow,
   getForegroundHwnd,
+  getForegroundInputMethod,
   getScreenSize,
   getWorkArea,
   getWindowRect,
@@ -494,6 +495,13 @@ function screenSize(): { width: number; height: number } {
   return getScreenSize();
 }
 
+/** 确定性原语：输入法检测（plan 56——GetKeyboardLayout，毫秒级零 OCR；无前台窗口/无法判定 → {ok:true, input_method:null}） */
+function inputMethod(): Record<string, unknown> {
+  const im = getForegroundInputMethod();
+  if (im === null) return { ok: true, input_method: null };
+  return { ok: true, input_method: im.input_method, hwnd: im.hwnd, window_title: getWindowTitle(im.hwnd) };
+}
+
 /** 确定性原语：移动窗口（S11，对齐 nuphus desktop_window_move；x/y 可为 -32000 移屏外） */
 function windowMove(args: Record<string, unknown>): CmdResult {
   const hwnd = Number(args.hwnd);
@@ -760,6 +768,7 @@ export async function startMcpServer(): Promise<void> {
     // S11：确定性原语（消费层 nuphus 替换，对齐 desktop_windows_list/screen_size/window_move）
     screen_windows_list: async () => windowsList(),
     screen_screen_size: async () => screenSize(),
+    screen_input_method: async () => inputMethod(), // plan 56：输入法检测（毫秒级零 OCR）
     screen_window_move: async (args) => windowMove(args),
   };
 

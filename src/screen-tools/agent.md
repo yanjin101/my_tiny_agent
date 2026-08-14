@@ -1,7 +1,7 @@
 # agent.md: screen-tools（模块 AI 开发指南——进模块先读）
 
 > 创建日期: 2026-08-10 10:30
-> 场景: 本模块是 screen 工具服务的消费层（MCP 面）——13 个 screen_* 工具经 stdio/http MCP server 暴露，ScreenMcpBridge spawn 自研引擎 screen-mcp（进程边界）。给开发本模块的 AI：先读本文件，再读 spec 决策表。
+> 场景: 本模块是 screen 工具服务的消费层（MCP 面）——14 个 screen_* 工具经 stdio/http MCP server 暴露，ScreenMcpBridge spawn 自研引擎 screen-mcp（进程边界）。给开发本模块的 AI：先读本文件，再读 spec 决策表。
 > 本文件可被 coder subagent 加载用于开发委托（主 agent 派发子模块任务时，subagent 先读本文件——自包含指南，零上下文可独立开发；见 README「AI-native 开发机制」）
 > 关联 spec: `project_develop_docs/specs/modules/screen-tools.md`（决策表/Scope 原语——本文件引用不复制）
 > 关联 README: `src/screen-tools/README.md`（外部认知——API/用法）
@@ -19,7 +19,7 @@
 
 ## 接口规范（新增能力往哪挂——开闭原则落点）
 
-- 新增 **screen_* 工具** → `types.ts` EXPOSED_TOOL_NAMES 白名单 + `dispatch.ts` switch 分支（参数转换；引擎 14 工具同步登记）
+- 新增 **screen_* 工具** → `types.ts` EXPOSED_TOOL_NAMES 白名单 + `dispatch.ts` switch 分支（参数转换；引擎 15 工具同步登记——14 暴露 + 1 内部原语）
 - 新增 **desktop_* 映射** → `screen-bridge.ts` TOOL_MAP（参数/返回值适配；未登记抛 ERR_SCREEN_MCP_UNKNOWN_TOOL）
 - 新增 **返回类型** → `types.ts`（PerceiveResult/CmdResult/...；schema 单一事实源 = 引擎 tools/list 运行时拉，本表只定暴露面）
 - 新增 **传输形态** → `server.ts`（stdio 协议）或 `http-mcp.ts`（streamable-http，每请求独立 McpServer）

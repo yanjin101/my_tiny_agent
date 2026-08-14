@@ -14,7 +14,7 @@
 | ScreenToolContext（mcp-server.ts） | 进程内实例 | Paddle 懒加载单例 + 常驻 win OCR + GDI 截图会话 + ScreenshotCache（startMcpServer 内 new，闭包注入工具实现） |
 | progressState（digest.ts） | 进程内实现细节 | "相对上次"指纹跨调用状态（content_changed/no_progress）——MCP 工具三态②，非 Scope owned state |
 | ScreenshotCache（cache.ts） | 进程内实现细节 | 整图指纹 16 条 + 行基线 + contentRect 记忆（keyed by focus） |
-| SCREEN_TOOLS（src/screen-mcp/src/types.ts） | 无状态常量 | 14 工具 schema 契约（13 暴露 + 1 内部原语 screen_window_move），工具面唯一事实源 |
+| SCREEN_TOOLS（src/screen-mcp/src/types.ts） | 无状态常量 | 15 工具 schema 契约（14 暴露 + 1 内部原语 screen_window_move），工具面唯一事实源 |
 
 > 明细见 spec §约束 + §核心决策；改 Scope 必须同步本表 + spec。
 

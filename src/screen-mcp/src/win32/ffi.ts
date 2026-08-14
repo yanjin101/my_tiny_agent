@@ -69,6 +69,8 @@ let fns: {
   getSystemMetrics: koffi.KoffiFunction;
   systemParametersInfoW: koffi.KoffiFunction;
   getForegroundWindow: koffi.KoffiFunction;
+  getWindowThreadProcessId: koffi.KoffiFunction;
+  getKeyboardLayout: koffi.KoffiFunction;
   getWindowTextW: koffi.KoffiFunction;
   getWindowRect: koffi.KoffiFunction;
   isWindowVisible: koffi.KoffiFunction;
@@ -100,6 +102,8 @@ function ffi(): NonNullable<typeof fns> {
     getSystemMetrics: user32.func("int GetSystemMetrics(int nIndex)"),
     systemParametersInfoW: user32.func("int __stdcall SystemParametersInfoW(unsigned int uiAction, unsigned int uiParam, void *pvParam, unsigned int fWinIni)"),
     getForegroundWindow: user32.func("HWND __stdcall GetForegroundWindow()"),
+    getWindowThreadProcessId: user32.func("uint32 __stdcall GetWindowThreadProcessId(HWND hWnd, void *processId)"),
+    getKeyboardLayout: user32.func("uintptr __stdcall GetKeyboardLayout(uint32 threadId)"),
     getWindowTextW: user32.func("int __stdcall GetWindowTextW(HWND hWnd, _Out_ uint8_t *lpString, int nMaxCount)"),
     getWindowRect: user32.func("int __stdcall GetWindowRect(HWND hWnd, _Out_ RECT *rect)"),
     isWindowVisible: user32.func("int __stdcall IsWindowVisible(HWND hWnd)"),
@@ -160,6 +164,42 @@ export function getWindowTitle(hwnd: number): string | null {
   const len = ffi().getWindowTextW(hwnd, buf, 512);
   const title = len > 0 ? koffi.decode(buf, "char16", len) : null;
   return title;
+}
+
+// ---------------------------------------------------------------------------
+// 输入法检测（plan 56——大脑只读观察：毫秒级零 OCR 确定性原语）
+// ---------------------------------------------------------------------------
+
+/**
+ * LCID 低 16 位 → 输入法判定（纯函数，plan 56）：
+ *   - 0x0409（美式英语）→ en
+ *   - 0x0804/0x0404/0x1004（简体中文）→ zh
+ *   - 其他按 primary language ID 判定（低 10 位）：0x09=English → en，0x04=Chinese → zh；
+ *     其他语言（日/法/德…）→ null（无法判定）
+ * 高位 sort ID 不影响（& 0xffff 幂等——传完整 HKL/LCID 或已截断低 16 位均可）。
+ */
+export function lcidToInputMethod(lcid: number): "en" | "zh" | null {
+  const primary = lcid & 0x03ff; // primary language ID = 语言 ID 低 10 位（sublanguage 占高位）
+  if (primary === 0x09) return "en"; // LANG_ENGLISH
+  if (primary === 0x04) return "zh"; // LANG_CHINESE
+  return null;
+}
+
+/**
+ * 前台线程键盘布局 → 输入法判定（plan 56，毫秒级零 OCR）：
+ *   GetForegroundWindow → GetWindowThreadProcessId（线程 id）→ GetKeyboardLayout（LCID 低 16 位）→ lcidToInputMethod。
+ *   无前台窗口（hwnd=0）或 LCID 无法判定 → null（调用方给 {ok:true, input_method:null} 语义）。
+ */
+export function getForegroundInputMethod(): { input_method: "en" | "zh"; hwnd: number } | null {
+  const hwnd = getForegroundHwnd();
+  if (hwnd === 0) return null;
+  // GetWindowThreadProcessId 返回创建窗口的线程 id（uint32 直接返回）；processId 是 out 参数（Buffer 输出）
+  const pidBuf = Buffer.alloc(4);
+  const threadId = ffi().getWindowThreadProcessId(hwnd, pidBuf);
+  const layout = ffi().getKeyboardLayout(threadId); // HKL = uintptr（64 位 bigint → Number 取低 16 位 LCID）
+  const inputMethod = lcidToInputMethod(Number(layout) & 0xffff);
+  if (inputMethod === null) return null;
+  return { input_method: inputMethod, hwnd };
 }
 
 /** 窗口矩形（GetWindowRect，虚拟屏幕坐标）——结构字段经 koffi.decode 读取 */

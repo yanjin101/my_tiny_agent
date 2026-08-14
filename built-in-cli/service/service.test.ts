@@ -311,11 +311,57 @@ export async function run() {
   });
 
   // ---- 补充：端口预检 / 成功路径 ----
-  test("serviceStart：端口被占 → ERR_SERVICE_PORT_BUSY（坑 57 前置检查）", async () => {
+  test("serviceStart：端口被外部程序占用 → ERR_SERVICE_PORT_BUSY（坑 57 前置检查；命令行不匹配 ORPHAN_PATTERNS 不自动清理）", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
     try {
-      const mgr = createServiceManager({ projectRoot: tmp }, makeIo({ execSync: () => "4321\r\n" }));
+      const calls: string[] = [];
+      const mgr = createServiceManager(
+        { projectRoot: tmp },
+        makeIo({
+          execSync: (cmd) => {
+            calls.push(cmd);
+            if (cmd.includes("Get-NetTCPConnection")) return "4321\r\n"; // 端口预检 → PID 4321 监听
+            if (cmd.includes("CommandLine")) return "C:\\Program Files\\OtherApp\\svc.exe\r\n"; // 外部程序命令行（不匹配 ORPHAN_PATTERNS）
+            return "";
+          },
+        }),
+      );
       await assert.rejects(mgr.serviceStart(), /ERR_SERVICE_PORT_BUSY/);
+      assert.ok(!calls.some((c) => c.includes("taskkill")), "外部占用 → 不自动 taskkill（保持报错语义，由用户处理）");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("serviceStart：端口被本项目残留进程占用（命令行匹配 ORPHAN_PATTERNS）→ 自动 taskkill 清理并继续启动（坑 57 补丁：start 侧孤儿兜底）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "svc-test-"));
+    try {
+      const taskkills: string[] = [];
+      let netConnCalls = 0;
+      const io = makeIo({
+        execSync: (cmd) => {
+          if (cmd.includes("Get-NetTCPConnection")) {
+            netConnCalls++;
+            // 端口预检：第 1 次（screen-tools 8123）→ 残留进程 PID 1111 占用；其余 4 端口空闲；
+            // PID 校验轮（netConnCalls > 5）→ 本次启动 PID 12345 监听
+            return netConnCalls === 1 ? "1111\r\n" : netConnCalls <= 5 ? "" : "12345\r\n";
+          }
+          if (cmd.includes("CommandLine")) return "node C:/svc/node_modules/tsx/dist/cli.mjs C:/svc/src/screen-tools/http-entry-screen.ts --port 8123\r\n"; // 残留进程指纹（命中 ORPHAN_PATTERNS 的 http-entry-screen）
+          if (cmd.includes("taskkill")) {
+            taskkills.push(cmd);
+            return "";
+          }
+          if (cmd.includes("Start-Process")) return "12345\r\n";
+          if (cmd.includes("ParentProcessId")) return "9999\r\n";
+          return "";
+        },
+        fetch: async () => new Response("", { status: 200 }),
+      });
+      const mgr = createServiceManager({ projectRoot: tmp }, io);
+      const r = await mgr.serviceStart();
+      assert.equal(r.status, "ok", "残留进程清理后继续启动（不再报 PORT_BUSY）");
+      assert.deepEqual(taskkills, ["taskkill /F /T /PID 1111"], "残留 PID 被自动 taskkill 清理（同 killOrphans 格式）");
+      assert.deepEqual(r.procs, ["screen-tools", "openhands-mcp", "brain-dashboard", "e2e-mcp", "brain-link"], "清理后拉起全部服务");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

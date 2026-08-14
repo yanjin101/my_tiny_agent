@@ -396,6 +396,20 @@ export function portListenPids(port: number, io: ServiceIo = defaultIo): number[
   }
 }
 
+/** 查 PID 的进程命令行（PowerShell，确定性事实源）——查不到/进程不存在/命令失败 → null（按外部占用保守处理） */
+function processCommandLine(pid: number, io: ServiceIo): string | null {
+  try {
+    const out = io.execSync(
+      `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue).CommandLine"`,
+      { timeout: 10_000 },
+    );
+    const line = out.trim();
+    return line.length > 0 ? line : null;
+  } catch {
+    return null;
+  }
+}
+
 /** pid 是否等于 ancestor 或为其子孙（进程树归属判断——Start-Process 拿的是 tsx CLI 父 pid，
  *  实际监听端口的是它 spawn 的执行进程子 pid，父子关系导致直接相等判断会误报） */
 export function pidDescendsFrom(pid: number, ancestor: number, io: ServiceIo = defaultIo): boolean {
@@ -512,13 +526,34 @@ export function createServiceManager(env: ServiceManagerEnv, io: ServiceIo = def
 
     // 坑 57 v2：start 前置端口占用检查——残留进程占端口直接报错，不静默拉起新进程
     //（增量模式只查补拉项——存活服务端口被占是常态，跳过不误报）
+    // 坑 57 补丁（start 侧孤儿兜底）：占用 PID 命令行匹配 ORPHAN_PATTERNS
+    //（本项目残留进程指纹，同 killOrphans 判定）→ 自动 taskkill /F /T 清理（同 killOrphans 写法），
+    //   端口释放后继续走后续启动流程；命令行不匹配（外部程序真实占用）/查不到 → 保持 ERR_SERVICE_PORT_BUSY。
+    //   背景：start 之前只"占用即报错"，上次崩溃残留进程占端口 → 只能手动 service stop/taskkill 再 start，
+    //   防"残留占端口 → start 卡壳"重复踩坑（stop 已有孤儿兜底，start 侧本次补齐）。
     for (const def of targetDefs) {
       if (!def.port) continue;
       const pids = portListenPids(def.port, io);
-      if (pids.length > 0) {
+      if (pids.length === 0) continue;
+      const external: string[] = [];
+      for (const pid of pids) {
+        const cmdline = processCommandLine(pid, io);
+        if (cmdline !== null && ORPHAN_PATTERNS.some((p) => new RegExp(p).test(cmdline))) {
+          // 本项目残留孤儿进程（指纹匹配）→ 自动清理（execSync 同步，taskkill /F 结束后端口已释放）
+          try {
+            io.execSync(`taskkill /F /T /PID ${pid}`);
+            console.error(`[service] ${def.key} 端口 ${def.port} 被残留进程 PID ${pid} 占用（命令行匹配 ORPHAN_PATTERNS）——自动 taskkill 清理后继续`);
+          } catch {
+            external.push(String(pid)); // taskkill 失败（权限等）→ 端口未释放，按外部占用报错
+          }
+        } else {
+          external.push(String(pid));
+        }
+      }
+      if (external.length > 0) {
         throw serviceError(
           ERR.PORT_BUSY,
-          `${def.key} 端口 ${def.port} 已被 PID ${pids.join(",")} 监听（残留进程？）——先 service stop 清理或 taskkill 该 PID，再 start`,
+          `${def.key} 端口 ${def.port} 已被 PID ${external.join(",")} 监听（非本项目残留进程）——先 service stop 清理或 taskkill 该 PID，再 start`,
         );
       }
     }

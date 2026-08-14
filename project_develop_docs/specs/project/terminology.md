@@ -162,7 +162,7 @@
 
 ## workflow 命名术语（workflow 编排层，2026-08-14 用户拍板立项）
 
-> 语义纠偏组：**workflow 编排层** = `workflow`（模块 `src/workflow/` + `workflow` CLI）——开发流程可执行化的编排层：加载 workflow 声明（meta + 声明式步骤），确定性推进（委派 agent-gateway + 判据 + 分支路由）。**与三个概念区分**：① skill 概念的 develop-workflow（`.agents/skills/develop-workflow/` = 知识源文档，workflow 实例是可执行化投影，两存并行）；② **goal**（openhands-client 的 goal API = 同 session 长跑/后台/恢复/审批——workflow 与 goal 职责边界严格分离：workflow = 有界一次性委派/扇出，goal 的"后台/恢复/审批/整体超时"不属于 workflow，2026-08-14 用户纠偏"不要混为一谈"）；③ agent-gateway（委派底座——workflow 只消费其 CLI，不 import 代码）。重构蓝本：deepseek-harness workflow 包（meta/body 分离 + 纯编排 + 观察权/控制权分离 + fatal/null 二分 + seam）。
+> 语义纠偏组：**workflow 编排层** = `workflow`（模块 `src/workflow/` + `workflow` CLI）——开发流程可执行化的编排层：加载 workflow 声明（meta + 声明式步骤），确定性推进（委派 agent-gateway + 判据 + 分支路由）。**与三个概念区分**：① skill 概念的 develop-workflow（`.agents/skills/develop-workflow/` = 知识源文档，workflow 实例是可执行化投影，两存并行——**2026-08-14 收尾：skill 降级为"怎么写"的知识细则，阶段推进走 workflow CLI 强制门禁**）；② **goal**（openhands-client 的 goal API = 同 session 长跑/后台/恢复/审批——workflow 与 goal 职责边界严格分离：workflow = 有界一次性委派/扇出，goal 的"后台/恢复/审批/整体超时"不属于 workflow，2026-08-14 用户纠偏"不要混为一谈"）；③ agent-gateway（委派底座——workflow 只消费其 CLI，不 import 代码）。重构蓝本：deepseek-harness workflow 包（meta/body 分离 + 纯编排 + 观察权/控制权分离 + fatal/null 二分 + seam）。
 
 | 概念 | 规范用词 | 禁用词 | 豁免上下文 | 作用域 | 语义（中英对照） |
 |------|---------|--------|-----------|--------|-----------------|

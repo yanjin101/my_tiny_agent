@@ -1,6 +1,7 @@
 # Stage 5 — Verify（验证：闭环验证 + 检查五连 + 提交前 checklist）
 
 > 本阶段回答：怎么验证才算完成？——闭环验证检查所有原始目标，检查时机五连防文档腐化，提交前 walk 各阶段红线 + 重扫全局红线。
+> **推进（workflow 强制）**：本阶段干完跑 `workflow run --file develop --step verify --instance <实例文件路径>`——self 门禁判据（cmd: npm run verify），不绿不前进不提交。本文件是知识细则（验证纪律），推进走 workflow。
 
 ## 闭环验证（最重要）
 

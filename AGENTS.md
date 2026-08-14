@@ -117,7 +117,7 @@
 ```
 my_tiny_agent/
 ├── .agents/skills/         ← 项目级 skill（按需加载的规范知识，从 mypi 迁移 2026-08-08）
-│   ├── develop-workflow/   开发流程规范（入口 SKILL.md 路由 + 阶段文件 orient/design/implement/test/verify + 主题 doc-writing/review-check——2026-08-13 粒度重构，入口注入 + 按需 Read；CLI 标准、Hook 开发规范）
+│   ├── develop-workflow/   开发流程规范（**知识源 + workflow 强制**——2026-08-14 收尾：skill 降级为"怎么写"的知识细则，阶段推进走 workflow CLI `workflow run --file develop --step <阶段> --instance <实例文件>`；入口 SKILL.md 路由 + 阶段文件 orient/design/implement/test/verify + 主题 doc-writing/review-check；CLI 标准、Hook 开发规范）
 │   ├── mypi-hooks/         Hook 定义文件（每个子目录一个独立 Hook，observe-only：trace/compliance-self-check/overseer）
 │   ├── agent-profiles/     Agent Profile 路由
 │   ├── check/              规范检查用法（docs/structure/workflow 子 skill；引擎在 built-in-cli/check/）
@@ -285,7 +285,7 @@ hook/check/cron：程序全包（LLM 不参与或仅被唤醒）
 ## 按需加载的规范知识（skill 路由）
 
 以下规范在对应场景自动加载，不常驻本文件：
-- 开发流程（入口 SKILL.md 路由 + 阶段文件 orient/design/implement/test/verify + 主题 doc-writing/review-check——**入口注入 + 按需 Read**，上下文只载当前阶段；含文档写作与整理纪律、CLI Harness 标准、Hook 开发规范、工具选型、闭环验证、全局 10 条红线）→ `develop-workflow` skill
+- 开发流程（入口 SKILL.md 路由 + 阶段文件 orient/design/implement/test/verify + 主题 doc-writing/review-check——**入口注入 + 按需 Read**，上下文只载当前阶段；含文档写作与整理纪律、CLI Harness 标准、Hook 开发规范、工具选型、闭环验证、全局 10 条红线；**阶段推进走 workflow CLI：`workflow run --file develop --step <阶段> --instance <实例文件>`——skill 是知识细则，推进由 workflow 强制门禁**）→ `develop-workflow` skill
 - Agent Profile 路由 → `agent-profiles` skill
 - 研究报告写作（primary sources/引用/画图软约束）→ `research` skill
 - 代码审查 lens（slop/test）→ `code-review` skill

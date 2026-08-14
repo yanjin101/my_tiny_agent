@@ -1,6 +1,6 @@
 ---
 name: develop-workflow
-description: 开发流程规范（入口）— 生命周期图 + 全局红线 + 阶段文件路由。开发新功能/修改代码时加载入口，按当前阶段 Read 对应文件（orient/design/implement/test/verify + 主题 doc-writing/review-check）——上下文只载当前阶段，防"上下文占用过大时遗忘"。当开始开发新功能、修改代码、写 spec/design/plan、整理/移动/归档文档、选择工作流或工具时使用。
+description: 开发流程规范（知识源）— 生命周期图 + 全局红线 + 阶段文件路由 + 阶段推进（workflow 强制）。开发新功能/修改代码时加载入口，按当前阶段 Read 对应文件（orient/design/implement/test/verify + 主题 doc-writing/review-check）——上下文只载当前阶段，防"上下文占用过大时遗忘"；**阶段推进走 workflow CLI**（`workflow run --file develop --step <阶段> --instance <实例文件>`，本 skill 是知识细则）。当开始开发新功能、修改代码、写 spec/design/plan、整理/移动/归档文档、选择工作流或工具时使用。
 type: prompt
 whenToUse: 开始开发新功能、修改代码、写 spec/design/plan、整理/移动/归档文档、选择工具或工作流、需要闭环验证时。
 ---
@@ -21,17 +21,35 @@ Orient → Design → Implement → Test → Verify
 ```
 
 **磨刀不误砍柴工** — 先 spec → design → plan，再写代码。跳过即返工。阶段间非单向：测试失败揭示 scope 错 → 回 design；审查发现文档缺口 → 补文档再验收。
+**推进 = workflow CLI（见下节）——本图是阶段知识地图，推进由 workflow 强制门禁。**
 
-## 阶段文件路由（按当前阶段 Read）
+## 阶段推进（workflow 强制——plan 48 拍板）
 
-| 阶段 | 读 | 产出 |
-|------|-----|------|
-| 任务开始 | `orient.md` | 实例文件 + 委托决策 |
-| Spec+Design | `design.md`（写作细节不够 → 主题 `doc-writing.md`） | spec/design 文档 |
-| 实现 | `implement.md` | 代码 + 测试 |
-| 测试 | `test.md` | 测试全绿 |
-| 审查 | `review-check.md` | 审查结论落盘 |
-| 验证 | `verify.md` | verify 全绿 + 提交 |
+> **本 skill 是知识源（怎么写），阶段推进走 workflow（强制门禁）**——两存并行职责分工明确（2026-08-14 拍板）。
+
+主 agent 开发时每阶段干完跑：
+
+```bash
+workflow run --file develop --step <阶段> --instance <实例文件路径>
+```
+
+- `--step <阶段>` = **单步门禁**（plan 49）：只验证该步判据（self 纯门禁跑 judge / implement 委派 coder），跑完即停不连锁
+- **判据不绿 → fail/abort 不前进**（plan 48）——主 agent 不能跳过/遗忘阶段
+- `--instance <实例文件路径>` = 当前任务实例文件（`project_develop_docs/instance_workflow/develop/{slug}.md`）——orient 判据 `file: {instance_file}` 验证它存在（plan 50）
+- workflow 声明：`src/workflow/workflows/develop.md`（orient/design/test/verify = self 门禁 + implement = delegate coder）
+
+**本 skill 阶段文件 = 知识细则**（怎么写 spec/design/代码/测试/验证），不含流程推进——推进由 workflow 强制，细则按需 Read。
+
+## 阶段文件路由（按当前阶段 Read——推进走 workflow 强制）
+
+| 阶段 | 读 | 产出 | 推进门禁（workflow --step） |
+|------|-----|------|------------------------------|
+| 任务开始 | `orient.md` | 实例文件 + 委托决策 | `--step orient`（file: {instance_file}） |
+| Spec+Design | `design.md`（写作细节不够 → 主题 `doc-writing.md`） | spec/design 文档 | `--step design`（cmd: npm run check -- --strict） |
+| 实现 | `implement.md` | 代码 + 测试 | `--step implement`（委派 coder + cmd: typecheck） |
+| 测试 | `test.md` | 测试全绿 | `--step test`（cmd: npm test） |
+| 审查 | `review-check.md` | 审查结论落盘 | —（审查后进 verify） |
+| 验证 | `verify.md` | verify 全绿 + 提交 | `--step verify`（cmd: npm run verify） |
 
 ## 全局 red lines（跨阶段不变量，提交前重扫一次）
 

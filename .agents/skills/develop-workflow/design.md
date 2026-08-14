@@ -1,6 +1,7 @@
 # Stage 2 — Design（Spec + Design 写作：结论、契约、终态）
 
 > 本阶段回答：怎么把讨论消化成 spec/design 文档？——spec 是结论（WHAT & WHY），design 是终态（无噪音），都过 check。
+> **推进（workflow 强制）**：本阶段干完跑 `workflow run --file develop --step design --instance <实例文件路径>`——self 门禁判据（cmd: npm run check -- --strict），不绿不前进。本文件是知识细则（怎么写），推进走 workflow。
 
 ## 文档顶部必须有（doc-completeness check 强制）
 

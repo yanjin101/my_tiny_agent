@@ -1,6 +1,7 @@
 # Stage 3 — Implement（实现：委托边界 + 验收 + 代码规范）
 
 > 本阶段回答：怎么实现？——委托 coder 干（边界条款约束），主 agent 验收（git diff 第一步），代码规范兜底。
+> **推进（workflow 强制）**：本阶段跑 `workflow run --file develop --step implement --instance <实例文件路径>`——**delegate 步骤（委派 coder）** + cmd: typecheck 判据，不绿 retry/abort。本文件是知识细则（coder 边界/验收/规范），推进走 workflow。
 
 ## ④ coder 委托边界条款（coder 只做 coding，不碰文档）
 

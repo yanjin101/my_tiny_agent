@@ -1,6 +1,7 @@
 # Stage 4 — Test（测试：Resolve SUT + 测试面 + bug 分流）
 
 > 本阶段回答：怎么测？——经生产入口解析被测系统（不 new 绕过接线），测试面分层，发现被测代码 bug 退出走 bug-fix-workflow。
+> **推进（workflow 强制）**：本阶段干完跑 `workflow run --file develop --step test --instance <实例文件路径>`——self 门禁判据（cmd: npm test），不绿不前进（bug 分流见本文件细则）。本文件是知识细则（怎么写测试），推进走 workflow。
 
 ## Resolve SUT（对齐 kimi-code test.md「Resolve SUT in tests」）
 

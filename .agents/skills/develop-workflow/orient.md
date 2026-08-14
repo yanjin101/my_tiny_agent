@@ -1,6 +1,7 @@
 # Stage 1 — Orient（任务开始：实例化 + 读模块 + 委托决策）
 
 > 本阶段回答：这个任务怎么开始？——先实例化执行依据，再进模块读 agent.md，再判定委托还是自干。
+> **推进（workflow 强制）**：本阶段干完跑 `workflow run --file develop --step orient --instance <实例文件路径>`——self 门禁判据（file: {instance_file} 验证实例文件存在），不绿不前进。本文件是知识细则（怎么写），推进走 workflow。
 
 ## Step 0：开发任务实例化（生成聚焦执行依据文件）
 

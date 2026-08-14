@@ -6,7 +6,7 @@ cu_*/e2e_* 工具面（MCP server 形态）——大脑经 cu_* 控制小脑（b
 
 openhands-client 的**消费方形态**（与 CLI 命令面互补）：**MCP 工具面**，agent 会话内直接调用。三个工具面：
 - **brain-link**（cu_* 工具，手写 MCP server，零 SDK 依赖）：cerebellum 分区 4 个（**cu_act 确定性单动作执行——直接调 screen-tools（Step 15，删文本注入）/ cu_status 当前步骤状态 / cu_get_events 增量 / cu_trace 全量回溯**）——**大脑控制小脑**（http 长驻 :8125，service 托管）；**hook 事件驱动宿主**（plan 53：cu_act 执行结果 → 注入大脑决策请求，替代大脑轮询）
-- **brain-save-mcp**（cu_save_* 3 工具，独立 stdio MCP，plan 40）：cu_save_workflow / cu_save_pitfall / cu_save_audit——**大脑写自己 workspace 文件**（命令内写死路径，wrap-before-exposing；壳为大脑会话 spawn，进程随会话生灭）——**不进 brain-link（职责域分离：brain-link = 控制小脑跨会话，cu_save = 写自己文件本地操作）**
+- **brain-save-mcp**（cu_save_* 3 写 + cu_recall 1 读，独立 stdio MCP，plan 40 + plan 60）：cu_save_workflow / cu_save_pitfall / cu_save_audit（**大脑写自己 workspace 文件**——命令内写死路径，wrap-before-exposing）+ **cu_recall（决策前按需召回——读 pitfalls/workflow，keywords 子串筛选，补读写闭环，plan 60）**——**不进 brain-link（职责域分离：brain-link = 控制小脑跨会话，cu_save/cu_recall = 大脑操作自己记忆本地）**
 - **e2e-mcp**（e2e_* 6 工具，官方 SDK MCP）：e2e_spawn（**方案 C 纯注入驱动**——普通会话 + 注入初始指令，弃官方 goal 循环（plan 53 Step 8：注入与 goal loop 互斥实证）；computer_use 类 goal 走 computer-use-user-interact 封装层注入）/ e2e_observe（进度快照，无副作用）/ **e2e_events（事件流观测——消费壳事件 API `/api/conversations/{id}/events/search`（与前端观测页 brain-dashboard 同源），决策过程审计，cron 轮询观察主通道，pit82）** / e2e_intervene（stop_goal/abort/finish，仅用户叫停；**stop_goal = 命令链**——goal stop + 注入停止收尾指令 + 状态核对，返回 `StopGoalCascadeResult`）/ **e2e_steer（主 agent → 大脑外部注入，plan 53 Step 16——injectBrainMessage(run=false) 纯入队立即返回 `{queued:true}`，不唤醒不打断；独立于 brain_link hook 消息队列，防洗脑）** / e2e_result（官方结论 + errHits 确定性验收 + 复盘确认）
 
 **定位（2026-08-09 spec 拍板）**：
@@ -52,7 +52,7 @@ src/openhands-tools/
 | `cu_get_events` | 小脑事件增量（after 游标——保留，历史事件回溯） | `after?` |
 | `cu_trace` | **全量回溯**：小脑会话全量事件历史（壳 events/search 封装，next_page_id 分页翻页；依赖镜像 session_id，无会话报错） | `after?` / `limit?` / `type?` |
 
-### brain-save-mcp（复盘沉淀写点，3 个——大脑文件写能力命令化，plan 40，独立 stdio MCP）
+### brain-save-mcp（复盘沉淀写点 + 决策召回，4 个——大脑记忆操作命令化，plan 40 + plan 60，独立 stdio MCP）
 
 > **设计原则（wrap-before-exposing，参考 kimi-code edge-exposure.md）**：大脑文件写能力**不暴露裸 path 参数**——wrap 成**有限命令集，命令内写死目标路径**。大脑无 Bash（approval-gate 全拒）+ 无 path 参数（`goalKey` 只是路由 key 非路径）→ 大脑只能写三个固定文件（复盘三写点），零逃逸面。
 >
@@ -63,6 +63,7 @@ src/openhands-tools/
 | `cu_save_workflow` | 保存 workflow 修订（版本迭代 vN→vN+1） | `.mypi/goal_memory/{goalKey}/workflow-{v}.md`（v 自动递增） | 覆盖 | `content` / `goalKey`（如 e2e-msrikg33） |
 | `cu_save_pitfall` | 保存坑记录（累积追加） | `.mypi/goal_memory/{goalKey}/pitfalls.md` | 追加 | `content` / `goalKey` |
 | `cu_save_audit` | 保存复盘审计（postmortem） | `.mypi/goal_memory/audits/postmortem-{日期}-{goalKey}.md` | 覆盖 | `content` / `goalKey` |
+| `cu_recall`（plan 60） | **决策前按需召回**——读自己的 pitfalls/workflow，keywords 子串筛选（简单 includes 不引 RAG） | `{goalKey}/pitfalls.md` + `workflow-{v}.md` | 读（只读） | `goalKey?` / `keywords?`（不指定 goalKey 跨 goal 读 pitfalls） |
 
 > **cu_review 已封装为 review skill（plan 40 收尾完成）**：旧 cu_review（path + goal_memory 白名单）**已从 brain-link 工具面移除**——复盘能力提升为**方法论 skill**（`.agents/skills/review/SKILL.md`：复盘流程 → 读上下文 → 写 workflow 修订 + 坑记录 + 审计，三写点路径规范），大脑/主 agent/子 agent 复盘时加载。分层：**skill 是知识（LLM 决定用不用），cu_save_* 是执行（固定命令）**——skill 教"复盘要写什么"，cu_save_* 执行"写到哪里"。**移除后大脑文件写唯一通道 = cu_save_* 三命令**（无通用 path 写入口，"大脑只能写三个固定文件"论断成立）。
 

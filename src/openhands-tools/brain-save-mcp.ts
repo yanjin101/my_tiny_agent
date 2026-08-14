@@ -16,7 +16,7 @@
 //   （拼接后必须落在 goalMemoryRoot 内——纵深防御，防 `..` 逃逸）。
 // =============================================================================
 
-import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -131,6 +131,18 @@ export const TOOLS = [
       required: ["content", "goalKey"],
     },
   },
+  {
+    name: "cu_recall",
+    description:
+      "读取自己的记忆（决策前按需召回——补读写闭环，plan 60）：读 {goalMemoryRoot}/{goalKey}/pitfalls.md + workflow-*.md，按 keywords 子串筛选（简单 includes，不引 RAG）。参数：goalKey（可选——指定读该 goal 记忆；不指定读全部 goal 的 pitfalls 跨 goal 经验）、keywords（可选字符串数组——子串匹配，任一命中保留；无 = 返回全部）。返回 {ok, hits: [{source, goalKey, content}], count}；无命中/目录不存在 → {ok:true, hits:[], count:0}。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goalKey: { type: "string", description: "goal 主题路由 key（可选——指定读该 goal 记忆；不指定跨 goal 读 pitfalls）" },
+        keywords: { type: "array", items: { type: "string" }, description: "筛选关键词（可选——子串匹配，任一命中保留；无 = 返回全部）" },
+      },
+    },
+  },
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -177,6 +189,71 @@ export async function handleSave(
 }
 
 // ---------------------------------------------------------------------------
+// cu_recall（plan 60：决策前按需召回——读自己记忆，补读写闭环）
+// ---------------------------------------------------------------------------
+
+/** cu_recall 命中条目（source = pitfalls/workflow，content 子串筛选） */
+export interface RecallHit {
+  source: "pitfalls" | "workflow";
+  goalKey: string;
+  content: string;
+}
+
+/**
+ * 读取大脑记忆（决策前按需召回——plan 60）：读 {goalMemoryRoot}/{goalKey}/pitfalls.md + workflow-*.md，
+ * 按 keywords 子串筛选（简单 includes，不引 RAG）。goalKey 指定读该 goal；不指定跨 goal 读全部 pitfalls。
+ * 无命中/目录不存在 → {ok:true, hits:[], count:0}（记忆缺失正常，不报错）。
+ */
+export async function handleRecall(
+  args: Record<string, unknown>,
+  goalMemoryRoot: string,
+): Promise<{ ok: true; hits: RecallHit[]; count: number }> {
+  const goalKey = typeof args.goalKey === "string" ? args.goalKey : "";
+  const rawKeywords = args.keywords;
+  const keywords = Array.isArray(rawKeywords)
+    ? rawKeywords.filter((k): k is string => typeof k === "string" && k.length > 0)
+    : [];
+  if (goalKey.length > 0) assertGoalKey(goalKey); // 指定 goalKey 时校验（防穿越）
+
+  const hits: RecallHit[] = [];
+  const matches = (content: string): boolean =>
+    keywords.length === 0 || keywords.some((k) => content.includes(k));
+
+  // ① 确定读取范围：指定 goalKey → 该目录；不指定 → 遍历 {root}/*/pitfalls.md（跨 goal）
+  if (goalKey.length > 0) {
+    const dir = joinSafe(goalMemoryRoot, goalKey);
+    // pitfalls.md
+    const pitfallPath = joinSafe(dir, "pitfalls.md");
+    try {
+      const content = readFileSync(pitfallPath, "utf-8");
+      if (matches(content)) hits.push({ source: "pitfalls", goalKey, content });
+    } catch { /* 文件不存在 = 该 goal 无坑记录，跳过 */ }
+    // workflow-*.md（全部版本）
+    try {
+      for (const f of readdirSync(dir)) {
+        if (!WORKFLOW_FILE_RE.test(f)) continue;
+        const content = readFileSync(joinSafe(dir, f), "utf-8");
+        if (matches(content)) hits.push({ source: "workflow", goalKey, content });
+      }
+    } catch { /* 目录不存在 = 无 workflow，跳过 */ }
+  } else {
+    // 跨 goal：遍历 {root}/*/pitfalls.md
+    let entries: string[] = [];
+    try { entries = readdirSync(goalMemoryRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { /* root 未建 = 无记忆 */ }
+    for (const key of entries) {
+      if (key === "audits") continue; // audits 是全局复盘目录非 goal
+      const pitfallPath = joinSafe(goalMemoryRoot, key, "pitfalls.md");
+      try {
+        const content = readFileSync(pitfallPath, "utf-8");
+        if (matches(content)) hits.push({ source: "pitfalls", goalKey: key, content });
+      } catch { /* 无 pitfalls 跳过 */ }
+    }
+  }
+
+  return { ok: true, hits, count: hits.length };
+}
+
+// ---------------------------------------------------------------------------
 // 生产入口（测试注入 goalMemoryRoot；stdio 由壳/测试提供流）
 // ---------------------------------------------------------------------------
 
@@ -192,7 +269,11 @@ export function startBrainSaveMcpServer(options: {
     // 与 http-mcp 同 API（tool() 旧签名 + jsonSchemaToZodShape——registerTool 新签名 cb 类型推断不兼容）
     server.tool(t.name, t.description, jsonSchemaToZodShape(t.inputSchema), async (args: Record<string, unknown>) => {
       try {
-        return { content: [{ type: "text", text: JSON.stringify(await handleSave(t.name, args ?? {}, goalMemoryRoot)) }] };
+        // cu_recall（读）走 handleRecall——返回 {ok, hits, count}；其余 cu_save_*（写）走 handleSave
+        const result = t.name === "cu_recall"
+          ? await handleRecall(args ?? {}, goalMemoryRoot)
+          : await handleSave(t.name, args ?? {}, goalMemoryRoot);
+        return { content: [{ type: "text", text: JSON.stringify(result) }] };
       } catch (e) {
         return { content: [{ type: "text", text: (e as Error).message }], isError: true };
       }

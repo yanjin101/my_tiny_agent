@@ -88,7 +88,7 @@ export async function run() {
     return parsed;
   }
 
-  test("tools/list 只暴露 3 个 cu_save_*（白名单，无其他工具）", async () => {
+  test("tools/list 只暴露 4 个（cu_save_* 写 3 + cu_recall 读 1——白名单，无其他工具）", async () => {
     const io = new PairIO();
     const server = startBrainSaveMcpServer({ input: io.input, output: io.output });
     await handshake(io, 1);
@@ -96,7 +96,7 @@ export async function run() {
     const resp = await io.waitResponse((l) => l.includes('"id":2'));
     const parsed = JSON.parse(resp);
     const names = (parsed.result.tools as Array<{ name: string }>).map((t) => t.name);
-    assert.deepEqual(names, ["cu_save_workflow", "cu_save_pitfall", "cu_save_audit"]);
+    assert.deepEqual(names, ["cu_save_workflow", "cu_save_pitfall", "cu_save_audit", "cu_recall"]);
     server.close();
   });
 
@@ -143,6 +143,111 @@ export async function run() {
     io.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "cu_save_pitfall", arguments: { content: "坑 2：yyy\n", goalKey: "e2e-test" } } });
     await io.waitResponse((l) => l.includes('"id":3'));
     assert.equal(readFileSync(resolve(root, "e2e-test", "pitfalls.md"), "utf-8"), "坑 1：xxx\n坑 2：yyy\n", "两次调用内容累积追加");
+
+    rmSync(root, { recursive: true, force: true });
+    server.close();
+  });
+
+  // -------------------------------------------------------------------------
+  // plan 60：cu_recall（决策前按需召回——读自己记忆，补读写闭环）
+  // -------------------------------------------------------------------------
+
+  test("cu_recall 指定 goalKey + keywords 子串筛选（读 pitfalls + workflow）", async () => {
+    const io = new PairIO();
+    const { resolve } = await import("node:path");
+    const { writeFileSync, mkdirSync, rmSync } = await import("node:fs");
+    const root = await makeTempRoot("brain-recall-");
+    // 预置记忆：pitfalls（坑 98/99）+ workflow-v1
+    const dir = resolve(root, "e2e-x");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(resolve(dir, "pitfalls.md"), "坑 98：输入法切换\n坑 99：鼠标遮挡\n", "utf-8");
+    writeFileSync(resolve(dir, "workflow-1.md"), "搭屏流程：先查输入法\n", "utf-8");
+    const server = startBrainSaveMcpServer({ input: io.input, output: io.output, goalMemoryRoot: root });
+    await handshake(io, 1);
+
+    io.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cu_recall", arguments: { goalKey: "e2e-x", keywords: ["输入法"] } } });
+    const resp = JSON.parse(await io.waitResponse((l) => l.includes('"id":2')));
+    const result = JSON.parse(resp.result.content[0].text);
+    assert.equal(result.ok, true);
+    assert.equal(result.count, 2, "命中 2 条（pitfalls 坑 98 + workflow-1 含'输入法'）");
+    assert.ok(result.hits.some((h: { source: string }) => h.source === "pitfalls"), "含 pitfalls 命中");
+    assert.ok(result.hits.some((h: { source: string }) => h.source === "workflow"), "含 workflow 命中");
+
+    rmSync(root, { recursive: true, force: true });
+    server.close();
+  });
+
+  test("cu_recall 无 keywords 返回全部（指定 goalKey）", async () => {
+    const io = new PairIO();
+    const { resolve } = await import("node:path");
+    const { writeFileSync, mkdirSync, rmSync } = await import("node:fs");
+    const root = await makeTempRoot("brain-recall-all-");
+    const dir = resolve(root, "e2e-x");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(resolve(dir, "pitfalls.md"), "坑 98：输入法切换\n坑 99：鼠标遮挡\n", "utf-8");
+    const server = startBrainSaveMcpServer({ input: io.input, output: io.output, goalMemoryRoot: root });
+    await handshake(io, 1);
+
+    io.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cu_recall", arguments: { goalKey: "e2e-x" } } });
+    const resp = JSON.parse(await io.waitResponse((l) => l.includes('"id":2')));
+    const result = JSON.parse(resp.result.content[0].text);
+    assert.equal(result.count, 1, "无 keywords 返回全部（pitfalls 一条完整内容）");
+
+    rmSync(root, { recursive: true, force: true });
+    server.close();
+  });
+
+  test("cu_recall 不指定 goalKey 跨 goal 读 pitfalls", async () => {
+    const io = new PairIO();
+    const { resolve } = await import("node:path");
+    const { writeFileSync, mkdirSync, rmSync } = await import("node:fs");
+    const root = await makeTempRoot("brain-recall-cross-");
+    mkdirSync(resolve(root, "e2e-a"), { recursive: true });
+    mkdirSync(resolve(root, "e2e-b"), { recursive: true });
+    writeFileSync(resolve(root, "e2e-a", "pitfalls.md"), "坑 98：输入法\n", "utf-8");
+    writeFileSync(resolve(root, "e2e-b", "pitfalls.md"), "坑 99：鼠标\n", "utf-8");
+    const server = startBrainSaveMcpServer({ input: io.input, output: io.output, goalMemoryRoot: root });
+    await handshake(io, 1);
+
+    io.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cu_recall", arguments: { keywords: ["坑"] } } });
+    const resp = JSON.parse(await io.waitResponse((l) => l.includes('"id":2')));
+    const result = JSON.parse(resp.result.content[0].text);
+    assert.equal(result.count, 2, "跨 goal 读全部 pitfalls（e2e-a + e2e-b）");
+    assert.ok(result.hits.some((h: { goalKey: string }) => h.goalKey === "e2e-a"), "含 e2e-a");
+    assert.ok(result.hits.some((h: { goalKey: string }) => h.goalKey === "e2e-b"), "含 e2e-b");
+
+    rmSync(root, { recursive: true, force: true });
+    server.close();
+  });
+
+  test("cu_recall 路径穿越拒绝（非法 goalKey——含 .. / 路径分隔符）", async () => {
+    const io = new PairIO();
+    const { rmSync } = await import("node:fs");
+    const root = await makeTempRoot("brain-recall-escape-");
+    const server = startBrainSaveMcpServer({ input: io.input, output: io.output, goalMemoryRoot: root });
+    await handshake(io, 1);
+
+    io.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cu_recall", arguments: { goalKey: "../evil" } } });
+    const resp = JSON.parse(await io.waitResponse((l) => l.includes('"isError":true')));
+    assert.ok(String(resp.result.content[0].text).includes("goalKey 仅路由 key"), "非法 goalKey 拒绝（assertGoalKey 拦截 .. 逃逸）");
+
+    rmSync(root, { recursive: true, force: true });
+    server.close();
+  });
+
+  test("cu_recall 无记忆/目录不存在 → {ok:true, hits:[], count:0}", async () => {
+    const io = new PairIO();
+    const { rmSync } = await import("node:fs");
+    const root = await makeTempRoot("brain-recall-empty-");
+    const server = startBrainSaveMcpServer({ input: io.input, output: io.output, goalMemoryRoot: root });
+    await handshake(io, 1);
+
+    io.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cu_recall", arguments: { goalKey: "e2e-none", keywords: ["x"] } } });
+    const resp = JSON.parse(await io.waitResponse((l) => l.includes('"id":2')));
+    const result = JSON.parse(resp.result.content[0].text);
+    assert.equal(result.ok, true, "记忆缺失不报错");
+    assert.equal(result.count, 0, "空命中");
+    assert.deepEqual(result.hits, [], "空 hits");
 
     rmSync(root, { recursive: true, force: true });
     server.close();

@@ -15,7 +15,8 @@
         "README.md",
         "AGENTS.md",
         ".gitignore",
-        "LICENSE"
+        "LICENSE",
+        "architecture.md"
       ],
       "allowedDirs": [
         "built-in-cli",

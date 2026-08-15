@@ -21,7 +21,7 @@
 - **磨刀不误砍柴工** — 先 spec → design → plan，再写代码。讨论阶段可以反复，执行阶段不换方向。
 - **目录即信息** — 功能代码（built-in-cli/、src/）和用户数据必须平级，不能嵌套。目录名必须反映内容类型。
 - **根目录白名单** — 根目录只保留以下标准文件，其他文件必须放在对应子目录中：
-  `package.json` / `package-lock.json` / `README.md` / `AGENTS.md` / `.gitignore`
+  `package.json` / `package-lock.json` / `README.md` / `AGENTS.md` / `.gitignore` / `LICENSE` / `architecture.md`
   （规范声明 `check.config.json` 在 `project_develop_docs/specs/project/`）
   例外：`coderead/`（coderead 架构/数据流分析产物目录，2026-08-09 用户拍板登记白名单，`root-directory-whitelist` allowedDirs 已加）
   创建新文件时，先确认它属于哪个已有目录；不属于任何目录的，先创建目录再放文件，不要放根目录。
@@ -184,7 +184,8 @@ my_tiny_agent/
 │   ├── tsconfig.json       构建配置（内移）
 │   └── env.d.ts            ?raw 模块类型声明（内移）
 ├── AGENTS.md               ← 本文件（项目工作指南）
-├── README.md               ← 项目介绍（外部主体认知）
+├── README.md               ← 项目简介（外部主体认知：是什么/特性/快速开始）
+├── architecture.md         ← 架构文档（三级主体/工具接口/状态机/审批门控/AI-native 机制）
 ├── package.json            ← npm run check / verify（跑 built-in-cli/check 引擎 + 项目规范声明）
 └── .gitignore
 ```

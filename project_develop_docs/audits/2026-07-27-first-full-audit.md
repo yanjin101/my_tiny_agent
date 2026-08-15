@@ -209,7 +209,7 @@ const { stdout, stderr } = await exec(executable, [cmd, "--json", jsonArg], {
 
 ### 🟡 6. `src/config.ts:237` — 硬编码用户绝对路径
 
-**事实：** `getConfigPaths` 函数中包含 `paths.push("C:\\Users\\15190\\.agent\\config.toml")`，这是一个特定于某用户的环境路径，不可移植。
+**事实：** `getConfigPaths` 函数中包含 `paths.push("C:\\Users\\<USER>\\.agent\\config.toml")`，这是一个特定于某用户的环境路径，不可移植。
 
 **原因：** 开发期间为方便调试而硬编码。项目发布或供他人使用时，此路径不存在。
 

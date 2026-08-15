@@ -537,6 +537,56 @@ export async function run() {
     server.close();
   });
 
+  test("坑 95：terminal 纯位置定位——标题 /mcp-config（kimi 视图易变）位置对 → 命中；标题对但位置错 → 诊断报位置", async () => {
+    // 场景 A：三屏全就位，terminal 标题是 /mcp-config（kimi 当前视图）→ 应命中（不看标题看位置）
+    {
+      const io = new PairIO();
+      const mock = makeMockTransport();
+      const stateDir = mkdtempSync(join(tmpdir(), "brain-link-t95-a-"));
+      writeFileSync(
+        join(stateDir, "brain-session.json"),
+        JSON.stringify({ sessionId: "brain-1", at: new Date().toISOString(), phase: "环境准备", ready: false }),
+        "utf-8",
+      );
+      const st = makeMockScreenTools((tool) => {
+        if (tool === "screen_screen_size") return { ok: true, result: { width: 2560, height: 1440 } };
+        return { ok: true, result: { windows: [
+          { title: "/mcp-config", rect: { x: 0, width: 640 } },          // kimi 终端（标题是 /mcp-config）
+          { title: "大脑观测面板 - Google Chrome", rect: { x: 640, width: 640 } },
+          { title: "myrepo - Visual Studio Code", rect: { x: 1280, width: 1280 } },
+        ] } };
+      });
+      const server = makeServer(io, mock, { screenTools: st.caller, stateDir });
+      const text = await callTool(io, 10, "cu_status", { command: "status" });
+      assert.ok(text.includes("phase=执行"), `坑95A：terminal 标题 /mcp-config 位置对 → 命中转执行（${text}）`);
+      server.close();
+    }
+    // 场景 B：terminal 标题含 kimi 但位置不在左列 → 不命中 + 诊断报位置
+    {
+      const io = new PairIO();
+      const mock = makeMockTransport();
+      const stateDir = mkdtempSync(join(tmpdir(), "brain-link-t95-b-"));
+      writeFileSync(
+        join(stateDir, "brain-session.json"),
+        JSON.stringify({ sessionId: "brain-1", at: new Date().toISOString(), phase: "环境准备", ready: false }),
+        "utf-8",
+      );
+      const st = makeMockScreenTools((tool) => {
+        if (tool === "screen_screen_size") return { ok: true, result: { width: 2560, height: 1440 } };
+        return { ok: true, result: { windows: [
+          { title: "kimi - bash", rect: { x: 700, width: 640 } },         // kimi 标题对但位置不在 x=0
+          { title: "大脑观测面板 - Google Chrome", rect: { x: 640, width: 640 } },
+          { title: "myrepo - Visual Studio Code", rect: { x: 1280, width: 1280 } },
+        ] } };
+      });
+      const server = makeServer(io, mock, { screenTools: st.caller, stateDir });
+      const text = await callTool(io, 10, "cu_status", { command: "status" });
+      assert.ok(text.includes("phase=环境准备"), "坑95B：terminal 位置不在左列 → 不命中");
+      assert.ok(text.includes("terminal") && text.includes("左列"), `坑95B：诊断报位置问题（左列）而非标题（${text}）`);
+      server.close();
+    }
+  });
+
   test("plan 68 phase 门禁：环境准备阶段 cu_act 拒非搭屏 command（scroll 被拒 + 诊断）+ 放行搭屏 command（act/type）", async () => {
     const io = new PairIO();
     const mock = makeMockTransport();

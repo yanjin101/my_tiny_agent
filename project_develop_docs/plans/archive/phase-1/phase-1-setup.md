@@ -43,11 +43,11 @@ npx tsc --init --target ES2022 --module NodeNext --moduleResolution NodeNext --o
 - **内置 TOML 解析器**（零外部依赖，类似 kimi-code 的 `smol-toml` 用法）
 - **snake_case ↔ camelCase 转换**（同 kimi-code `snakeToCamel`）
 - **按 section 分段转换**（同 kimi-code `transformTomlData`）
-- **多路径搜索**：`C:\Users\15190\.agent\config.toml`（优先）→ `$MYPI_CONFIG` → `./config.toml`
+- **多路径搜索**：`C:\Users\<USER>\.agent\config.toml`（优先）→ `$MYPI_CONFIG` → `./config.toml`
 - **配置优先级**：环境变量 > 用户全局配置 > 项目模板 > 代码默认值
 - **安全原则**：API Key 放在用户全局配置中，项目内不暴露
 
-### 文件：`C:\Users\15190\.agent\config.toml`（用户全局配置，含 API Key）
+### 文件：`C:\Users\<USER>\.agent\config.toml`（用户全局配置，含 API Key）
 
 ```toml
 default_provider = "deepseek"

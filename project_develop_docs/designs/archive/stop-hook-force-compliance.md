@@ -108,7 +108,7 @@ Stop hook 触发（check.mjs）
 [[hooks]]
 event = "Stop"
 matcher = ""
-command = "node C:/Users/15190/.kimi-code/hooks/compliance-self-check/check.mjs"
+command = "node C:/Users/<USER>/.kimi-code/hooks/compliance-self-check/check.mjs"
 timeout = 15
 ```
 
@@ -138,5 +138,5 @@ timeout = 15
 | `check.mjs` — Stop 事件处理 | ✅ 已实现 | 退出码 2 block 模式，检测合规问题后输出结构化指令 |
 | `check.mjs` — UserPromptSubmit 保留 | ✅ 已实现 | 保持 ✅/📋 输出风格不变 |
 | `hook.md` — 对齐新机制 | ✅ 已实现 | 增加 `stop_hook` system_trigger 优先级说明 |
-| `config.toml` — Stop hook 注册 | ✅ 已实现 | 注册到 `C:\Users\15190\.kimi-code\config.toml` |
+| `config.toml` — Stop hook 注册 | ✅ 已实现 | 注册到 `C:\Users\<USER>\.kimi-code\config.toml` |
 | 验证 | ✅ 已通过 | 手动注入 Stop JSON → 合规问题时 exit 2 + block reason |

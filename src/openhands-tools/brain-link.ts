@@ -856,20 +856,38 @@ async function checkThreeScreenReady(ctx: TargetCtx): Promise<{ ok: boolean; dia
       const rect = windowRect(w);
       if (rect === null) return false;
       const title = String(w.title ?? "");
-      const titleHit = pane.titleHints.some((h) => title.toLowerCase().includes(h));
       const geoHit = Math.abs(rect.x - pane.x) <= 40 && Math.abs(rect.width - pane.width) <= 80;
+      // terminal：纯位置定位（kimi 终端标题随内部视图变——/mcp-config 等硬编码标题不可靠，坑 95）；
+      //   只要 x=0 最左列 + 宽度≈w1 即命中（三分屏 layout 后屏1 必然在 x=0，标题不参与判断）
+      if (pane.pane === "terminal") {
+        return rect.x <= 40 && Math.abs(rect.width - pane.width) <= 80;
+      }
+      const titleHit = pane.titleHints.some((h) => title.toLowerCase().includes(h));
       return titleHit && geoHit;
     });
     if (match === undefined) {
-      // 诊断：该窗是否完全缺失（无标题匹配）还是几何不匹配（标题匹配但位置/宽度不符）
-      const byTitle = windows.find((w) => pane.titleHints.some((h) => String(w.title ?? "").toLowerCase().includes(h)));
-      if (byTitle === undefined) {
-        missing.push(`屏「${pane.pane}」（${pane.titleHints.join("/")}）未找到——期望 x=${pane.x} w=${pane.width}，可能未打开或窗口标题不符`);
-      } else {
-        const rect = windowRect(byTitle);
+      // terminal 缺失诊断 = 位置问题（最左列 x=0 无窗口/宽度不符）；dashboard/vscode = 标题+几何
+      if (pane.pane === "terminal") {
+        const atLeft = windows.find((w) => {
+          const rect = windowRect(w);
+          return rect !== null && rect.x <= 40;
+        });
         missing.push(
-          `屏「${pane.pane}」（${pane.titleHints.join("/")}）几何不符——实际 x=${rect?.x ?? "?"} w=${rect?.width ?? "?"}，期望 x=${pane.x}±40 w=${pane.width}±80（用 cu_act layout 重排到正确位置）`,
+          atLeft === undefined
+            ? `屏「terminal」（最左列 x=0，w≈${pane.width}）未找到——左列无窗口（可能未打开终端或 layout 未排到左列，用 cu_act layout 将终端摆到 left_hwnd）`
+            : `屏「terminal」（最左列 x=0，w≈${pane.width}）几何不符——左列窗口实际 x=${windowRect(atLeft)?.x ?? "?"} w=${windowRect(atLeft)?.width ?? "?"}（kimi 终端标题随视图变不参与判定，只需位置在左列）`,
         );
+      } else {
+        // 诊断：该窗是否完全缺失（无标题匹配）还是几何不匹配（标题匹配但位置/宽度不符）
+        const byTitle = windows.find((w) => pane.titleHints.some((h) => String(w.title ?? "").toLowerCase().includes(h)));
+        if (byTitle === undefined) {
+          missing.push(`屏「${pane.pane}」（${pane.titleHints.join("/")}）未找到——期望 x=${pane.x} w=${pane.width}，可能未打开或窗口标题不符`);
+        } else {
+          const rect = windowRect(byTitle);
+          missing.push(
+            `屏「${pane.pane}」（${pane.titleHints.join("/")}）几何不符——实际 x=${rect?.x ?? "?"} w=${rect?.width ?? "?"}，期望 x=${pane.x}±40 w=${pane.width}±80（用 cu_act layout 重排到正确位置）`,
+          );
+        }
       }
     }
   }

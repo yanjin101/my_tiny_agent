@@ -76,7 +76,7 @@
 - `cp -r $MYPI_REF/test/ test/`
 - `cp $MYPI_REF/tsconfig.json .`（调整 include/exclude）
 - package.json：deps += `@earendil-works/pi-tui ^0.81.1`；scripts += dev/typecheck/test/verify
-- `npm install`（经代理 7897）
+- `npm install`（经代理 <PROXY_PORT>）
 - 验证：`ls src/` 结构完整；`npx tsc --noEmit` 报错清单 = 待改造点清单
 - 回滚：`git checkout -- src test tsconfig.json package.json`
 
@@ -135,7 +135,7 @@
 
 | 风险 | 缓解 |
 |------|------|
-| pi-tui 依赖安装失败（网络） | npm 走代理 7897；必要时 npm install 单独重试 |
+| pi-tui 依赖安装失败（网络） | npm 走代理 <PROXY_PORT>；必要时 npm install 单独重试 |
 | 原核心测试依赖网络（search 工具 curl） | 保持原测试设计（mock/隔离优先），失败则单独评估 |
 | tsx `?raw` loader 在本项目运行路径差异 | src/bin 内移后 register 相对路径调整；npm run dev 冒烟验证 |
 | moduleStructure 开启后 src 存量违规 | 步骤 6 一并补齐 README/types，不产生新债 |

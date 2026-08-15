@@ -15,7 +15,7 @@
 
 nuphus 的 raw 输出是给"人类看屏幕"设计的（OCR 全量元素表 + 噪声文本），对 coding 训练的模型**不友好**：
 ```
-perceive 原始返回：{"text":"信日口"},{"text":"READMEmdC.15190X"}... 几百个元素
+perceive 原始返回：{"text":"信日口"},{"text":"READMEmdC.<USER>X"}... 几百个元素
 ```
 每次 perceive 进上下文几 KB，滚 3 屏撑爆 kimi -p session 上下文。**引擎必须做消化层**：
 - 截断返回：只给元素数/关键文本/报错命中（`Parse error`/`Expecting`），不贴全量元素表

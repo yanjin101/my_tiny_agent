@@ -63,7 +63,7 @@
 
 ### 步骤 3：依赖引入 + 测试接入
 
-- `package.json` deps += `@modelcontextprotocol/sdk` + `zod`（npm install 走代理 7897）
+- `package.json` deps += `@modelcontextprotocol/sdk` + `zod`（npm install 走代理 <PROXY_PORT>）
 - `src/test/run-all.ts` += 两个测试（相对路径 `../openhands-client/*.test.ts`）
 - 验证：`npm run test` 全绿
 - 回滚：`git checkout -- package.json src/test/run-all.ts`

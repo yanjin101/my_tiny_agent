@@ -93,7 +93,25 @@ main { flex: 1; display: flex; flex-direction: row; min-height: 0; }
 }
 .hint { color: var(--dim); font-size: 11px; font-weight: normal; margin-left: 6px; }
 
-/* ---- 结论大字区（小脑面板顶部，errHits 非空标红醒目） ---- */
+/* ---- 目标区（小脑/大脑面板顶部——goal 任务描述，过程开始前可见） ---- */
+.goal {
+  flex-shrink: 0;
+  margin: 6px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--blue, #3a7bd5);
+  border-left: 5px solid var(--blue, #3a7bd5);
+  border-radius: 4px;
+  background: #102030;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-all;
+  white-space: pre-wrap;
+  max-height: 100px;
+  overflow-y: auto;
+}
+.goal .label { color: var(--blue, #7ab0ff); font-weight: bold; }
+
+/* ---- 结论大字区（小脑/大脑面板底部，errHits 非空标红醒目） ---- */
 .conclusion {
   flex-shrink: 0;
   margin: 6px 10px 0;

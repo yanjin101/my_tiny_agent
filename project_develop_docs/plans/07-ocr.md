@@ -58,7 +58,7 @@
 
 ### Step 1: 基础件（types.ts + win-ocr.py + 依赖环境）
 - 文件：`src/ocr/types.ts`、`src/ocr/win-ocr.py`、package.json、venv
-- 改动：types.ts 按 design；win-ocr.py 参考源完整复制（已验证可用）；package.json 加 onnxruntime-node；venv 创建装 winrt（走代理 7897）
+- 改动：types.ts 按 design；win-ocr.py 参考源完整复制（已验证可用）；package.json 加 onnxruntime-node；venv 创建装 winrt（走代理 <PROXY_PORT>）
 - 验证：`python win-ocr.py <测试图>` 真实识别（参考源实测 139ms）
 - 回滚：`git revert <commit>`
 

@@ -115,7 +115,7 @@ whenToUse: 主 agent 上下文快满/准备压缩时、会话结束前、换 age
 ## 环境与硬约束
 
 - 中文回答；test-guard hook 拦截"测试命令+管道"——跑 check/test/verify 必须 `> "$TEMP/xxx.log" 2>&1`
-- 不主动 git commit/push（除非用户明确要求）；git 走代理 `-c http.proxy=http://127.0.0.1:7897`
+- 不主动 git commit/push（除非用户明确要求）；git 走代理 `-c http.proxy=http://127.0.0.1:<PROXY_PORT>`
 - no-user-path / no-process-timestamp / 术语表禁用 "turn"（用 run()/round）
 - 服务在跑：agent-server :8000 + screen-tools :8123（service 管理）
 - 参考源：MYPI_REF 为空，实际用 `<参考源路径>`（原项目）；壳 `<openhands-sdk 路径>`

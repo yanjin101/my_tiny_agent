@@ -31,6 +31,7 @@ import {
   getWorkArea,
   getWindowRect,
   getWindowTitle,
+  isWindow,
   keyPress,
   listWindows,
   mouseClick,
@@ -518,11 +519,14 @@ async function detectIcons(ctx: ScreenToolContext, args: Record<string, unknown>
   }
 }
 
-/** 确定性原语：窗口标题（GetWindowTextW，毫秒级，不依赖 OCR） */
+/** 确定性原语：窗口标题（GetWindowTextW，毫秒级，不依赖 OCR；坑 95-2：失效 hwnd 返回 invalid:true——窗口关闭/重建后旧句柄无效） */
 function windowTitle(hwnd: number): WindowTitleResult {
   const title = getWindowTitle(hwnd);
   const rect = getWindowRect(hwnd);
-  return { cmd: "window_title", ok: title !== null, hwnd, title, rect };
+  if (title === null) {
+    return { cmd: "window_title", ok: false, hwnd, title: null, rect: null, invalid: true };
+  }
+  return { cmd: "window_title", ok: true, hwnd, title, rect };
 }
 /** 确定性原语：窗口列表（S11，对齐 nuphus desktop_windows_list——顶层 x/y/width/height 字段，toWindows 兼容） */
 function windowsList(): { windows: Array<Record<string, unknown>> } {
@@ -693,11 +697,27 @@ export function computeThreeColWidths(
   return { w1, w2, w3 };
 }
 
-/** 确定性原语：布局（SetWindowPos 二列或三列——坑 62-3：高度用工作区非全屏） */
+/** 确定性原语：布局（SetWindowPos 二列或三列——坑 62-3：高度用工作区非全屏；坑 95-2：布局前校验 hwnd 有效，失效返回明细） */
 function layoutWindows(args: Record<string, unknown>): CmdResult {
   const leftHwnd = Number(args.left_hwnd);
   const rightHwnd = Number(args.right_hwnd);
   const midHwnd = Number(args.mid_hwnd ?? 0); // 三列：mid = 观测页/中间窗口
+  // 坑 95-2：布局前校验 hwnd 有效性（窗口关闭/重建后旧 hwnd 失效——SetWindowPos 静默失败，大脑拿 ok:false 不知哪个失效）
+  const invalid: string[] = [];
+  if (!isWindow(leftHwnd)) invalid.push(`left_hwnd(${leftHwnd})`);
+  if (!isWindow(rightHwnd)) invalid.push(`right_hwnd(${rightHwnd})`);
+  if (midHwnd && !isWindow(midHwnd)) invalid.push(`mid_hwnd(${midHwnd})`);
+  if (invalid.length > 0) {
+    return {
+      cmd: "layout_windows",
+      ok: false,
+      left_hwnd: leftHwnd,
+      mid_hwnd: midHwnd,
+      right_hwnd: rightHwnd,
+      invalid_hwnds: invalid,
+      error: `ERR_SCREEN_MCP_LAYOUT_HWND_INVALID: 窗口句柄失效: ${invalid.join(", ")}——窗口可能已关闭/重建，重新获取句柄（cu_observe {command:\"hwnd\"} 或重新枚举窗口）再 layout`,
+    };
+  }
   const wa = getWorkArea(); // 工作区（排除任务栏），坑 62-3
   const H = wa.height;
   if (!midHwnd) {

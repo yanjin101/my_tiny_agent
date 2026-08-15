@@ -378,6 +378,22 @@ export async function startBrainDashboardServer(options: BrainDashboardOptions =
       return;
     }
 
+    // ---- GET /api/sessions/{id}/final — 大脑最终结论（转发壳 agent_final_response——结论区权威来源，pit94：
+    //     壳 events/search 缺流式文本、本地 events 是碎片——final_response 是完整结论 JSON）----
+    if (method === "GET" && path.startsWith("/api/sessions/") && path.endsWith("/final")) {
+      let id;
+      try { id = decodeURIComponent(path.slice("/api/sessions/".length, -"/final".length)); }
+      catch { id = ""; }
+      if (id.length === 0) {
+        json(res, 404, { ok: false, code: "ERR_BRAIN_DASHBOARD_NOT_FOUND", message: `no route: ${method} ${path}` });
+        return;
+      }
+      const data = await shellFetch(res, `/api/conversations/${encodeURIComponent(id)}/agent_final_response`);
+      if (data === null) return;
+      json(res, 200, { ok: true, final_response: data });
+      return;
+    }
+
     // ---- GET /api/events/{sessionId} — 本地历史回退（读记录端 C 落盘 traces/events/，壳挂时观测页仍可看历史）----
     if (method === "GET" && path.startsWith("/api/events/")) {
       let id: string;

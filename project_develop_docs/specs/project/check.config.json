@@ -14,7 +14,8 @@
         "package-lock.json",
         "README.md",
         "AGENTS.md",
-        ".gitignore"
+        ".gitignore",
+        "LICENSE"
       ],
       "allowedDirs": [
         "built-in-cli",
@@ -470,6 +471,5 @@
       "severity": "error"
     }
   },
-  "baseline": {
-  }
+  "baseline": {}
 }

@@ -90,6 +90,7 @@ export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 
   （\`ERR_OPENHANDS_TOOLS_PHASE_GATE\` + 三分屏诊断）；**三分屏就位（ready=true，phase 自动转执行）后才
   允许打开文件/阅读**——先用 cu_status 查 phase，就位后再进任务闭环
 - 回报「三分屏就位」后才进入任务闭环；**无 bash 捷径**（bash 被 agent-server 层物理门控 reject）
+- **hwnd 失效确定性流程（坑 95-2）**：cu_act layout 失败 → 返回含 \`invalid_hwnds\`（哪个句柄失效）→ 对失效句柄：用 cu_observe {command:"title", hwnd} 确认（返回 invalid:true）→ 重新启动该窗口（如 VS Code 用搜索 "code"）拿新 hwnd → 再 layout；**layout 前可先 cu_observe title 验证三 hwnd 有效**（避免失效静默失败）
 
 【感知通道选型（决策时先想清楚用哪个，禁止盲猜/盲点）】
 - win API（确定性，优先）：cu_observe list / cu_observe title / cu_act layout / cu_observe size

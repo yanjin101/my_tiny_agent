@@ -78,6 +78,7 @@ let fns: {
   getWindowTextW: koffi.KoffiFunction;
   getWindowRect: koffi.KoffiFunction;
   isWindowVisible: koffi.KoffiFunction;
+  isWindow: koffi.KoffiFunction;
   setForegroundWindow: koffi.KoffiFunction;
   showWindow: koffi.KoffiFunction;
   setWindowPos: koffi.KoffiFunction;
@@ -116,6 +117,7 @@ function ffi(): NonNullable<typeof fns> {
     getWindowTextW: user32.func("int __stdcall GetWindowTextW(HWND hWnd, _Out_ uint8_t *lpString, int nMaxCount)"),
     getWindowRect: user32.func("int __stdcall GetWindowRect(HWND hWnd, _Out_ RECT *rect)"),
     isWindowVisible: user32.func("int __stdcall IsWindowVisible(HWND hWnd)"),
+    isWindow: user32.func("int __stdcall IsWindow(HWND hWnd)"), // 坑 95-2：判断句柄是否仍指向有效窗口（窗口关闭/重建后旧 hwnd 失效）
     setForegroundWindow: user32.func("int __stdcall SetForegroundWindow(HWND hWnd)"),
     showWindow: user32.func("int __stdcall ShowWindow(HWND hWnd, int nCmdShow)"),
     setWindowPos: user32.func("int __stdcall SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int x, int y, int cx, int cy, unsigned int flags)"),
@@ -278,6 +280,11 @@ export function getWindowRect(hwnd: number): { x: number; y: number; width: numb
 /** 窗口可见性（IsWindowVisible） */
 export function isWindowVisible(hwnd: number): boolean {
   return ffi().isWindowVisible(hwnd) !== 0;
+}
+
+/** 窗口是否仍有效（IsWindow——坑 95-2：窗口关闭/重建后旧 hwnd 失效，返回 false） */
+export function isWindow(hwnd: number): boolean {
+  return ffi().isWindow(hwnd) !== 0;
 }
 
 /** 激活窗口（SetForegroundWindow） */

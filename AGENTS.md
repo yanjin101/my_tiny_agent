@@ -324,6 +324,17 @@ mypi-hooks 是 **observe-only 程序化事件订阅**：内部 hook（含 `handl
 - 大脑闭环第一义务 = 确认 env.md 已注入（system prompt 含「大脑环境指示」节）+ 三分屏就位
 - 主 agent 是观测者，不碰屏幕（观测者纪律）
 
+### 感知通道选型（决策用哪个工具时的通用纪律）
+
+- win API（确定性，优先）：screen_windows_list / screen_window_title / screen_layout_windows / screen_screen_size
+  —— 窗口身份/布局/几何（谁在哪、多大、重叠没、窗口标题是什么）——GetWindowRect 像素级精确，零 OCR 误差
+- YOLO（screen_icons）：图标/图形元素定位（找图标在哪、确认图形存在）——图形非文本，OCR 读不到
+- OCR（screen_perceive / screen_perceive_region）：文本内容（文档正文/报错关键词/按钮文字/tooltip）——唯一读文本通道
+- 决策规则：几何/身份 → win API；图形定位 → YOLO；读文本 → OCR；确认动作生效 → win API 优先（window_title 变化），OCR 兜底
+- 组合模式（不盲点，启动未运行应用）：YOLO 定位图标 → 鼠标 hover → OCR 读 tooltip 确认身份（是目标应用才点）→ 点击
+  —— 禁止盲点：点击前必须确认目标身份（tooltip/标题/位置），点空气/点错窗口 = 浪费多步 + 可能误操作
+- 布局/几何判定禁止用 YOLO/OCR 猜（概率性不可靠，坑 104）；layout 三列用 mid_hwnd + norm_left/norm_mid（精确占比，坑 105）
+
 ### 用户优先级占位
 
 - （用户后续指示在此追加——hook 每次会话启动重读，改动即生效）

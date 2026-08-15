@@ -46,6 +46,10 @@
 
 ## 功能演示
 
+**端到端演示视频（B 站）**——纯 LLM 本地办公：打开本地文件并识别内容：
+
+[▶ 观看演示视频：纯 LLM 本地办公（dsv4-f + OCR + YOLO + Win32 API 打开本地文件识别内容）](https://www.bilibili.com/video/BV1ssbU6HEUN/)
+
 **三分屏运行形态**——端到端闭环的实机界面：用户交互面（kimi 终端）→ agent 观测面（brain-dashboard 观测页）→ agent 操作面（VS Code，小脑实际操作面）：
 
 ![三分屏实机](assets/three-screens.jpg)

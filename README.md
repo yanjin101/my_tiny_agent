@@ -1,6 +1,21 @@
+<p align="center">
+  <img src="assets/three-screens.jpg" alt="my_tiny_agent —— 无视觉大模型的端到端桌面操作 Agent（用户交互面 / agent 观测面 / agent 操作面）" width="92%"/>
+</p>
+
 # my_tiny_agent
 
 > 规范驱动的 tiny agent——可运行的 agent 核心 + 完整开发规范体系，支持真实桌面操作的端到端闭环。
+
+## 它到底能做什么（30 秒看懂）
+
+**一个真正会"动手操作电脑"的 AI Agent**——你给它一个自然语言任务，它就自己完成，全程不需要人喂步骤，也不需要视觉大模型。
+
+- ✅ **是实打实跑起来的系统，不是 demo 壳**：无视觉大模型，用「纯 LLM + OCR + YOLO + Win32 API」端到端地感知屏幕、点击、打字、按快捷键——自己打开文件、搭起多窗口、检查内容、交付结果。[▶ 看实机演示视频](https://www.bilibili.com/video/BV1ssbU6HEUN/)
+- ✅ **自主决策，端到端跑通**：主 agent → 大脑（策略）→ 小脑（执行）三级主体，Agent **无需预设步骤**即可自主完成任务，并在执行中动态复盘、迭代决策（[实测端到端任务 6.10 分钟完成](#端到端效率实测连续-goal-口径)）
+- ✅ **工程能力可视化**：8 态状态机管理会话、MCP 统一工具面 + 审批门控、25 项程序化规范检查、AI-native 并行开发机制——整套工程素养都在代码和文档里，可直接点开源码验证
+- ✅ **数据不出本地**：OCR 采用 onnxruntime 本地推理，定位**个人本地办公自动化**——数据不上云、不依赖视觉大模型，用纯 LLM + OCR + Win32 API + YOLO 驱动真实桌面操作
+
+> 这份 README 面向"评估者"快速建立信任；架构细节与开发过程沉淀见 [architecture.md](architecture.md) 与 [project_develop_docs/](project_develop_docs/)。
 
 ## 这是什么
 

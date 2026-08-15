@@ -23,6 +23,10 @@
 
 ## 功能演示
 
+**三分屏运行形态**——端到端闭环的实机界面：用户交互面（kimi 终端）→ agent 观测面（brain-dashboard 观测页）→ agent 操作面（VS Code，小脑实际操作面）：
+
+![三分屏实机](assets/three-screens.jpg)
+
 **agent 对话（TUI 交互）**——任意目录启动 `mytiny`，自然语言对话、查资料、执行任务：
 
 ![agent 对话演示](assets/demo.png)

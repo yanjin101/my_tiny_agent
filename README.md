@@ -31,9 +31,9 @@
 
 ![规范检查机制](assets/check-no-user-path.png)
 
-**规范配置声明**——检查项开关、项目名称约束等规范声明在 `project_develop_docs/specs/project/check.config.json`（单一事实源）：
+**test 防阻塞卡死机制**——`test-guard` hook 拦截「测试命令 + 管道缓冲」模式（如 `npm test | tail`）：实时输出被管道吞掉后，测试挂起时无法判断进度，agent 长程任务会卡死在运行该命令——强制改为直接运行，或重定向到文件留日志：
 
-![规范配置](assets/check-config.png)
+![test 防阻塞机制](assets/check-config.png)
 
 ## 快速开始
 

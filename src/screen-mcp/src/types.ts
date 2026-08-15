@@ -30,7 +30,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_perceive",
     description:
-      "感知当前前台窗口，返回消化后的摘要（元素数/关键文本/报错命中 Parse error|Expecting|error on line/**blank_region 区域空白信号**）。**传 target_hwnd 时做窗口级感知**（只 OCR 目标窗口，不混入其他窗口文本，推荐）；不传则全屏感知。上下文友好：不返回全量元素表。**注意字段**：`content_changed`（相对上次感知内容是否变化——确认动作生效的信号）、`no_progress:true`（连续 3 次感知内容相同 = 引擎放弃信号，必须立即停止当前尝试（归还前台 + 汇报 blocked），不得继续重试）、**`blank_region:true`（元素<3 且无 OCR 文本 = 区域空白/无内容——渲染失败（如 mermaid 未渲染出图形）时区域空白且 errHits 必然空，判定「渲染正常」必须排除空白区域）**。**OCR 概率性（务必遵守）**：识别文本可能有数字替字母变体（1↔i、0↔O、8↔B 等）——报错关键词**以语义为准**：看到 `Expect1ng`/`Parse error`/`error on line` 的近似变体即视为命中报错，**不要求与 errHits 字段字面完全匹配**（errHits 命中与否都不是报错有无的充要条件，读完整感知文本判断）。",
+      "感知当前前台窗口，返回消化后的摘要（元素数/关键文本/报错命中 Parse error|Expecting|error on line/**blank_region 区域空白信号**）。**传 target_hwnd 时做窗口级感知**（只 OCR 目标窗口，不混入其他窗口文本，推荐）；不传则全屏感知。上下文友好：不返回全量元素表。**注意字段**：`content_changed`（相对上次感知内容是否变化——确认动作生效的信号）、`no_progress:true`（连续 3 次感知内容相同 = 引擎放弃信号，必须立即停止当前尝试（归还前台 + 汇报 blocked），不得继续重试）、**`blank_region:true`（元素<3 且无 OCR 文本 = 区域空白/无内容——渲染失败（如 mermaid 未渲染出图形）时区域空白且 errHits 必然空，判定「渲染正常」必须排除空白区域）**。**OCR 概率性（务必遵守）**：识别文本可能有数字替字母变体（1↔i、0↔O、8↔B 等）——报错关键词**以语义为准**：看到 `Expect1ng`/`Parse error`/`error on line` 的近似变体即视为命中报错，**不要求与 errHits 字段字面完全匹配**（errHits 命中与否都不是报错有无的充要条件，读完整感知文本判断）。 **OCR 文本**：读文档正文/报错关键词/tooltip/按钮文字——读内容用；**不用于判布局/几何**（OCR 概率性）",
     inputSchema: {
       type: "object",
       properties: {
@@ -41,7 +41,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   },
   {
     name: "screen_act",
-    description: "激活目标窗口（hwnd），激活后校验前台，未切换重试 ≤2。",
+    description: "激活目标窗口（hwnd），激活后校验前台，未切换重试 ≤2。 **确定性**：激活窗口到前台（配合 win API 确认）",
     inputSchema: { type: "object", properties: { hwnd: { type: "number", description: "目标窗口 hwnd" } }, required: ["hwnd"] },
   },
   {
@@ -52,7 +52,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_perceive_region",
     description:
-      "区域聚焦感知（像人凑近看局部）：截取屏幕指定区域 {x,y,width,height} 并对该区域 OCR。**用于整窗口感知看不清小字/编辑器正文时**——聚焦到目标区域（如编辑器内容区、mermaid 块），提高识别率。返回消化摘要（同 screen_perceive，含 **blank_region 区域空白信号**——元素<3 且无文本 = 空白/未渲染，判定「渲染正常」必须排除空白区域）。**OCR 概率性（务必遵守）**：同 screen_perceive——识别文本可能有数字替字母变体（1↔i、0↔O 等），报错关键词以语义为准（`Expect1ng`=Expecting 等近似变体即视为命中），不要求与 errHits 字段字面完全匹配。",
+      "区域聚焦感知（像人凑近看局部）：截取屏幕指定区域 {x,y,width,height} 并对该区域 OCR。**用于整窗口感知看不清小字/编辑器正文时**——聚焦到目标区域（如编辑器内容区、mermaid 块），提高识别率。返回消化摘要（同 screen_perceive，含 **blank_region 区域空白信号**——元素<3 且无文本 = 空白/未渲染，判定「渲染正常」必须排除空白区域）。**OCR 概率性（务必遵守）**：同 screen_perceive——识别文本可能有数字替字母变体（1↔i、0↔O 等），报错关键词以语义为准（`Expect1ng`=Expecting 等近似变体即视为命中），不要求与 errHits 字段字面完全匹配。 **OCR 文本**：区域聚焦读内容（小字/编辑器正文）；**不用于判布局/几何**",
     inputSchema: {
       type: "object",
       properties: {
@@ -67,7 +67,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_window_title",
     description:
-      "确定性获取窗口标题（Win32 只读，毫秒级，不受 OCR 影响）：返回指定 hwnd 的 title + rect。**用于确认当前打开的文档**——VS Code 窗口 title 含当前 tab 文件名（如 'xxx.md - mypi - Visual Studio Code'），点文件后用它确认打开的是不是目标文件，不依赖 OCR。",
+      "确定性获取窗口标题（Win32 只读，毫秒级，不受 OCR 影响）：返回指定 hwnd 的 title + rect。**用于确认当前打开的文档**——VS Code 窗口 title 含当前 tab 文件名（如 'xxx.md - mypi - Visual Studio Code'），点文件后用它确认打开的是不是目标文件，不依赖 OCR。 **确定性（win API）**：确认窗口标题/当前打开的文档——点击后确认打开的是不是目标文件，零 OCR 误差",
     inputSchema: {
       type: "object",
       properties: { hwnd: { type: "number", description: "窗口 hwnd" } },
@@ -77,7 +77,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_layout_windows",
     description:
-      "确定性布局（SetWindowPos）：二列（终端左半 + 目标右半）或三列（终端 | 观测页 | 目标，传 mid_hwnd）。**三列宽度 = 归一化参数 norm_left/norm_mid（0-1 占比）× 屏幕宽，三列连续排布铺满**（right 宽度 = 剩余，绝对像素工具内部算）；不传 norm 用 env OH_THREE_SCREEN_NORM（格式 \"0.25,0.25,0.5\"）或默认 1/4 1/4 1/2。高度用工作区（排除任务栏，坑 62-3）。执行前必须先调。",
+      "确定性布局（SetWindowPos）：二列（终端左半 + 目标右半）或三列（终端 | 观测页 | 目标，传 mid_hwnd）。**三列宽度 = 归一化参数 norm_left/norm_mid（0-1 占比）× 屏幕宽，三列连续排布铺满**（right 宽度 = 剩余，绝对像素工具内部算）；不传 norm 用 env OH_THREE_SCREEN_NORM（格式 \"0.25,0.25,0.5\"）或默认 1/4 1/4 1/2。高度用工作区（排除任务栏，坑 62-3）。执行前必须先调。 **确定性（win API）**：布局排布——三列用 mid_hwnd + norm_left/norm_mid（精确占比），用前 cu_schema 查详情",
     inputSchema: {
       type: "object",
       properties: {
@@ -145,7 +145,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_windows_list",
     description:
-      "确定性窗口列表（Win32 只读，零 OCR）：返回所有可见窗口 {hwnd, title, x, y, width, height, visible}。**用于布局验证/清遮挡/点击 fallback 前找窗口坐标**（对齐 nuphus desktop_windows_list 语义）。",
+      "确定性窗口列表（Win32 只读，零 OCR）：返回所有可见窗口 {hwnd, title, x, y, width, height, visible}。**用于布局验证/清遮挡/点击 fallback 前找窗口坐标**（对齐 nuphus desktop_windows_list 语义）。 **确定性（win API）**：窗口身份/布局判定第一选择——枚举全部窗口（hwnd/title/x/y/width/height），布局/几何判断用它，不用 OCR 猜",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -162,7 +162,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_icons",
     description:
-      "YOLO 图标检测（plan 59——本地 onnx 推理 icon_detect.onnx，返回像素框+置信度，OCR 文本互补）：截取屏幕区域 {x,y,width,height}（可选，默认全屏）→ letterbox 640 → 推理 → cxcywh→xyxy 回映射 + conf 过滤（0.25）+ NMS（iou 0.5）→ 返回检测到的图标/按钮像素框列表。**坐标相对所选区域左上角**（默认全屏 = 屏幕绝对坐标）。返回 {ok, icons: [{x1,y1,x2,y2,conf}], count}；模型缺失/推理异常 → {ok:false, error}（不阻断其他感知）。**用途**：识别图形元素（图标/按钮——OCR 读不了的），与 OCR 文本互补构成大脑眼睛完整感知。",
+      "YOLO 图标检测（plan 59——本地 onnx 推理 icon_detect.onnx，返回像素框+置信度，OCR 文本互补）：截取屏幕区域 {x,y,width,height}（可选，默认全屏）→ letterbox 640 → 推理 → cxcywh→xyxy 回映射 + conf 过滤（0.25）+ NMS（iou 0.5）→ 返回检测到的图标/按钮像素框列表。**坐标相对所选区域左上角**（默认全屏 = 屏幕绝对坐标）。返回 {ok, icons: [{x1,y1,x2,y2,conf}], count}；模型缺失/推理异常 → {ok:false, error}（不阻断其他感知）。**用途**：识别图形元素（图标/按钮——OCR 读不了的），与 OCR 文本互补构成大脑眼睛完整感知。 **YOLO 视觉**：图标/图形元素定位——找图标位置（如任务栏 VS Code 图标），配合 hover+OCR 确认身份；不用于判布局（OCR 概率性同源）",
     inputSchema: {
       type: "object",
       properties: {

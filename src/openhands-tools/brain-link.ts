@@ -188,7 +188,7 @@ function isScreenToolSchema(t: unknown): t is ScreenToolSchema {
 /**
  * 拉取 screen-tools 工具面 schema（tools/list——cu_act 工具描述注入，plan 55）。
  * 复用 callScreenToolHttp 的 http JSON-RPC client（httpPostJson + parseJsonRpc）：initialize → tools/list，
- * 返回白名单 14 工具完整 schema（含 description——引擎 SCREEN_TOOLS 是单一事实源，运行时拉取不静态镜像）；
+ * 返回白名单 15 工具完整 schema（含 description——引擎 SCREEN_TOOLS 是单一事实源，运行时拉取不静态镜像）；
  * 失败 → null + stderr 日志（`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS]` 前缀沿用）——降级纯枚举名，不阻断 cu_act。
  */
 async function fetchScreenToolSchemasHttp(): Promise<ScreenToolSchema[] | null> {
@@ -244,7 +244,7 @@ async function fetchScreenToolSchemas(caller: ScreenToolsCaller): Promise<Screen
 
 /**
  * 拼装 cu_act 的 tool 参数描述（**索引层，渐进式设计（plan 55 v2）**）：
- * 只列 14 个工具名 + 首句一句话语义（≈500 字符，不塞全量 4.4KB description）——
+ * 只列 15 个工具名 + 首句一句话语义（≈500 字符，不塞全量 4.4KB description）——
  * 详细 schema（参数名/坐标基准/必填/坑提示）经 `cu_schema {tool}` 按需查询（类似 CLI `subcommand --help`）。
  * schemas null/空（screen-tools 不可达/拉取失败）→ 降级纯枚举名表述（功能不阻断——描述是增强非必需）。
  */
@@ -370,7 +370,7 @@ const CU_SCHEMA_TOOL = {
   inputSchema: {
     type: "object",
     properties: {
-      tool: { type: "string", description: "要查询详情的 screen_* 工具（如 screen_click）——白名单 14 个之一" },
+      tool: { type: "string", description: "要查询详情的 screen_* 工具（如 screen_click）——白名单 15 个之一" },
     },
     required: ["tool"],
   },
@@ -383,7 +383,7 @@ const CU_SCHEMA_TOOL = {
 const CU_OBSERVE_BASE = {
   name: "cu_observe",
   description:
-    "只读观察通道（plan 56，大脑眼睛）：**直接调 screen-tools 感知类工具，同步返回**（不经 cu_act→hook 注入异步链路）——决策前看屏幕/窗口/输入法状态，边看边做。**只读白名单**（tool ∈ OBSERVE_TOOL_NAMES——perceive/region/title/list/size/input_method 感知类全集，与 cu_act 同源引擎）；**操作类（click/type/hotkey/act/scroll/layout）经此通道不可达**——大脑只决策不下手，操作一律 cu_act 小脑执行。参数：tool（必填，∈ 观察白名单，完整语义见 inputSchema description）、args（可选——部分工具无参）。返回 {ok, tool, result|error}。",
+    "只读观察通道（plan 56，大脑眼睛）：**直接调 screen-tools 感知类工具，同步返回**（不经 cu_act→hook 注入异步链路）——决策前看屏幕/窗口/输入法状态，边看边做。**只读白名单**（tool ∈ OBSERVE_TOOL_NAMES——perceive/region/title/list/size/input_method 感知类全集，与 cu_act 同源引擎）；**操作类（click/type/hotkey/act/scroll/layout）经此通道不可达**——大脑只决策不下手，操作一律 cu_act 小脑执行。参数：tool（必填，∈ 观察白名单，完整语义见 inputSchema description）、args（可选——部分工具无参）。返回 {ok, tool, result|error}。布局/几何判断用 screen_windows_list（确定性 win API），勿用视觉通道（YOLO/OCR）猜布局。",
   argsSchema: {
     type: "object",
     additionalProperties: true,

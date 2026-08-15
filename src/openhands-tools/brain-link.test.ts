@@ -36,6 +36,7 @@ import { BRAIN_INJECT_BUSY } from "./brain-inject.ts"; // busy 保护参数已�
 import type { ScreenToolsCaller, ScreenToolCallResult } from "./types.ts";
 import type { ITransport, TransportEvent } from "../openhands-client/index.ts";
 import type { ScreenToolSchema } from "../screen-tools/types.ts"; // plan 55：mock listTools 返回的 schema 形状
+import { buildComputerUseGoalInstruction } from "./computer-use-user-interact.ts"; // plan 61：computer-use goal 模板选型节断言
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -147,6 +148,19 @@ export async function run() {
   };
 
   console.log("\n📦 brain-link");
+
+  // ---- plan 61：computer-use goal 注入模板含「感知通道选型」节（3 通道表 + 组合模式不盲点）----
+  test("plan 61：computer-use goal 模板含「感知通道选型」节（win API/YOLO/OCR 三通道 + 组合模式不盲点）", () => {
+    const ins = buildComputerUseGoalInstruction("测试 goal", "errHits 非空");
+    assert.ok(ins.includes("感知通道选型"), "模板含选型节标题");
+    assert.ok(ins.includes("win API"), "模板含 win API 通道（确定性优先——窗口身份/布局/几何）");
+    assert.ok(ins.includes("YOLO"), "模板含 YOLO 通道（图标/图形元素定位）");
+    assert.ok(ins.includes("OCR"), "模板含 OCR 通道（文本内容读取）");
+    assert.ok(ins.includes("组合模式"), "模板含组合模式引导（YOLO 定位→hover→OCR 确认→点击）");
+    assert.ok(ins.includes("禁止盲点"), "模板含不盲点纪律（点击前必须确认目标身份）");
+    assert.ok(ins.includes("errHits 非空"), "acceptance 占位符替换生效（<验收标准> 被替换，不留字面占位符）");
+    assert.ok(!ins.includes("<acceptance>"), "无英文占位符残留（<acceptance> 不匹配 replace 目标——审查修复）");
+  });
 
   // ---- 测试工具：虚拟 stdio 对（收集输出行 + 可注入输入）----
   class PairIO {

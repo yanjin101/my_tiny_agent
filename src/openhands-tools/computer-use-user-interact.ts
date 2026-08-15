@@ -66,7 +66,7 @@ export function buildThreeScreenWorkflow(
 // 注入模板（computer_use 类 goal 专用——搭屏前置 + computer_use 执行纪律 + 闭环协议引用；
 //   不内联 GOAL_INSTRUCTION_TEMPLATE 全文——闭环协议按既有协议执行，解耦通用机制）
 // ---------------------------------------------------------------------------
-export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 **computer_use 类 goal**（屏幕操作型：操作真实桌面/应用，用户能看到执行过程）。目标：<goal>；验收标准：<acceptance>。
+export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 **computer_use 类 goal**（屏幕操作型：操作真实桌面/应用，用户能看到执行过程）。目标：<goal>；验收标准：<验收标准>。
 
 【第一义务：搭屏前置（三分屏就位后才进入任务闭环）】
 - 目标环境 = 三分屏（单显示器三窗口平铺，**同时可见**——用户看到执行过程的前提）：
@@ -83,6 +83,15 @@ export const COMPUTER_USE_USER_INTERACT_TEMPLATE = `你是被管大脑，执行 
 - 布局失效恢复：搭屏后感知发现布局被破坏 → 重调 screen_layout_windows（同归一化坐标）恢复，
   **不临场判断**（坐标参数由模板硬编码，不临场选）
 - 回报「三分屏就位」后才进入任务闭环；**无 bash 捷径**（bash 被 agent-server 层物理门控 reject）
+
+【感知通道选型（决策时先想清楚用哪个，禁止盲猜/盲点）】
+- win API（确定性，优先）：screen_windows_list / screen_window_title / screen_layout_windows / screen_screen_size
+  —— 窗口身份/布局/几何（谁在哪、多大、重叠没、窗口标题是什么）——GetWindowRect 像素级精确，零 OCR 误差
+- YOLO（screen_icons）：图标/图形元素定位（找图标在哪、确认图形存在）——图形非文本，OCR 读不到
+- OCR（screen_perceive / screen_perceive_region）：文本内容（文档正文/报错关键词/按钮文字/tooltip）——唯一读文本通道
+- 决策规则：几何/身份 → win API；图形定位 → YOLO；读文本 → OCR；确认动作生效 → win API 优先（window_title 变化），OCR 兜底
+- 组合模式（不盲点，启动未运行应用）：YOLO 定位图标 → 鼠标 hover → OCR 读 tooltip 确认身份（是 VS Code 才点）→ 点击
+  —— 禁止盲点：点击前必须确认目标身份（tooltip/标题/位置），点空气/点错窗口 = 浪费多步 + 可能误操作
 
 【computer_use 执行纪律（违反即失败）】
 - 屏幕操作路径：小脑 screen_* 工具（screen_perceive 感知 / screen_click 点击 / screen_type

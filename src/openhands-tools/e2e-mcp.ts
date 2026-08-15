@@ -31,9 +31,19 @@ import { jsonSchemaToZodShape } from "./http-mcp.ts";
 import { withTimeout } from "./timeout.ts";
 import { ENV, type ClientFactory } from "./types.ts";
 
-/** 大脑会话 state dir（当前单活跃会话语义——目录共享，靠 spawn 覆盖最近；per-session dir 隔离后续按需） */
-function brainStateDir(): string {
+/** 随机后缀（防同 ms 碰撞——时间戳 + 随机双保险，plan 63） */
+function randomSuffix(): string {
+  return Math.random().toString(36).slice(2, 8);
+}
+
+/** reuse：固定目录（现状——StateStore 恢复旧 session_id → run 复用既有 kimi 会话，省 prefix cache 大脑带记忆） */
+export function brainStateDirReuse(): string {
   return `${resolveStateDir()}/e2e-mcp-brain`;
+}
+
+/** new：每次唯一目录（时间戳 + 随机后缀——StateStore 读空目录 → state 无 session_id → run 走 sessionNew 新建，干净上下文；plan 63 坑 100 根治） */
+export function brainStateDirNew(): string {
+  return `${resolveStateDir()}/e2e-mcp-brain/${Date.now().toString(36)}-${randomSuffix()}`;
 }
 
 /** 大脑会话状态落盘（plan 53：hook 注入大脑的会话 id 来源——brain-link 跨服务经共享文件解耦）。
@@ -88,10 +98,10 @@ function makeBrainTransport(workDir: string, mcpConfigJson: string | undefined):
   });
 }
 
-/** 创建大脑会话 client（每次 e2e_spawn 新建——会话独立；observe/intervene 复用最近） */
-function createBrainClient(workDir: string): OpenHandsClient {
+/** 创建大脑会话 client（stateDir 由调用方传——reuse 固定 / new 每 spawn 唯一；缺省 = reuse 固定目录，plan 63） */
+function createBrainClient(workDir: string, stateDir?: string): OpenHandsClient {
   return createOpenHandsClient({
-    dir: brainStateDir(),
+    dir: stateDir ?? brainStateDirReuse(),
     transport: makeBrainTransport(workDir, ENV.brainMcpConfig),
   });
 }
@@ -207,13 +217,14 @@ export const TOOLS = [
   {
     name: "e2e_spawn",
     description:
-      "建大脑会话给 goal（观测起点）：创建壳内大脑会话（kimi acp + brain-link cu_* 工具面），注入完整闭环指令（goal + 验收标准 + 闭环协议），普通会话纯注入驱动（方案 C：run=true 注入唤醒第一轮，无官方 goal 循环）。参数：goal（任务描述）、acceptance（验收标准，如'errHits 非空'）、workDir（可选）。返回大脑会话 id。",
+      "建大脑会话给 goal（观测起点）：创建壳内大脑会话（kimi acp + brain-link cu_* 工具面），注入完整闭环指令（goal + 验收标准 + 闭环协议），普通会话纯注入驱动（方案 C：run=true 注入唤醒第一轮，无官方 goal 循环）。参数：goal（任务描述）、acceptance（验收标准，如'errHits 非空'）、workDir（可选）、mode（可选：reuse 复用既有会话默认 / new 强制新建干净上下文）。返回大脑会话 id。",
     inputSchema: {
       type: "object",
       properties: {
         goal: { type: "string", description: "任务描述（目标文档/要完成的事）" },
         acceptance: { type: "string", description: "验收标准（结论 JSON 形态，如 errHits 非空）" },
         workDir: { type: "string", description: "工作目录（默认项目根）" },
+        mode: { type: "string", enum: ["reuse", "new"], description: "会话模式：reuse 复用既有（默认）/ new 强制新建（干净上下文）" },
       },
       required: ["goal", "acceptance"],
     },
@@ -274,13 +285,13 @@ export const TOOLS = [
 /** per-session client（keyed by session_id；Map 插入顺序 = 最近，迭代取最后） */
 const brainClients = new Map<string, OpenHandsClient>();
 
-let clientFactory: ClientFactory = (workDir) => createBrainClient(workDir);
+let clientFactory: ClientFactory = (workDir, stateDir) => createBrainClient(workDir, stateDir);
 
 /** 注入 client 工厂（测试 mock；真实 = createBrainClient 连壳）。
  *  注入时清空 per-session Map——测试隔离语义：新 factory = 新测试上下文，
  *  避免旧 mock 的 client 残留（模块级 Map 共享，移植修正）。 */
 export function setClientFactory(factory: ClientFactory | null): void {
-  clientFactory = factory ?? ((workDir: string) => createBrainClient(workDir));
+  clientFactory = factory ?? ((workDir: string, stateDir?: string) => createBrainClient(workDir, stateDir));
   brainClients.clear();
 }
 
@@ -308,7 +319,18 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
       if (goal.length === 0 || acceptance.length === 0) {
         throw new Error("e2e_spawn: goal 与 acceptance 必填");
       }
-      const client = clientFactory(workDir);
+      // mode 路由（plan 63 坑 100 根治）：reuse（默认）→ 固定目录——StateStore 恢复旧 session_id 复用
+      //   既有会话（省 prefix cache，大脑带记忆）；new → per-spawn 唯一目录——StateStore 读空目录 →
+      //   run 走 sessionNew 新建（干净上下文，新 goal 不被旧历史污染——端到端验证推荐）
+      //   （审查 W1：非法 mode 显式 throw——防"静默降级 reuse"复现坑 100 污染）
+      const rawMode = args.mode;
+      const mode = rawMode === undefined || rawMode === "reuse"
+        ? "reuse"
+        : rawMode === "new"
+          ? "new"
+          : (() => { throw new Error("e2e_spawn: mode 非法（reuse/new）"); })();
+      const clientStateDir = mode === "new" ? brainStateDirNew() : brainStateDirReuse();
+      const client = clientFactory(workDir, clientStateDir);
       // computer_use 类 goal → computer_use_user_interact 封装层（搭屏前置 + 执行纪律 +
       // 闭环协议引用，不内联通用闭环协议）；非 computer_use → 通用 GOAL_INSTRUCTION_TEMPLATE
       // （保留作回退，原行为不变）

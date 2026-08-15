@@ -106,8 +106,9 @@ export interface CuTraceResult {
   next_after: number;
 }
 
-/** e2e-mcp：客户端工厂（测试注入 mock；null = 用默认 createOpenHandsClient） */
-export type ClientFactory = (workDir: string) => OpenHandsClient;
+/** e2e-mcp：客户端工厂（测试注入 mock；null = 用默认 createOpenHandsClient）。
+ *  stateDir 由调用方传（plan 63：reuse 固定目录 / new 每 spawn 唯一——测试可断言 mode 路由；缺省 = reuse） */
+export type ClientFactory = (workDir: string, stateDir?: string) => OpenHandsClient;
 
 /** 环境变量（全注入，不硬编码——no-user-path） */
 export const ENV = {

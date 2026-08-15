@@ -10,10 +10,12 @@
 // =============================================================================
 
 import { strict as assert } from "node:assert";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { createOpenHandsClient } from "../openhands-client/index.ts";
+import type { ITransport, OpenHandsClient } from "../openhands-client/index.ts";
 import {
   buildComputerUseGoalInstruction,
   buildThreeScreenWorkflow,
@@ -22,6 +24,8 @@ import {
   THREE_SCREEN_NORM_DEFAULT,
 } from "./computer-use-user-interact.ts";
 import {
+  brainStateDirNew,
+  brainStateDirReuse,
   computeStopCascadeOk,
   handleCall,
   persistBrainSession,
@@ -30,7 +34,6 @@ import {
   setStateDir,
   TOOLS,
 } from "./e2e-mcp.ts";
-import type { OpenHandsClient } from "../openhands-client/index.ts";
 
 /** mock OpenHandsClient（记录调用）；factory 捕获 workDir（clientFactory(workDir) 注入）。
  *  壳状态默认：大脑 + 小脑都 paused（stop_goal 命令链第一轮核对即达成，无轮询等待）；
@@ -46,7 +49,8 @@ function makeMockClient(): {
   lastEventsSessionId: string;
   lastEventsLimit: number;
   lastWorkDir: string;
-  factory: (workDir: string) => OpenHandsClient;
+  lastStateDir: string | null;
+  factory: (workDir: string, stateDir?: string) => OpenHandsClient;
 } {
   const calls: string[] = [];
   let lastGoalObjective = "";
@@ -57,6 +61,7 @@ function makeMockClient(): {
   let lastEventsSessionId = "";
   let lastEventsLimit = 0;
   let lastWorkDir = "";
+  let lastStateDir: string | null = null;
   const client = {
     run: async (opts: { instruction?: string; sessionMode?: string }) => {
       calls.push("run");
@@ -110,8 +115,9 @@ function makeMockClient(): {
     get lastSentRun() { return lastSentRun; },
     get lastEventsSessionId() { return lastEventsSessionId; },
     get lastEventsLimit() { return lastEventsLimit; },
-    factory: (workDir: string) => { lastWorkDir = workDir; return client; },
+    factory: (workDir: string, stateDir?: string) => { lastWorkDir = workDir; lastStateDir = stateDir ?? null; return client; },
     get lastWorkDir() { return lastWorkDir; },
+    get lastStateDir() { return lastStateDir; },
   };
 }
 
@@ -447,6 +453,113 @@ export async function run() {
     assert.ok(mock.lastGoalObjective.includes("环境准备"), "通用模板仍含环境准备段（约束 3）");
     assert.ok(!mock.lastGoalObjective.includes("版本：v1"), "非 computer_use 不注入完整搭屏步骤模板（版本块——computer_use_user_interact 专属）");
     assert.ok(!mock.lastGoalObjective.includes("computer_use 执行纪律"), "非 computer_use 不注入封装层执行纪律段（回退语义）");
+  });
+
+  // -------------------------------------------------------------------------
+  // plan 63：e2e_spawn 双模式（reuse/new）——stateDir 唯一化（坑 100 根治）
+  // -------------------------------------------------------------------------
+
+  test("brainStateDirNew 每次调用目录唯一（时间戳+随机后缀——per-spawn 隔离）", () => {
+    const a = brainStateDirNew();
+    const b = brainStateDirNew();
+    assert.notEqual(a, b, "两次调用目录不同（唯一性——per-spawn 新目录）");
+    assert.ok(a.startsWith(`${resolveStateDir()}/e2e-mcp-brain/`), "new 目录在 e2e-mcp-brain 下（唯一子目录）");
+    assert.ok(a.length > `${resolveStateDir()}/e2e-mcp-brain`.length, "new 目录深于固定目录（含时间戳+随机后缀）");
+  });
+
+  test("brainStateDirReuse 固定目录（两次调用相同——reuse 复用既有会话现状）", () => {
+    assert.equal(brainStateDirReuse(), brainStateDirReuse(), "两次调用相同（固定）");
+    assert.equal(brainStateDirReuse(), `${resolveStateDir()}/e2e-mcp-brain`, "固定路径 = {stateDir}/e2e-mcp-brain");
+    assert.notEqual(brainStateDirReuse(), brainStateDirNew(), "reuse 固定目录 ≠ new 唯一目录");
+  });
+
+  test("e2e_spawn mode 路由：new → per-spawn 唯一 stateDir；缺省/reuse → 固定目录（坑 100 根治）", async () => {
+    // mode: "new" → clientFactory 收到唯一目录（StateStore 空 → sessionNew 新建）
+    const mock = makeMockClient();
+    setClientFactory(mock.factory);
+    await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空", mode: "new" });
+    assert.ok(mock.lastStateDir !== null, "new 模式 clientFactory 收到 stateDir");
+    assert.ok(String(mock.lastStateDir).startsWith(`${resolveStateDir()}/e2e-mcp-brain/`), "new 目录在 e2e-mcp-brain 唯一子目录下");
+    assert.notEqual(String(mock.lastStateDir), brainStateDirReuse(), "new ≠ reuse 固定目录（唯一化生效）");
+    // 缺省（无 mode）→ 固定目录（reuse 现状——行为零变化）
+    const mock2 = makeMockClient();
+    setClientFactory(mock2.factory);
+    await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
+    assert.equal(mock2.lastStateDir, brainStateDirReuse(), "缺省 mode → 固定目录（reuse 现状）");
+    // mode: "reuse" 显式 → 固定目录
+    const mock3 = makeMockClient();
+    setClientFactory(mock3.factory);
+    await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空", mode: "reuse" });
+    assert.equal(mock3.lastStateDir, brainStateDirReuse(), "mode=reuse → 固定目录");
+    // 非法 mode → 显式 throw（审查 W1：防"静默降级 reuse"复现坑 100 污染）
+    await assert.rejects(
+      () => handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空", mode: "fresh" }),
+      /mode 非法/,
+      "mode 非法值 → throw（不静默降级 reuse）",
+    );
+  });
+
+  test("new 模式：唯一 stateDir（StateStore 空）→ client.run 走 sessionNew（新建会话，非 sessionPrompt 复用）", async () => {
+    // 真实 createOpenHandsClient + mock transport（断言 run 内 sessionNew 调用——机制验证：
+    //   唯一目录读不到 engine.state → state 无 session_id → run 走 sessionNew 新建而非复用）
+    const calls: string[] = [];
+    const transport = {
+      kind: "mock",
+      sessionNew: async () => { calls.push("sessionNew"); return { sessionId: "fresh-brain" }; },
+      sessionPrompt: async () => { calls.push("sessionPrompt"); return { ok: true }; },
+      onEvent: () => {},
+      close: async () => {},
+    } as unknown as ITransport;
+    const client = createOpenHandsClient({ dir: brainStateDirNew(), transport });
+    const result = await client.run({ instruction: "g", sessionMode: "default" });
+    assert.ok(calls.includes("sessionNew"), "唯一目录 StateStore 空 → run 走 sessionNew（新建会话）");
+    assert.equal(result.session_id, "fresh-brain");
+    assert.ok(calls.includes("sessionPrompt"), "sessionNew 后注入 prompt（会话第一轮唤醒）");
+    assert.ok(calls.indexOf("sessionNew") < calls.indexOf("sessionPrompt"), "顺序：sessionNew → sessionPrompt");
+  });
+
+  test("reuse 模式：固定目录已有 session_id → client.run 走 sessionPrompt 复用（不改复用机制——问题只在 stateDir）", async () => {
+    // 预写 engine.state（含 session_id）到固定目录——模拟 reuse 现状（坑 100 的复用路径）
+    const reuseDir = brainStateDirReuse();
+    mkdirSync(reuseDir, { recursive: true });
+    writeFileSync(
+      join(reuseDir, "engine.state"),
+      JSON.stringify({
+        version: 1,
+        execution_status: "idle",
+        session_id: "old-brain",
+        workflow_ref: null,
+        stage: null,
+        checkpoint: null,
+        escalation: null,
+        updated_at: new Date().toISOString(),
+      }),
+      "utf-8",
+    );
+    const calls: string[] = [];
+    const transport = {
+      kind: "mock",
+      sessionNew: async () => { calls.push("sessionNew"); return { sessionId: "fresh-brain" }; },
+      sessionPrompt: async () => { calls.push("sessionPrompt"); return { ok: true }; },
+      onEvent: () => {},
+      close: async () => {},
+    } as unknown as ITransport;
+    const client = createOpenHandsClient({ dir: reuseDir, transport });
+    await client.run({ instruction: "g" });
+    assert.ok(calls.includes("sessionPrompt"), "有 session_id → sessionPrompt（复用既有会话）");
+    assert.ok(!calls.includes("sessionNew"), "复用路径不新建（commands.ts 复用逻辑未改——问题在 stateDir 固定）");
+  });
+
+  test("persistBrainSession 共享路径不变（new 模式 spawn 仍写 {stateDir}/brain-session.json——brain-link hook 固定读）", async () => {
+    const mock = makeMockClient();
+    setClientFactory(mock.factory);
+    await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空", mode: "new" });
+    const sharedFile = join(resolveStateDir(), "brain-session.json");
+    assert.ok(existsSync(sharedFile), "new 模式 spawn 后共享 brain-session.json 仍在（固定路径）");
+    const parsed = JSON.parse(readFileSync(sharedFile, "utf-8")) as { sessionId: string };
+    assert.equal(parsed.sessionId, "mock-brain-1", "共享文件 sessionId = 本次 spawn 大脑会话");
+    // 唯一化的是 client 的 stateDir（engine.state 所在），不是共享 brain-session.json——路径不含唯一后缀
+    assert.ok(!sharedFile.includes("/e2e-mcp-brain/"), "共享路径不含 e2e-mcp-brain/ 唯一子目录（非唯一化对象）");
   });
 
   // -------------------------------------------------------------------------

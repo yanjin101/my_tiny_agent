@@ -73,7 +73,7 @@ src/openhands-tools/
 
 | 工具 | 用途 | 关键参数 |
 |------|------|---------|
-| `e2e_spawn` | 建大脑会话给 goal（**方案 C 纯注入驱动**——普通会话 + 注入闭环指令，弃官方 goal 循环（plan 53 Step 8）；**computer_use 类 goal 走 computer-use-user-interact 封装层注入**：搭屏前置 + computer_use 执行纪律 + 闭环协议引用；非 computer_use 回退通用模板） | `goal` / `acceptance`（验收标准，如"errHits 非空"）/ `workDir?` |
+| `e2e_spawn` | 建大脑会话给 goal（**方案 C 纯注入驱动**——普通会话 + 注入闭环指令，弃官方 goal 循环（plan 53 Step 8）；**computer_use 类 goal 走 computer-use-user-interact 封装层注入**：搭屏前置 + computer_use 执行纪律 + 闭环协议引用；非 computer_use 回退通用模板；**mode 双模式（plan 63 坑 100 根治）**：reuse（默认）复用既有会话省 prefix cache / new 强制新建干净上下文） | `goal` / `acceptance`（验收标准，如"errHits 非空"）/ `workDir?` / `mode?`（reuse/new，默认 reuse） |
 | `e2e_observe` | 大脑闭环进度快照（只观测，无副作用——不判停滞不介入） | `goalId?`（默认最近大脑会话） |
 | `e2e_events` | 大脑闭环事件流（决策过程审计——消费壳事件 API `/api/conversations/{id}/events/search`，与前端观测页同源；cron 轮询观察主通道 pit82，不原生读文件/curl） | `goalId?` / `after?` / `limit?`（默认 50） |
 | `e2e_intervene` | 仅用户叫停时终止大脑闭环；**stop_goal = 命令链**（① 官方 goal stop → ② 注入「停止收尾」指令（Step 15 后收尾 = 复盘 cu_save_* + finish，无停小脑——小脑无会话 run）→ ③ 状态核对大脑 paused/finished 才返回 ok）——返回 `StopGoalCascadeResult{action, brain, cerebellum, ok}`；abort = 弃会话 / finish = 收尾 | `action`（stop_goal/abort/finish）/ `reason?` |

@@ -186,6 +186,7 @@ my_tiny_agent/
 ├── AGENTS.md               ← 本文件（项目工作指南）
 ├── README.md               ← 项目简介（外部主体认知：是什么/特性/快速开始）
 ├── architecture.md         ← 架构文档（三级主体/工具接口/状态机/审批门控/AI-native 机制）
+├── assets/                 ← 仓库静态资源（README 演示图等）
 ├── package.json            ← npm run check / verify（跑 built-in-cli/check 引擎 + 项目规范声明）
 └── .gitignore
 ```

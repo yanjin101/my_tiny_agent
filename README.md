@@ -21,6 +21,10 @@
 - **AI-native 开发机制**：模块级 agent.md 指南 + 子模块开发委托（subagent 并行实现）
 - **大脑工具面极简设计**：向模型训练面收敛（SWE-bench 风格扁平命令 + 纯文本输出），实测端到端效率大幅提升
 
+## 演示
+
+![my_tiny_agent 演示](assets/demo.png)
+
 ## 快速开始
 
 ```bash

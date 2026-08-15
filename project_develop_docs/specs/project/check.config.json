@@ -27,7 +27,8 @@
         ".agents",
         ".mypi",
         "coderead",
-        ".kimi-code"
+        ".kimi-code",
+        "assets"
       ]
     },
     "moduleStructure": {

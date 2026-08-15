@@ -21,9 +21,19 @@
 - **AI-native 开发机制**：模块级 agent.md 指南 + 子模块开发委托（subagent 并行实现）
 - **大脑工具面极简设计**：向模型训练面收敛（SWE-bench 风格扁平命令 + 纯文本输出），实测端到端效率大幅提升
 
-## 演示
+## 功能演示
 
-![my_tiny_agent 演示](assets/demo.png)
+**agent 对话（TUI 交互）**——任意目录启动 `mytiny`，自然语言对话、查资料、执行任务：
+
+![agent 对话演示](assets/demo.png)
+
+**规范检查引擎**——`npm run check` 程序强制项目规范（25 项检查）：硬编码用户/机器路径等违规直接 error 拦截，不靠自觉：
+
+![规范检查机制](assets/check-no-user-path.png)
+
+**规范配置声明**——检查项开关、项目名称约束等规范声明在 `project_develop_docs/specs/project/check.config.json`（单一事实源）：
+
+![规范配置](assets/check-config.png)
 
 ## 快速开始
 

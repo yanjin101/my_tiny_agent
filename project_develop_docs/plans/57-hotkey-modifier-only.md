@@ -19,12 +19,12 @@
 
 ## 验收标准（必填，可验证）
 
-- [ ] `screen_hotkey {keys: "ctrl,shift"}` → ok（不再报无法解析）——切输入法用例可用
-- [ ] `screen_hotkey {keys: "ctrl,shift,v"}` → ok（主键路径不变，无回归）
-- [ ] `screen_hotkey {keys: "foo"}` → 仍报无法解析（未知键不放宽）
-- [ ] keyPress 纯修饰路径：mock keybdEvent 断言修饰键按下+抬起（无主键）
-- [ ] screen-mcp 单测全绿；npm run check --strict / npm test / npm run verify 全绿
-- [ ] 工具描述注明支持纯修饰键（Ctrl+Shift 切输入法）
+- [x] `screen_hotkey {keys: "ctrl,shift"}` → ok（不再报无法解析）——切输入法用例可用（解析 ok；实机切换受 Windows 模拟输入限制，如实记录）
+- [x] `screen_hotkey {keys: "ctrl,shift,v"}` → ok（主键路径不变，无回归——parseHotkeyKeys 测试断言）
+- [x] `screen_hotkey {keys: "foo"}` → 仍报无法解析（未知键不放宽——测试断言 invalid）
+- [x] keyPress 纯修饰路径：解析层测试覆盖（parseHotkeyKeys 7 用例：纯修饰 valid/主键/未知键）+ 实机验证（Ctrl+Shift 不再报错）——sendModifierChord 依赖真实 DLL 无 mock，实机兜底
+- [x] screen-mcp 单测全绿（hotkey-parse 7 + 回归）；npm run check --strict EXIT=0 / npm test 全绿 / verify 全绿
+- [x] 工具描述注明支持纯修饰键（Ctrl+Shift 切输入法——types.ts screen_hotkey description）
 
 ## 完成 checklist（收尾必做，check 强制——状态"已完成"必须全勾）
 

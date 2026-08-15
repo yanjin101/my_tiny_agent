@@ -16,6 +16,9 @@
 ## 核心特性
 
 - **三级主体架构**：主 agent → 大脑（策略层）→ 小脑（执行层），workflow 驱动**真实桌面操作**——**无视觉大模型**，纯大语言模型 + OCR + Win32 API + YOLO 实现端到端操作电脑（屏幕感知 + 鼠标键盘）
+  - **agent-server（壳）= 统一 agent 抽象**：被管会话生命周期 + ACP 进程 + 8 态状态机 + 事件流 + 工具审批
+  - **openhands-mcp = 统一工具面**：CLI Harness 标准，注册表分发，统一管控大脑/小脑会话（run / abort / finish + goal 控制）
+  - **service-manager = 统一生命周期管理**：start / stop / status 托管全部长驻服务（screen-tools / openhands-mcp / brain-dashboard / e2e-mcp / brain-link / agent-server）+ 空闲回收
 - **事件驱动闭环**：小脑完成信号经 hook 自动注入唤醒大脑决策，替代轮询（一步一停，大脑逐动作管控）
 - **确定性工程 × Agent 混合驱动**：不能出错的环节（状态机 / 审批门控 / 验收诊断）由程序强制，动态决策交给 Agent
 - **AI-native 开发机制**：模块级 agent.md 指南 + 子模块开发委托（subagent 并行实现）

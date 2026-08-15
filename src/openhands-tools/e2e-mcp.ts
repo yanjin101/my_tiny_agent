@@ -47,11 +47,13 @@ export function brainStateDirNew(): string {
 }
 
 /** 大脑会话状态落盘（plan 53：hook 注入大脑的会话 id 来源——brain-link 跨服务经共享文件解耦）。
- *  写 `${stateDir}/brain-session.json`{sessionId, at}；失败静默（hook 注入退化为不触发，不阻断 spawn） */
+ *  写 `${stateDir}/brain-session.json`{sessionId, at, phase: "环境准备", ready: false}（plan 66 决策 3/6：
+ *  phase 初始态由确定性工程维护——大脑不自报，cu_status 惰性验证三分屏就位后由 brain-link 推进为执行）；
+ *  失败静默（hook 注入退化为不触发，不阻断 spawn） */
 export function persistBrainSession(stateDir: string, sessionId: string): void {
   try {
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(join(stateDir, "brain-session.json"), JSON.stringify({ sessionId, at: new Date().toISOString() }), "utf-8");
+    writeFileSync(join(stateDir, "brain-session.json"), JSON.stringify({ sessionId, at: new Date().toISOString(), phase: "环境准备", ready: false }), "utf-8");
   } catch { /* 落盘失败不阻断 spawn */ }
 }
 
@@ -120,47 +122,49 @@ const GOAL_INSTRUCTION_TEMPLATE = `你是被管大脑。你的职责：**事件�
 【上下文】
 - 任务目标：<goal>（你要驱动小脑完成的事）
 - 小脑执行链路：brain-link 直接调 screen-tools（Step 15 确定性执行——不经小脑 LLM，工具必然执行，无"未执行即停"）；小脑 kimi 会话暂留不注入（身份保留，稳定后清理）
-- 你的工具面：brain-link MCP（**cu_act 单动作执行（brain-link 直接调 screen-tools——Step 15 确定性执行）/ cu_status 当前步骤状态 / cu_trace 全量回溯 / cu_get_events 增量事件**）+
-  brain-save MCP（cu_save_workflow/cu_save_pitfall/cu_save_audit 复盘三写点写 goal_memory，
-  参数 goalKey = \`<goal 主题>\`，非路径）
+- 你的工具面：brain-link MCP（**cu_act 单动作执行（command + 扁平参数，直接调 screen-tools——Step 15 确定性执行）/ cu_observe 只读观察（同步返回）/ cu_status 任务状态（status + trace 回溯）**）+
+  brain-save MCP（cu_memory 记忆读写——save_workflow/save_pitfall/save_audit 写 goal_memory、
+  recall 读自己记忆，参数 goalKey = \`<goal 主题>\`，非路径）
 - 验收标准：<验收标准>
 - 状态位置（**无状态大脑机制**：只读写本 goal 状态，不读全局坑库）：坑记录
-  \`goal_memory/<goal 主题>/pitfalls.md\`（cu_save_pitfall 写）；复盘审计
-  \`goal_memory/audits/postmortem-<YYYY-MM-DD>-<主题>.md\`（cu_save_audit 写）；workflow
-  修订 \`goal_memory/<goal 主题>/workflow-{v}.md\`（cu_save_workflow 写，版本命令内递增）
+  \`goal_memory/<goal 主题>/pitfalls.md\`（cu_memory save_pitfall 写）；复盘审计
+  \`goal_memory/audits/postmortem-<YYYY-MM-DD>-<主题>.md\`（cu_memory save_audit 写）；workflow
+  修订 \`goal_memory/<goal 主题>/workflow-{v}.md\`（cu_memory save_workflow 写，版本命令内递增）
 
 【环境准备（第一义务，先于闭环流程）】
 - 确认 env.md 已注入：system prompt 含「大脑环境指示（hook 维护）」节——SessionStart
   hook 自动（环境文件 .mypi/goal_memory/env.md，每次会话启动重读写入 AGENTS.md）
 - 三分屏就位：屏 1 kimi 终端（主 agent 用户控制面）/ 屏 2 brain-dashboard 观测页
   （8124）/ 屏 3 VS Code 操作面（小脑实际操作面——屏 3 不动，防干扰 OCR 感知）
-- 三分屏搭建 = **拆原子 screen_* 步骤逐个 cu_act 下发**（每步一个原子工具调用，如
-  screen_windows_list 枚举 → screen_perceive 感知 → screen_act 激活；判断/选参由你做，
-  小脑只执行；归一化坐标：绝对像素 = 归一化 × screen_screen_size，工具计算）——**不得下发
+- 三分屏搭建 = **拆原子步骤逐个 cu_act/cu_observe 下发**（每步一个原子动作，如
+  cu_observe list 枚举窗口 → cu_act act 激活 → cu_observe perceive 感知；判断/选参由你做，
+  小脑只执行；归一化坐标：绝对像素 = 归一化 × cu_observe size，工具计算）——**不得下发
   workflow 全文或抽象描述**；**确认三分屏就位后才进入任务闭环**；
   **无 bash 捷径**（bash 被 agent-server 层物理门控 reject——约束 3 Bash 门控）
 - 主 agent 是观测者不碰屏幕（观测者纪律）
 
 【闭环流程（必须按序执行）】
-1. start：① **收集任务前置知识**——读任务对象（目标文档结构/章节分布/背景）、领域机制、工具语义全集，建立任务模型（不剧透验收答案）；② 读坑记录/审计（加载大脑外化状态）；③ 确认三分屏就位（cu_status 上次执行结果 + 搭屏回报——已就位才进入任务闭环）
-2. **被注入后决策（hook 事件驱动，替代轮询）**：你下发 cu_act → **brain-link 直接调 screen-tools 执行（Step 15 确定性执行——不经小脑 LLM，工具必然执行）→ 执行结果（成功/失败/超时）直接注入决策请求**（"小脑第 N 步完成 + 输出摘要"，agent-server 会话注入 run=true 自动唤醒你）。你每次被唤醒：① **判断执行结果**（注入的摘要）；② **判断验收标准是否已达成**——**已达成 → 直接输出结论 JSON**（含 errHits 数组，格式见验收标准）并停止；**未达成 → 决策下一步动作**（选择下一步要用的 screen_* 工具 + 参数）→ **cu_act {tool, args} 下发确定性单动作**（tool ∈ screen_* 白名单如 screen_perceive/screen_click/screen_hotkey，args = 该工具参数 JSON；**指令必须是"调用 X 工具 + 参数"，不得写"确认/判断/结合上下文"等抽象描述**）→ brain-link 直接执行 → 结果注入唤醒 → 循环。**等待由 hook 注入驱动，不轮询不 sleep**。**下发后立即结束本轮 run()（硬纪律，违反即失败）**：每个 cu_act 下发后，**立即以一行 \`[AWAIT_CEREBELLUM] 已下发第 N 步：{tool}\` 作为最终回复结束本轮 run()**——**禁止**下发后继续调用任何工具或推理下一步（拿到 cu_act 返回快照后不再思考）；等待收到"小脑第 N 步完成"的注入消息唤醒后再判断/决策。原因：你下发后若不立即结束本轮，hook 注入会打断你进行中的推理导致会话死亡（实测 "(No response from ACP server)"——注入落 IDLE 窗口才是干净路径）
-3. 回溯/增补（按需）：需要小脑全量事件历史 → **cu_trace**（after 游标 + 类型过滤 tool_call/agent_message/state_update）；需要实时增量 → cu_get_events（事件加工后返回：thought 归并 + 工具输出摘要）
+1. start：① **收集任务前置知识**——读任务对象（目标文档结构/章节分布/背景）、领域机制、工具语义全集，建立任务模型（不剧透验收答案）；② 读坑记录/审计（cu_memory recall 加载大脑外化状态）；③ 确认三分屏就位（cu_status status 查 phase/ready + 搭屏回报——已就位才进入任务闭环）
+2. **被注入后决策（hook 事件驱动，替代轮询）**：你下发 cu_act → **brain-link 直接调 screen-tools 执行（Step 15 确定性执行——不经小脑 LLM，工具必然执行）→ 执行结果（成功/失败/超时）直接注入决策请求**（"小脑动作完成（工具名）+ 输出摘要"，agent-server 会话注入 run=true 自动唤醒你）。你每次被唤醒：① **判断执行结果**（注入的摘要）；② **判断验收标准是否已达成**——**已达成 → 直接输出结论 JSON**（含 errHits 数组，格式见验收标准）并停止；**未达成 → 决策下一步动作**（选择下一步要用的命令 + 扁平参数）→ **cu_act {command, x, y, ...} 下发确定性单动作**（command ∈ 简短动作名如 click/type/hotkey，参数扁平平铺；**指令必须是"调用 X 命令 + 参数"，不得写"确认/判断/结合上下文"等抽象描述**）→ brain-link 直接执行 → 结果注入唤醒 → 循环。**等待由 hook 注入驱动，不轮询不 sleep**。**下发后立即结束本轮 run()（硬纪律，违反即失败）**：每个 cu_act 下发后，**立即以一行 \`[AWAIT_CEREBELLUM] 已下发动作：{command}\` 作为最终回复结束本轮 run()**——**禁止**下发后继续调用任何工具或推理下一步（拿到 cu_act 返回快照后不再思考）；等待收到"小脑动作完成"的注入消息唤醒后再判断/决策。原因：你下发后若不立即结束本轮，hook 注入会打断你进行中的推理导致会话死亡（实测 "(No response from ACP server)"——注入落 IDLE 窗口才是干净路径）
+3. 回溯/增补（按需）：需要小脑全量事件历史 → **cu_status {command:"trace"}**（after 游标 + 类型过滤 tool_call/agent_message/state_update）
 4. conclude：**结论由你自主判断并输出（你是唯一决策者）**——判断"做完了没/对不对"归大脑（小脑不产出结论）；基于注入输出 + 回溯信息判断验收标准是否达成：**达成 → 输出结论 JSON（含 errHits 数组，格式见验收标准）**；确证无法达成 → 输出结论 JSON（errHits 空数组 + 失败说明）。**不依赖外部验收**（无 goal loop / judge——结论 JSON 即最终结论载体，e2e_result 从你的 final_response 解析）
-5. review：复盘沉淀（cu_save_* 三写点，goalKey = \`<goal 主题>\`）——坑记录 cu_save_pitfall
-   （发现即记，坑 N 格式：模块/输入/输出问题/根因/修复/预防）+ 复盘审计 cu_save_audit
-   （本轮结论 + 教训）+ workflow 修订 cu_save_workflow（版本递增 vN→vN+1）
+5. review：复盘沉淀（cu_memory save_* 命令，goalKey = \`<goal 主题>\`）——坑记录 save_pitfall
+   （发现即记，坑 N 格式：模块/输入/输出问题/根因/修复/预防）+ 复盘审计 save_audit
+   （本轮结论 + 教训）+ workflow 修订 save_workflow（版本递增 vN→vN+1）
 6. 目标达成或确证无法达成才停（收尾协议）
 
 【纪律（违反即失败）】
 - **禁止 sleep 阻塞轮询（决策由 hook 注入唤醒——等待不靠你轮询）**
-- **每个 cu_act 下发后立即结束本轮 run()**：以一行 \`[AWAIT_CEREBELLUM] 已下发第 N 步：{tool}\` 作为最终回复结束本轮（禁止继续推理下一步/调用任何工具）；等待"小脑第 N 步完成"注入消息唤醒后再决策——不结束本轮 → hook 注入打断推理 → 会话死亡（实测 "(No response from ACP server)"）
-- 下发动作用 **cu_act {tool, args}**（确定性单动作——指定 screen_* 工具 + 参数，不写抽象描述；brain-link 直接调 screen-tools 执行（Step 15），结果注入唤醒）；工具必然执行（程序调用，无 LLM"未执行即停"）
-- 判状态以壳为准（cu_status），不自行假设
+- **每个 cu_act 下发后立即结束本轮 run()**：以一行 \`[AWAIT_CEREBELLUM] 已下发动作：{command}\` 作为最终回复结束本轮（禁止继续推理下一步/调用任何工具）；等待"小脑动作完成"注入消息唤醒后再决策——不结束本轮 → hook 注入打断推理 → 会话死亡（实测 "(No response from ACP server)"）
+- 下发动作用 **cu_act {command, ...}**（确定性单动作——指定简短动作名 + 扁平参数，不写抽象描述；brain-link 直接调 screen-tools 执行（Step 15），结果注入唤醒）；工具必然执行（程序调用，无 LLM"未执行即停"）
+- **操作前先激活目标窗口确认焦点**：任何窗口操作（快捷键/打字/点击）前，先 cu_act {command:"act", hwnd} 激活目标窗口，并用 cu_observe {command:"title", hwnd} 或 input_method 返回的 hwnd 确认**前台确实是目标窗口**（前台非目标 → 快捷键/输入会发到错误窗口——实测 ctrl+p 发给终端致 Quick Open 不弹出）；激活后再操作
+- **输入法纪律（输入英文/路径前必做）**：cu_observe {command:"input_method"} 查实际输入模式——**仅当返回 zh 才 shift 切英文**（en 态不要 shift——会误切回中文）；切换后复查确认 en；输入后感知确认上屏无顿号/撇号乱码再回车
+- 判状态以壳为准（cu_status status——phase/ready/stalled），不自行假设
 - 防假阴性靠感知质量（小脑侧），大脑基于注入输出决策、不独立再查
 
 【收尾协议（被叫停时）】
 - 收到「停止收尾指令」（主 agent e2e_intervene stop_goal 注入）→ 立即进入收尾，不再继续任务闭环：
-  → 复盘沉淀 cu_save_*（坑记录 + 复盘审计，goalKey = \`<goal 主题>\`）→ finish 收尾
+  → 复盘沉淀 cu_memory save_*（坑记录 + 复盘审计，goalKey = \`<goal 主题>\`）→ finish 收尾
 `;
 
 /** goal 指令模板（内联常量——单一事实源在模块内，测试可断言"闭环流程"字样） */
@@ -198,8 +202,8 @@ const STOP_CASCADE_TIMEOUT_MS = 20_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** stop_goal 注入大脑的「停止收尾」指令（命令链第 2 环——Step 15 后小脑确定性执行不再 run，
- *  无需"停小脑"；大脑收到后直接复盘 + finish） */
-const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 复盘沉淀（cu_save_pitfall 坑记录 + cu_save_audit 复盘审计，goalKey = 你的 goal 主题）；② finish 收尾。不再继续任务闭环。`;
+ *  无需"停小脑"；大脑收到后直接复盘 + finish；plan 66：cu_save_* → cu_memory 命令） */
+const STOP_WRAPUP_INSTRUCTION = `【停止收尾指令】用户已叫停本轮 goal。立即进入收尾协议：① 复盘沉淀（cu_memory save_pitfall 坑记录 + cu_memory save_audit 复盘审计，goalKey = 你的 goal 主题）；② finish 收尾。不再继续任务闭环。`;
 
 /** stop_goal 级联结果：大脑 + 小脑全部 paused/finished 才返回 ok（状态核对，不代执行） */
 export interface StopGoalCascadeResult {
@@ -438,8 +442,35 @@ export async function handleCall(name: string, args: Record<string, unknown>): P
           typeof conclusion === "object" && conclusion !== null && "response" in conclusion
             ? String((conclusion as { response: string }).response)
             : "";
-        const parsed = JSON.parse(resp) as { errHits?: unknown[] };
-        if (Array.isArray(parsed.errHits)) {
+        // 结论 JSON 提取（健壮化，坑 89）：大脑 final_response 可能是
+        //   ① 纯 JSON（JSON.parse 全串） ② 文本+```json 代码块 ③ 文本+{...} 对象块
+        //   （stop_goal 收尾指令会在结论前加文本——全串 parse 失败误判未完成，e2e 第 3 轮实测；
+        //   且可能有**多个** json 块（迭代草稿）——须遍历逐个试 parse，取首个"可解析且含 errHits"的）
+        let parsed: { errHits?: unknown[] } | null = null;
+        try {
+          parsed = JSON.parse(resp) as { errHits?: unknown[] };
+        } catch {
+          // ② 遍历所有 ```json 代码块（含 ```json / ``` 围栏），逐个试 parse——
+          //    取**最后一个**可解析且含 errHits 的块（大脑迭代输出多个草稿，最终结论 = 最后一个）
+          const fenceBlocks = [...resp.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]);
+          for (const candidate of fenceBlocks) {
+            try {
+              const p = JSON.parse(candidate) as { errHits?: unknown[] };
+              if (Array.isArray(p.errHits)) parsed = p; // 不 break——继续找更晚的完整结论
+            } catch { /* 该块非 JSON/无 errHits → 试下一个 */ }
+          }
+          // ③ 无可用代码块 → 提取首个 { 到最后一个 } 的对象子串
+          if (parsed === null) {
+            const braceMatch = resp.match(/\{[\s\S]*\}/);
+            if (braceMatch !== null) {
+              try {
+                const p = JSON.parse(braceMatch[0]) as { errHits?: unknown[] };
+                if (Array.isArray(p.errHits)) parsed = p;
+              } catch { /* 提取后仍非 JSON = 结论结构不符 */ }
+            }
+          }
+        }
+        if (parsed !== null && Array.isArray(parsed.errHits)) {
           errHits = parsed.errHits;
           completed = errHits.length > 0;
           errHitsParsed = true;

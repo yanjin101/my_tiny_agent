@@ -1,14 +1,26 @@
 ---
 name: integration-test-workflow
 title: Integration Test Workflow（模板）
-description: 面向测试的通用开发方法论模板（入口）— 流程骨架（Step 0-5）+ 熔断红线 + 阶段文件路由。任何"预期行为 → 可验证判据 → 测试 workflow → 自测试验证"的任务适用；加载入口后按当前阶段 Read 对应文件（contract/execute/review）。用于约束主 agent 在做验证类任务时不跑偏。
+description: 面向测试的通用开发方法论模板（入口）— 任何"预期行为 → 可验证判据 → 测试 workflow → 自测试验证"任务必须先实例化再执行。**触发场景（满足任一必须加载）：用户要求端到端测试/集成测试/跑闭环/验证功能/写测试判据；主 agent 准备 spawn 大脑或子会话做验证类自主任务（打字/文件打开/goal 闭环等）；需要写验收标准或测试实例文件**。流程骨架 Step 0-5 + 熔断红线 + 阶段文件路由（contract/execute/review）。约束主 agent 验证类任务不跑偏。
 type: prompt
-whenToUse: 开发需要面向测试验证的功能（集成测试/端到端/服务验证/行为约束类任务）；或用户要求"先写测试 workflow 防跑偏"时
+whenToUse: 满足任一即触发：① 用户说"开始端到端测试/端到端验证/跑个闭环/集成测试/测试 workflow/验证X功能"；② 主 agent 准备 spawn 大脑或被管会话做验证类任务（打字验证/文件打开/服务行为/goal 闭环——有"预期行为+可验证判据"的自主执行）；③ 需要写验收标准/判据表/instance_workflow 测试实例文件；④ 开发完成后做行为类回归验证。判断标准：任务核心是"验证结果是否正确"而非"写代码"——有判据就要先实例化 workflow 再执行，禁止直接 spawn 乱跑。
 ---
 
 # Integration Test Workflow（模板入口）
 
 > **workflow 模板**（泛用方法论），不是实例；实例 = 模板落地（如 `e2e-supervision`）。模板管"怎么面向测试组织开发"，`develop-workflow` 管"怎么走 spec→design→plan→review 开发流程"——功能开发两者都加载。重构依据：`project_develop_docs/research/2026-08-13-2240-workflow-granularity-refactor.md`。
+
+## 触发判定（何时必须加载——先自检再开工）
+
+**判断标准：任务核心是"验证结果是否正确"（有预期行为 + 可验证判据），不是"写代码"。** 满足任一 → **必须先实例化 workflow（Step 0）再执行，禁止直接 spawn 大脑/被管会话乱跑**：
+
+- [ ] 用户说：**"开始端到端测试" / "端到端验证" / "跑个闭环" / "集成测试" / "测试 workflow" / "验证 X 功能"**（验证类话术）
+- [ ] 主 agent 准备 **spawn 大脑或被管会话**做验证类自主任务（打字验证 / 文件打开 / 服务行为 / goal 闭环）
+- [ ] 需要写**验收标准 / 判据表 / instance_workflow 测试实例文件**
+- [ ] 开发完成后做**行为类回归验证**（非 npm test 覆盖的行为）
+
+> 反例（不触发）：纯编码开发（走 develop-workflow）、已有判据的单元测试、纯观测（e2e-supervision 管执行过程）。
+> 正例（触发）："验证打字工具修复效果"——预期行为（打字正确）+ 可验证判据（输入法切换/上屏/文件打开）→ 先写 workflow 实例再执行。
 
 ## 核心流程（防跑偏骨架，顺序不可跳）
 

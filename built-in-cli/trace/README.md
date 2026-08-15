@@ -45,7 +45,7 @@ my_tiny_agent 可观测性消费 CLI——读取 `.mypi/traces/` 的 span 数据
 | `mytiny-trace ls [--json]` | 列 trace（traceId/sessionId/span 数/起止时间），新→旧，**按目录分组**（壳会话 conversations/ / 引擎实例 agent_core/ / 原始事件 events/） |
 | `mytiny-trace show <traceId\|前缀> [--json]` | 重建 span 树（精确 → 前缀 → 歧义报错）；文本树给人读，`--json` 输出**嵌套 span 树**给 Agent 读；`events/` 组 traceId 输出**原始事件流视图**（`--json`：`{eventCount, events[]}`） |
 | `mytiny-trace html <traceId\|前缀> [--out <path>]` | 生成自包含 HTML 决策链路视图（人读，树 + 展开详情 + 错误红标 + 耗时），默认输出 `.mypi/traces/html/traces-<traceId>.html`（决策 8：根目录不混放文件，plan 30）；仅支持 span 树 trace（`events/` 组拒绝，复用 `ERR_TRACE_NOT_FOUND`） |
-| `mytiny-trace review <traceId\|前缀> [--json]` | **复盘聚合指标**（workflow 迭代闭环证据，plan 31）：读 span 树 trace → 聚合 totalMs/stepCount/avgStepMs/slowestTools/failedTools/perceiveQuality/toolCallCounts/workflowVersion → JSON/文本输出。Agent（大脑）读它做 C1-C4 判定（策略迭代闭环） |
+| `mytiny-trace review <traceId\|前缀> [--json]` | **复盘聚合指标**（workflow 迭代闭环证据，plan 31 + plan 67）：span 树 trace → totalMs/stepCount/avgStepMs/slowestTools/failedTools/perceiveQuality/toolCallCounts/workflowVersion + **toolCategoryCounts（工具分类占比）**；**events/ 原始事件 trace（plan 67 方案 A）→ 思考指纹分析**（reasoning_content 按时间间隙聚类 → 首句风格/词频/p50 块长/可见回复/Good. 首行 + 工具分类占比）。JSON/文本输出。Agent（大脑）读它做 C1-C4 判定（策略迭代闭环） |
 | `mytiny-trace help --json` | 命令清单 + 参数 schema（CLI Harness 标准） |
 
 JSON 输出遵循 CLI Harness 契约：`{"status":"ok","data":...}` 或 `{"status":"error","code":"ERR_...","message":"..."}`。
@@ -84,7 +84,7 @@ npx tsx --import ./bin/register-raw-text-loader.mjs built-in-cli/trace/bin/trace
 ## 错误码
 
 - `ERR_TRACE_MISSING_ID` — show/html/review 缺 traceId
-- `ERR_TRACE_NOT_FOUND` — 无匹配 trace 或引用歧义（review 对 events/ 组同样拒绝，message 指引用 show 查看原始事件）
+- `ERR_TRACE_NOT_FOUND` — 无匹配 trace 或引用歧义（html 对 events/ 组拒绝——不参与 span 树重建；review 自 plan 67 起支持 events/ 思考指纹分析）
 - `ERR_TRACE_WRITE_HTML` — html 输出文件写入失败
 
 ## review 复盘聚合（plan 31）
@@ -95,3 +95,26 @@ npx tsx --import ./bin/register-raw-text-loader.mjs built-in-cli/trace/bin/trace
 - **确定性工程（trivial）**：review 只做**重要信息指标记录**（纯聚合：耗时/步数/最慢/失败/感知质量/版本）——不做 C1/C4 程序预判、不做跨轮对比
 - **Agent 动态决策**：C1-C4 判定 + 修订方向全靠 agent（根因语义/回归理解/方向选择）
 - **行为规范（软约束）**：agent 修改 workflow 前先 `review` 拿指标作证据（有理有据）；workflow 版本块修订时附 review 证据引用——无证据不得修改
+
+## 思考指纹分析（plan 67 方案 A——review events/ 原始事件）
+
+**定位**：观测"大脑在想什么、想得够不够"——复刻 dsh-anchored-standard 调研的轨迹指纹口径（modeltest docs/v4.1，research/2026-08-15-1640-dsh-anchored-standard.md）。数据源 = `.mypi/traces/events/<sessionId>.jsonl` 的 `reasoning_content`（流式碎片）。
+
+**口径（对齐 dsh）**：
+- **按块聚类**：reasoning 碎片按时间间隙 >1s 聚类成块（一轮内碎片毫秒级连续）——词频按块统计，非全会话拼接
+- **词频**：大小写不敏感边界匹配（we/let's/let me/I 英文 + 我们/让我们/让我/我 中文）
+- **p50 块长**：reasoning 块字符数中位数（minimal 235 vs standard 437——短块 = 协作轨迹）
+- **首句风格**：首块首句分类（we 协作 / let_me 被动服务 / other）
+- **Good./Great./Excellent. 首行计数**：minimal scaffold 话语策略
+- **可见回复数**：type=text 完成态流式块计数（minimal 全程 1 次 vs standard 55 次）
+
+**输出**（`review <events-traceId> --json` 的 `thoughtFingerprint` + `toolCategoryCounts`）：
+
+```json
+{
+  "thoughtFingerprint": { "firstStyle": "let_me", "blocks": 609, "p50Chars": 822, "we": 6, "letMe": 154, "i": 1193, "goodFirstLines": 0, "visibleReplies": 0 },
+  "toolCategoryCounts": { "cu_act 动作": 555, "cu_observe 观察": 241, "cu_status 状态": 20, "other": 138 }
+}
+```
+
+**用途**：plan 66 A/B 实测（扁平 vs 嵌套工具面）的轨迹风格判据——let me 高 + 长块 = 被动服务轨迹（需工具面收敛）；we 高 + 短块 = 协作轨迹。确定性统计（review.ts 纯函数），风格判定归 Agent。

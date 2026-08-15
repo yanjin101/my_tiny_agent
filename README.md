@@ -128,6 +128,36 @@ sequenceDiagram
 
 **注入唤醒纪律**（pit90 教训——大脑 busy 时注入会触发壳 supersede→interrupt→kimi 空完成，会话报废）：**每个 cu_act 下发后大脑必须立即结束本轮 run()**（下发即以一行「已下发第 N 步：{tool}」作最终回复的纪律），等 hook 注入唤醒后再决策；hook 注入前查大脑实时状态（busy → 延迟重试 ≤10s 后放弃，不打断）。
 
+## 工具设计原理（大脑工具面——dsh 极简模式映射，2026-08-15）
+
+**动机**：大脑（deepseek-v4-flash）执行 e2e 任务每步 LLM 推理 30-100s + 工具面嵌套 JSON 增加模型解析负担。洞察：dsv4-f 对 dsh（deepseek-harness）harness 工具 RL 训练过拟合——模型最熟悉「bash + str_replace_editor 双工具极简面」。**工具设计向模型训练面收敛**：少工具、命令直传、纯文本输出、行为化描述、防盲改自约束、前缀稳定。调研见 `project_develop_docs/research/2026-08-15-1320-dsh-minimal-dual-tool.md`，决策见 `project_develop_docs/specs/modules/brain-tool-minimal.md`，终态见 `project_develop_docs/designs/brain-tool-minimal.md`。
+
+**五个设计原理**：
+
+| 原理 | 含义 | 大脑工具面落地 |
+|------|------|---------------|
+| 工具面 = 训练面（少而精） | 模型最熟的工具形状 = RL 训练见过的形状，不发明新格式 | 11 工具收敛 4（cu_act 动作 / cu_observe 观察 / cu_memory 记忆 / cu_status 状态） |
+| 输入输出 = 训练形状 | SWE-bench 扁平 JSON + bash 纯文本输出 | 输入 `{command, ...扁平参数}`（无嵌套 args）；输出纯文本 body + 行尾 `[error: ...]`（数据非 isError） |
+| **工具描述自包含** | screen_* 是自定义工具**非模型训练面**——描述必须让模型读一遍就会正确调用，不靠猜/不靠失败反馈试错/不需要独立 schema 查询工具 | 每个 command 一行参数说明（15 command ≈ 20 行描述，体积可控） |
+| 防盲改靠工具自约束 | 不挂"先观察再操作"策略门，靠工具契约强制 | cu_act 操作目标须来自 cu_observe 结果（契约）；输入文本前确认输入法英文（描述原语） |
+| prompt 一致性 | 描述定稿逐字固定（KV cache 前缀稳定），换模型/换环境不重写 | 描述全文定稿于 design，实施逐字用 |
+
+**4 工具分工**（互补性由契约保证，不由模型自觉）：
+
+```mermaid
+graph TD
+    B[大脑] -->|cu_act 动作| A[小脑执行<br/>click/type/hotkey/act/...]
+    B -->|cu_observe 观察| O[只读感知<br/>list/perceive/region/icons/input_method/...]
+    B -->|cu_status 状态| S[任务状态<br/>phase/ready/last_action/stalled + trace]
+    B -->|cu_memory 记忆| M[goal_memory<br/>recall/save_workflow/save_pitfall/save_audit]
+```
+
+**关键推论**：
+- **扁平 JSON vs 嵌套 JSON**："模型对扁平更熟"是**推断**（research 已标注，无直接证据）——实施后可 A/B 实测验证（同任务扁平 vs 嵌套比推理耗时/成功率）
+- **程序面双层分离**：引擎（screen_*）与程序面（e2e/CLI/观测页）保留 JSON；**只工具返回面纯文本化**——最小改动面
+- **状态/phase 由确定性工程维护**（非大脑自报——"大脑老是认为可观测面搭好了"坑）：cu_status 调用时惰性验证三分屏（win API 毫秒级）→ phase 环境准备→执行自动推进
+- **command 分发器（映射层）**：cu_act/cu_observe 的 command = 简短动作名（click/type/...非 screen_* 全名），brain-link 内部映射层重组参数调 screen-tools——引擎零改动
+
 ## openhands-client 状态机（agent 工作状态的抽象分类）
 
 **本质**：openhands-client 的状态机（`src/openhands-client/state-machine.ts` + `types.ts` Status）**不是业务逻辑，是对 agent 工作状态的抽象分类**——把连续的工作过程离散为有限状态类别，作为状态持久化 / 转换校验 / 控制面决策的统一底座。

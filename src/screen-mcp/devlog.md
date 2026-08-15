@@ -25,3 +25,4 @@
 
 - **2026-08-09（plan 09）**：移植完成（08 的引擎侧子计划）——参考源 `mcp_service/mcp_tools/screen-mcp/`，vision 复用 07 已移植 src/ocr/；self-test 10/10 + 全链路 smoke exit=0；审查见 08 主计划（agent-21/22，12 🟡 处置）
 - **2026-08-05（旧 mypi）**：screen-mcp 原实现优化 + 复盘（audits/postmortem-2026-08-05-screen-mcp.md）
+- **2026-08-15（plan 64）**：cu_input_method 中英模式检测修复——Imm32（ImmGetConversionStatus）对 TSF 输入法（微软拼音 Win10/11）无效（ImmGetContext 返回 NULL，TSF 不走传统 IME 上下文）；改 **Paddle OCR 放大 3x 读任务栏指示器 label**（区域 (w-300,h-42,90x34)，「中/拼」→ zh、「英/E」→ en，置信阈值 0.7 防低置信误判）；**keyPress 纯 shift 走 keybd_event**（SendInput+SCANCODE 对 TSF 中英切换无效——plan 62 修饰键 SendInput 改造的回归，实测 keybd_event 有效）；`ocr/bmp.ts` 新增 scaleBmp（最近邻放大，小字号 OCR 增强）；`imeModeToInputMethod` 纯函数（Imm 兼容输入法用，保留）

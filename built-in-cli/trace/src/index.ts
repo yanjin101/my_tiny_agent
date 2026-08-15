@@ -22,7 +22,7 @@ import {
   traceDir,
 } from "./reader.ts";
 import { renderHtml } from "./html.ts";
-import { analyzeTrace, formatReview, type ReviewResult } from "./review.ts";
+import { analyzeTrace, analyzeThoughtFingerprint, categorizeTools, eventToolName, formatReview, type ReviewResult } from "./review.ts";
 import type { CliResponse, TraceGroup, TraceSummary } from "./types.ts";
 
 const HELP: { name: string; description: string; commands: Record<string, { description: string; params?: Record<string, string> }> } = {
@@ -249,19 +249,33 @@ export function reviewCommand(appRoot: string, rest: string[]): CliResponse {
     return { status: "error", code: "ERR_TRACE_NOT_FOUND", message: resolved.error };
   }
   const trace = resolved.trace as TraceSummary;
-  // 原始事件文件不参与 span 树重建 → review（span 树聚合）不支持
+  // 原始事件文件（events/）：方案 A——不走 span 树，读 events 做思考指纹 + 工具分类占比分析
   if (trace.group === "events") {
-    return {
-      status: "error",
-      code: "ERR_TRACE_NOT_FOUND",
-      message: `"${trace.traceId}" 是原始事件流（events/），不参与 span 树重建。用 \`mytiny-trace show ${trace.traceId}\` 查看原始事件。`,
+    const events = readEvents(appRoot, trace.traceId).map((e) => e.parsed).filter((p): p is unknown => p !== null);
+    const result: ReviewResult = {
+      ok: true,
+      traceId: trace.traceId,
+      totalMs: trace.durationMs,
+      stepCount: events.filter((e) => eventToolName(e) !== null).length,
+      avgStepMs: 0,
+      slowestTools: [],
+      failedTools: [],
+      perceiveQuality: { perceiveCount: 0, avgOcrCount: 0, errHitsNonEmptyCount: 0 },
+      toolCallCounts: {},
+      thoughtFingerprint: analyzeThoughtFingerprint(events),
+      toolCategoryCounts: categorizeTools(
+        events.map(eventToolName).filter((n): n is string => n !== null),
+      ),
     };
+    return { status: "ok", data: json ? result : formatReview(result) };
   }
   const spans = readTrace(appRoot, trace.traceId, trace.group);
   const result: ReviewResult = analyzeTrace(spans);
   if (!result.ok) {
     return { status: "error", code: "ERR_TRACE_NOT_FOUND", message: result.error ?? "trace 为空（无 span）" };
   }
+  // 工具分类占比（span 树也有 toolCallCounts——补分类；无思考文本——span 树无 reasoning_content）
+  result.toolCategoryCounts = categorizeTools(Object.keys(result.toolCallCounts));
   // --json 输出 ReviewResult 给大脑（C1-C4 判定输入）；文本模式输出人类可读摘要
   return { status: "ok", data: json ? result : formatReview(result) };
 }

@@ -44,6 +44,31 @@ export interface ReviewResult {
   };
   /** 按工具名分组的调用次数 */
   toolCallCounts: Record<string, number>;
+  /** 思考指纹（方案 A——events/ reasoning_content 分析；conversations/agent_core 无此字段则缺省） */
+  thoughtFingerprint?: {
+    /** 首句风格分类（对齐 dsh 口径：we 协作 / let_me 被动服务 / other / null 无 reasoning） */
+    firstStyle: "we" | "let_me" | "other" | null;
+    /** reasoning_content 拼接全文（流式碎片按时间间隙聚类成块，块间换行分隔） */
+    reasoningText: string;
+    /** 词频（dsh 口径边界匹配：we/let's/let me/I——含中文"我们/让我们/让我/我"） */
+    we: number;
+    lets: number;
+    letMe: number;
+    i: number;
+    /** reasoning 块数（时间间隙 >1s 聚类；无时间戳 → 全并一块）与总字符数 */
+    blocks: number;
+    reasoningChars: number;
+    /** 块长中位数（p50——dsh 口径：minimal 235 vs standard 437） */
+    p50Chars: number;
+    /** 可见 text 回复数（阶段回复近似——dsh 口径：minimal 全程 1 次 vs standard 55 次） */
+    visibleReplies: number;
+    /** Good./Great./Excellent. 首行块数（minimal scaffold 话语策略） */
+    goodFirstLines: number;
+    /** 协作占比 = we / (we + letMe)（0-1；we 高 = 协作轨迹、letMe 高 = 被动服务；两者皆 0 或无 reasoning → 0） */
+    weRatio: number;
+  };
+  /** 工具分类占比（方案 A——cu_act 动作 / cu_observe 观察 / cu_status 状态 / cu_memory 记忆 / other） */
+  toolCategoryCounts?: Record<string, number>;
 }
 
 /** 失败兜底结果（对齐参考实现 analyzeTrace 的"trace 为空"语义） */
@@ -158,5 +183,141 @@ export function formatReview(r: ReviewResult): string {
   }
   const p = r.perceiveQuality;
   lines.push(`感知质量: ${p.perceiveCount} 次感知 / 平均 OCR 条目 ${p.avgOcrCount.toFixed(1)} / errHits 非空 ${p.errHitsNonEmptyCount} 次`);
+  if (r.thoughtFingerprint !== undefined) {
+    const t = r.thoughtFingerprint;
+    const styleLabel = t.firstStyle === "we" ? "we 协作" : t.firstStyle === "let_me" ? "let_me 被动" : t.firstStyle === "other" ? "other" : "无 reasoning";
+    lines.push(
+      `思考指纹: ${styleLabel}（${t.blocks} 块 / p50 ${t.p50Chars} 字符 / 总 ${t.reasoningChars} 字符 / we=${t.we} let's=${t.lets} let me=${t.letMe} I=${t.i} / 协作占比 ${(t.weRatio * 100).toFixed(0)}% / Good.首行 ${t.goodFirstLines} / 可见回复 ${t.visibleReplies}）`,
+    );
+  }
+  if (r.toolCategoryCounts !== undefined) {
+    lines.push(`工具分类占比: ${Object.entries(r.toolCategoryCounts).map(([c, n]) => `${c}=${n}`).join(" / ")}`);
+  }
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// 方案 A：思考指纹 + 工具分类占比（events/ 原始事件分析——reasoning_content 流式碎片拼接）
+// ---------------------------------------------------------------------------
+
+/** 事件工具名提取（ACPToolCallEvent.title 优先——如 "mcp__brain_link__cu_status"/"Glob"；缺省取 title 原样） */
+export function eventToolName(e: unknown): string | null {
+  if (typeof e !== "object" || e === null) return null;
+  const o = e as Record<string, unknown>;
+  const kind = o.kind;
+  if (typeof kind === "string" && kind.includes("ToolCall")) {
+    return typeof o.title === "string" && o.title.length > 0 ? o.title : null;
+  }
+  return null;
+}
+
+/** 工具名 → 大脑工具类别（方案 A 分类：cu_act 动作 / cu_observe 观察 / cu_status 状态 / cu_memory 记忆 / other） */
+export function categorizeToolName(tool: string): string {
+  const norm = tool.toLowerCase();
+  if (norm.includes("cu_act")) return "cu_act 动作";
+  if (norm.includes("cu_observe")) return "cu_observe 观察";
+  if (norm.includes("cu_status")) return "cu_status 状态";
+  if (norm.includes("cu_memory")) return "cu_memory 记忆";
+  return "other";
+}
+
+/** 按工具名分类占比（输入 toolCallCounts 或事件工具名列表 → 类别 → 次数） */
+export function categorizeTools(toolNames: Iterable<string>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const name of toolNames) {
+    const cat = categorizeToolName(name);
+    out[cat] = (out[cat] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** reasoning_content 流式碎片 → 首句风格分类（对齐 dsh 口径：we 协作 / let_me 被动服务 / other） */
+export function classifyFirstStyle(text: string): "we" | "let_me" | "other" | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return null;
+  const lower = trimmed.toLowerCase();
+  if (/^(we|让我们|我们)/.test(lower)) return "we";
+  if (lower.startsWith("let me") || lower.startsWith("let's") || lower.startsWith("the user wants") || lower.startsWith("让我")) return "let_me";
+  return "other";
+}
+
+/** 词频统计（对齐 dsh 口径——大小写不敏感边界匹配；中英文都覆盖） */
+export function countStyleWords(text: string): { we: number; lets: number; letMe: number; i: number } {
+  const lower = text.toLowerCase();
+  const boundary = (word: string): number => {
+    const re = new RegExp(`\\b${word}\\b`, "g");
+    return (lower.match(re) ?? []).length;
+  };
+  return {
+    we: boundary("we") + (lower.match(/我们/g) ?? []).length,
+    lets: boundary("let's") + boundary("lets") + (lower.match(/让我们/g) ?? []).length,
+    letMe: boundary("let me") + (lower.match(/让我/g) ?? []).length,
+    i: boundary("i") + (lower.match(/我/g) ?? []).length,
+  };
+}
+
+/**
+ * 思考指纹分析（方案 A——纯函数，输入事件数组，输出指纹；对齐 dsh 口径：
+ *   modeltest docs/v4.1——完成态消息按块统计、边界匹配词频、p50 块长、Good./Great./Excellent. 首行、阶段回复计数）。
+ *   reasoning_content 流式碎片按时间间隙聚类成块（间隙 >1s = 新块——一轮内碎片毫秒级连续）。
+ */
+export function analyzeThoughtFingerprint(
+  events: Iterable<unknown>,
+): ReviewResult["thoughtFingerprint"] {
+  // 收集 reasoning 碎片（timestamp + 文本），按时间间隙聚类成块
+  interface Piece { ts: number; text: string }
+  const pieces: Piece[] = [];
+  let textMessages = 0; // 阶段回复计数（type=text 完成态消息）
+  for (const e of events) {
+    if (typeof e !== "object" || e === null) continue;
+    const o = e as Record<string, unknown>;
+    if (typeof o.reasoning_content === "string") {
+      const piece = o.reasoning_content;
+      if (piece.length === 0) continue;
+      const ts = typeof o.timestamp === "string" ? Date.parse(o.timestamp) : NaN;
+      // 不 trim——流式碎片按词切分，trim 会吃掉词间空格（"check" + " the file." → "checkthe file."）
+      pieces.push({ ts: Number.isFinite(ts) ? ts : 0, text: piece });
+    }
+    if (o.kind === "StreamingDeltaEvent" && o.type === "text" && typeof o.text === "string") {
+      textMessages += 1; // 可见 text 流式块（阶段回复近似——dsh 口径"完成态可见回复数"）
+    }
+  }
+  if (pieces.length === 0) {
+    return { firstStyle: null, reasoningText: "", we: 0, lets: 0, letMe: 0, i: 0, blocks: 0, reasoningChars: 0, p50Chars: 0, visibleReplies: textMessages, goodFirstLines: 0, weRatio: 0 };
+  }
+  // 按时间间隙聚类（>1000ms = 新块；时间全 0 无法聚类 → 全并一块）
+  const blocks: string[] = [];
+  let cur: string[] = [];
+  let prevTs = -1;
+  for (const p of pieces) {
+    if (prevTs >= 0 && p.ts > 0 && p.ts - prevTs > 1000 && cur.length > 0) {
+      blocks.push(cur.join("").trim());
+      cur = [];
+    }
+    cur.push(p.text);
+    prevTs = p.ts;
+  }
+  if (cur.length > 0) blocks.push(cur.join("").trim());
+  const reasoningText = blocks.join("\n");
+  const words = countStyleWords(reasoningText);
+  const blockChars = blocks.map((b) => b.length).sort((a, b) => a - b);
+  const p50 = blockChars.length > 0 ? blockChars[Math.floor(blockChars.length / 2)] : 0;
+  // Good./Great./Excellent. 首行计数（minimal scaffold 话语策略——Web UI 只见 "Good."，实为完整 reasoning 块第一行）
+  const goodFirstLines = blocks.filter((b) => /^(good|great|excellent)[.\s！!]/i.test(b.trim())).length;
+  // 协作占比 = we / (we + letMe)（两者皆 0 → 0；dsh 口径：minimal 占比≈1.0（let me=0）、standard≈0.05）
+  const weRatio = words.we + words.letMe > 0 ? words.we / (words.we + words.letMe) : 0;
+  return {
+    firstStyle: classifyFirstStyle(blocks[0] ?? ""),
+    reasoningText,
+    we: words.we,
+    lets: words.lets,
+    letMe: words.letMe,
+    i: words.i,
+    blocks: blocks.length,
+    reasoningChars: reasoningText.length,
+    p50Chars: p50,
+    visibleReplies: textMessages,
+    goodFirstLines,
+    weRatio,
+  };
 }

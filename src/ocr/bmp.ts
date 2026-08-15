@@ -56,3 +56,36 @@ export function rgbaToRgb(rgba: Uint8Array): Uint8Array {
   }
   return rgb;
 }
+
+/** BMP 最近邻放大（OCR 小字号增强——任务栏指示器 label 原尺寸 Paddle/win OCR 读不到，
+ *  放大 2-3x 后识别（plan 57 实测："中/英" 放大 3x Paddle conf≈1.0））。输入 = BMP 缓冲，输出 = 放大 BMP 缓冲。 */
+export function scaleBmp(bmp: Buffer, scale: number): Buffer {
+  const img = decodeBmp(bmp);
+  const { width, height, rgba } = img;
+  const nw = width * scale;
+  const nh = height * scale;
+  const rowSize = Math.ceil((nw * 24) / 32) * 4;
+  const px = Buffer.alloc(rowSize * nh);
+  for (let y = 0; y < nh; y++) {
+    const sy = Math.floor(y / scale);
+    for (let x = 0; x < nw; x++) {
+      const sx = Math.floor(x / scale);
+      const si = (sy * width + sx) * 4;
+      const off = y * rowSize + x * 3;
+      px[off] = rgba[si + 2]; // B
+      px[off + 1] = rgba[si + 1]; // G
+      px[off + 2] = rgba[si]; // R
+    }
+  }
+  const file = Buffer.alloc(54 + px.length);
+  file.write("BM", 0, "ascii");
+  file.writeUInt32LE(file.length, 2);
+  file.writeUInt32LE(54, 10);
+  file.writeUInt32LE(40, 14);
+  file.writeInt32LE(nw, 18);
+  file.writeInt32LE(-nh, 22); // 自顶向下
+  file.writeUInt16LE(1, 26);
+  file.writeUInt16LE(24, 28);
+  px.copy(file, 54);
+  return file;
+}

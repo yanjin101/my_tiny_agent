@@ -51,22 +51,65 @@ export interface ScreenToolCallResult {
 /** screen-tools 调用器（8123 MCP——brain-link 直连，程序调用保证工具必然执行；测试注入 mock） */
 export interface ScreenToolsCaller {
   call(tool: string, args: Record<string, unknown>): Promise<ScreenToolCallResult>;
-  /** plan 55：screen-tools 工具面 schema 拉取（tools/list——cu_act 工具描述注入用；测试注入 mock listTools 覆写；
-   *  未提供 → fetchScreenToolSchemas 降级纯枚举名（不真连 8123——测试 mock 稳定）） */
+  /** 保留（plan 66 起描述自包含不再调用——工具描述定稿自包含，schema 校验走 getScreenToolSchema 镜像回退；
+   *  接口保留供测试 mock 兼容/未来复用） */
   listTools?(): Promise<ScreenToolSchema[] | null>;
 }
 
 // ---------------------------------------------------------------------------
 // plan 53：小脑输入输出化 + hook 事件驱动（大小脑架构重构）——类型先行（design §类型定义）
+// plan 66：工具面收敛为 command 分发器（决策 2/5——对齐 SWE-bench 扁平 JSON：
+//   输入 {command, ...扁平参数}（无嵌套 args 包裹层），简短动作名 → 引擎 screen_* tool + args 重组）
 // ---------------------------------------------------------------------------
 
-/** 小脑单动作指令（cu_act——结构化 {tool, args}，用户拍板 Step 9）
- *  参考原项目"一步 = 一个引擎 screen_* 工具调用"粒度标准（SKILL.md:109）：
- *  大脑决策 = 指定具体工具 + 参数 JSON（tool ∈ screen-tools EXPOSED_TOOL_NAMES，args 按 ScreenToolSchema 校验）；
- *  小脑只执行传入的原子调用，零判断。弃自由文本 instruction——抽象描述把"选工具+填参数"泄漏给小脑（第四轮端到端复测实证卡住）。 */
-export interface CuActArgs {
-  tool: string;                  // ∈ screen_* 白名单（如 "screen_perceive"）
-  args: Record<string, unknown>; // 工具参数（如 {target_hwnd: 1182174}）
+/** 统一调用形状（对齐 SWE-bench Bash `{command}` / StrReplaceEditor `{command, path, ...}`：
+ *  command 标识操作 + 其余参数**平铺无嵌套**） */
+export interface CuCommandArgs {
+  command: string;
+  [k: string]: unknown;
+}
+
+/** cu_act command → 引擎工具映射（brain-link 内部 command 分发器——简短动作名 + 扁平参数 → screen_* tool + args 重组，引擎零改动） */
+export interface ActCommandMapping {
+  tool: string; // 目标 screen_* 引擎工具（如 click → screen_click）
+  /** 参数重组（扁平参数 → 引擎 args；缺省 = 原样透传——当前命令全为同形参数，保留扩展位） */
+  remap?: (args: Record<string, unknown>) => Record<string, unknown>;
+}
+
+/** cu_act 动作命令映射（8 命令——design §类型定义；参数语义见工具描述，不自包含 schema） */
+export const ACT_COMMAND_MAP: Readonly<Record<string, ActCommandMapping>> = {
+  click:  { tool: "screen_click" },                    // {x, y, double?}
+  type:   { tool: "screen_type" },                     // {hwnd, text, enter?, humanize?}
+  hotkey: { tool: "screen_hotkey" },                   // {hwnd, keys}
+  act:    { tool: "screen_act" },                      // {hwnd}（激活前台）
+  back:   { tool: "screen_back" },                     // {hwnd}
+  scroll: { tool: "screen_scroll_page" },              // {x, y, hwnd, direction?}
+  layout: { tool: "screen_layout_windows" },           // {left_hwnd, mid_hwnd?, right_hwnd, norm_left?, norm_mid?}
+  clear:  { tool: "screen_clear_obstacles" },          // {target_hwnd, target_keyword}
+};
+
+/** cu_observe 观察命令映射（感知白名单 7 命令——操作类不在此，经 cu_act 执行） */
+export const OBSERVE_COMMAND_MAP: Readonly<Record<string, { tool: string }>> = {
+  perceive:     { tool: "screen_perceive" },           // {target_hwnd?, roi?}
+  region:       { tool: "screen_perceive_region" },    // {x, y, width, height}
+  title:        { tool: "screen_window_title" },       // {hwnd}
+  list:         { tool: "screen_windows_list" },       // {}
+  size:         { tool: "screen_screen_size" },        // {}
+  input_method: { tool: "screen_input_method" },       // {}
+  icons:        { tool: "screen_icons" },              // {x?, y?, width?, height?}
+};
+
+/** cu_status 任务 phase（决策 3——确定性工程惰性验证维护，非大脑自报） */
+export type TaskPhase = "环境准备" | "执行" | "复盘";
+
+/** cu_status.status 任务状态（决策 3/4——无 step：小脑无状态，动作计数多余已去；stalled 基于注入摘要 noProgress） */
+export interface CuStatusResult {
+  ok: boolean;
+  phase: TaskPhase;
+  /** 环境就绪标志（phase=执行 时 true——三分屏 win API 惰性验证通过，非大脑自报） */
+  ready: boolean;
+  last_action: { tool: string; ok: boolean; error?: string; at: string } | null;
+  stalled: boolean;
 }
 
 /** 完成信号（hook 判定：cu_act 直接调用结果——成功/失败/超时三态注入大脑，Step 15 起不再来自 WS 事件流） */
@@ -81,7 +124,8 @@ export interface HookCompleteSignal {
 
 /** 大脑注入消息（hook → agent-server sessionPrompt 会话注入，run=true 自动唤醒大脑决策） */
 export interface BrainInjectionMessage {
-  step: number;            // 小脑第 N 步
+  /** 完成的动作（screen_* 工具名——hook 信号源，替代旧 step 计数：小脑无状态，动作计数多余已去） */
+  toolName: string;
   outputSummary: string;   // 事件加工后摘要（thought 归并 + tool_call 摘要）
   request: string;         // "请决策下一步动作（要不要做某件事/做什么）"
 }

@@ -10,7 +10,7 @@
 
 import { strict as assert } from "node:assert";
 
-import { keyPress, INPUT_LAYOUT, lcidToInputMethod, mouseClick, mouseDoubleClick, setMockFfi, typeText, VK } from "./ffi.ts";
+import { keyPress, INPUT_LAYOUT, imeModeToInputMethod, lcidToInputMethod, mouseClick, mouseDoubleClick, setMockFfi, typeText, VK } from "./ffi.ts";
 
 /** 构造 mock FFI 函数表（record 每次调用——事件序列断言用；mapVirtualKey 返回 mock 扫描码） */
 function makeMockFfi() {
@@ -73,6 +73,21 @@ export async function run() {
     // GetKeyboardLayout 返回 HKL（高 16 位 = sort ID），判定只取低 16 位语言 ID
     assert.equal(lcidToInputMethod(0x04090409), "en", "0x04090409 低 16 位 0x0409 → en");
     assert.equal(lcidToInputMethod(0x08040404), "zh", "0x08040404 低 16 位 0x0404 → zh");
+  });
+
+  // ---------------------------------------------------------------------------
+  // plan 57：IME 中英模式判定（ImmGetConversionStatus——GetKeyboardLayout 只判布局，
+  //   shift 中英切换不改 HKL；conversion & IME_CMODE_ALPHANUMERIC(0x0001) = 英文模式）
+  // ---------------------------------------------------------------------------
+
+  test("imeModeToInputMethod：ALPHANUMERIC 置位（shift 切换后）→ en", () => {
+    assert.equal(imeModeToInputMethod(0x0001), "en", "IME_CMODE_ALPHANUMERIC → en");
+    assert.equal(imeModeToInputMethod(0x2001), "en", "高位标志不影响（0x2000|0x0001）→ en");
+  });
+
+  test("imeModeToInputMethod：未置位（中文模式）→ zh", () => {
+    assert.equal(imeModeToInputMethod(0x0000), "zh", "conversion=0 → zh");
+    assert.equal(imeModeToInputMethod(0x2000), "zh", "非 ALPHANUMERIC 标志 → zh");
   });
 
   // ---------------------------------------------------------------------------
@@ -143,8 +158,7 @@ export async function run() {
     }
   });
 
-  test("keyPress：纯修饰键（ctrl,shift 切输入法）→ SendInput 路径（plan 57 回归，原 sendModifierChord 行为保持）", () => {
-    const { calls, mock } = makeMockFfi();
+  test("keyPress：纯修饰键（ctrl,shift 切输入法）→ SendInput 路径（plan 57 回归，原 sendModifierChord 行为保持）", () => {    const { calls, mock } = makeMockFfi();
     setMockFfi(mock);
     try {
       keyPress(null, [VK.CONTROL, VK.SHIFT]);
@@ -161,6 +175,20 @@ export async function run() {
       assert.equal(ctrlDown.readUInt32LE(INPUT_LAYOUT.dwFlags), 0x0008, "按下 flags = SCANCODE");
       const ctrlUp = sendInputs[2]!.args[1] as Buffer;
       assert.equal(ctrlUp.readUInt32LE(INPUT_LAYOUT.dwFlags), 0x0008 | 0x0002, "ctrl 抬起 flags = SCANCODE|KEYUP");
+    } finally {
+      setMockFfi(null);
+    }
+  });
+
+  test("keyPress：纯 shift（中英切换）→ keybd_event 路径（plan 57 修正——SendInput SCANCODE 对 TSF 中英切换无效，实测 2026-08-15）", () => {
+    const { calls, mock } = makeMockFfi();
+    setMockFfi(mock);
+    try {
+      keyPress(null, [VK.SHIFT]);
+      assert.equal(calls.filter((c) => c.fn === "keybdEvent").length, 2, "纯 shift 走 keybd_event 按下+抬起");
+      assert.equal(calls.filter((c) => c.fn === "sendInput").length, 0, "不走 SendInput（SendInput SCANCODE 对 TSF 中英切换无效）");
+      assert.equal(calls.filter((c) => c.fn === "mapVirtualKey").length, 0, "无扫描码映射");
+      assert.deepEqual(calls.filter((c) => c.fn === "keybdEvent").map((c) => c.args), [[VK.SHIFT, 0, 0, 0], [VK.SHIFT, 0, 0x0002, 0]], "shift down→KEYUP");
     } finally {
       setMockFfi(null);
     }

@@ -21,7 +21,7 @@ import { join } from "node:path";
 
 import { htmlCommand, lsCommand, reviewCommand, showCommand } from "./src/index.ts";
 import { renderHtml } from "./src/html.ts";
-import { analyzeTrace, type ReviewResult } from "./src/review.ts";
+import { analyzeTrace, analyzeThoughtFingerprint, categorizeTools, classifyFirstStyle, eventToolName, type ReviewResult } from "./src/review.ts";
 import {
   buildTree,
   listTraces,
@@ -568,14 +568,107 @@ export async function run() {
     }
   });
 
-  test("reviewCommand events/ → ERR_TRACE_NOT_FOUND（原始事件不参与 span 树重建）；缺 id / 未找到", () => {
+  test("方案 A 纯函数：analyzeThoughtFingerprint（时间间隙聚类 + 中英文词频 + p50 + 可见回复 + Good. 首行）", () => {
+    const events = [
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:00.000", reasoning_content: "We need to check" },
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:00.010", reasoning_content: " the file." },
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:02.000", reasoning_content: "Good. Let me verify" },
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:02.010", reasoning_content: " the result." },
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:03.000", type: "text", text: "ok" },
+      { kind: "ACPToolCallEvent", title: "mcp__brain_link__cu_act" },
+    ];
+    const fp = analyzeThoughtFingerprint(events);
+    assert.equal(fp?.firstStyle, "we", "首块以 We 开头 → we 风格");
+    assert.equal(fp?.blocks, 2, "间隙 >1s 聚类成 2 块");
+    assert.equal(fp?.we, 1, "英文 we 边界匹配 1");
+    assert.equal(fp?.letMe, 1, "英文 let me 1");
+    assert.equal(fp?.goodFirstLines, 1, "Good. 首行块 1 个");
+    assert.equal(fp?.visibleReplies, 1, "可见 text 回复 1");
+    assert.equal(fp?.weRatio, 0.5, "we/(we+letMe) = 1/(1+1) = 0.5");
+    assert.ok(fp !== undefined && fp.reasoningText.includes("We need to check the file."), "碎片拼接完整");
+
+    // 中文思考：letMe 命中"让我"、we 命中"我们"、i 命中"我"
+    const zh = analyzeThoughtFingerprint([
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:00.000", reasoning_content: "让我理解" },
+      { kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:02.000", reasoning_content: "我们一起做" },
+    ]);
+    assert.equal(zh?.firstStyle, "let_me", "中文「让我」开头 → let_me 风格");
+    assert.equal(zh?.letMe, 1, "中文「让我」计数 1");
+    assert.equal(zh?.we, 1, "中文「我们」计数 1");
+    assert.equal(zh?.i, 2, "中文「我」计数（让我+我们 各含 1）");
+    assert.equal(zh?.weRatio, 0.5, "中文 we/(we+letMe) = 1/2 = 0.5");
+
+    // 纯 letMe → weRatio 0；纯 we → weRatio 1
+    const pureLm = analyzeThoughtFingerprint([{ kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:00.000", reasoning_content: "让我看看" }]);
+    assert.equal(pureLm?.weRatio, 0, "纯 letMe → weRatio 0");
+    const pureWe = analyzeThoughtFingerprint([{ kind: "StreamingDeltaEvent", timestamp: "2026-08-15T10:00:00.000", reasoning_content: "我们一起做" }]);
+    assert.equal(pureWe?.weRatio, 1, "纯 we → weRatio 1");
+
+    // 无 reasoning → firstStyle null + 零值
+    const none = analyzeThoughtFingerprint([{ kind: "ACPToolCallEvent", title: "Bash" }]);
+    assert.equal(none?.firstStyle, null, "无 reasoning → firstStyle null");
+    assert.equal(none?.blocks, 0);
+    assert.equal(none?.weRatio, 0, "无 reasoning → weRatio 0");
+  });
+
+  test("方案 A 纯函数：categorizeTools / classifyFirstStyle / eventToolName", () => {
+    assert.deepEqual(
+      categorizeTools(["mcp__brain_link__cu_act", "cu_act", "mcp__brain_link__cu_observe", "mcp__brain_link__cu_status", "mcp__brain_link__cu_memory", "Bash", "Glob"]),
+      { "cu_act 动作": 2, "cu_observe 观察": 1, "cu_status 状态": 1, "cu_memory 记忆": 1, other: 2 },
+      "工具分类：cu_act/cu_observe/cu_status/cu_memory/other",
+    );
+    assert.equal(classifyFirstStyle("We need modify"), "we");
+    assert.equal(classifyFirstStyle("Let me check"), "let_me");
+    assert.equal(classifyFirstStyle("The user wants"), "let_me");
+    assert.equal(classifyFirstStyle("让我理解"), "let_me");
+    assert.equal(classifyFirstStyle("我们一起"), "we");
+    assert.equal(classifyFirstStyle("检查一下"), "other");
+    assert.equal(classifyFirstStyle(""), null);
+    assert.equal(eventToolName({ kind: "ACPToolCallEvent", title: "mcp__brain_link__cu_status" }), "mcp__brain_link__cu_status");
+    assert.equal(eventToolName({ kind: "ConversationStateUpdateEvent" }), null, "非工具事件 → null");
+    assert.equal(eventToolName(null), null);
+  });
+
+  test("reviewCommand events/ → 思考指纹 + 工具占比分析（方案 A——原「原始事件不参与 span 树」拒绝已放开）", () => {
     const { appRoot, cleanup } = setupTraceDir();
     try {
-      const events = reviewCommand(appRoot, ["9de97a06"]);
-      assert.equal(events.status, "error");
-      assert.equal((events as { code: string }).code, "ERR_TRACE_NOT_FOUND");
-      assert.ok((events as { message: string }).message.includes("原始事件流"), "message 说明是原始事件流");
+      // events/ 原始事件：reasoning_content 流式碎片（含时间戳聚类）+ ACPToolCallEvent 工具名 + 可见 text
+      writeFileSync(
+        join(appRoot, ".mypi", "traces", "events", "sess-e2e-1.jsonl"),
+        [
+          JSON.stringify({ id: "1", timestamp: "2026-08-15T10:00:00.000", source: "agent", reasoning_content: "让我", kind: "StreamingDeltaEvent" }),
+          JSON.stringify({ id: "2", timestamp: "2026-08-15T10:00:00.010", source: "agent", reasoning_content: "理解", kind: "StreamingDeltaEvent" }),
+          JSON.stringify({ id: "3", timestamp: "2026-08-15T10:00:00.020", source: "agent", reasoning_content: "当前", kind: "StreamingDeltaEvent" }),
+          JSON.stringify({ id: "4", timestamp: "2026-08-15T10:00:05.000", source: "agent", reasoning_content: "我们继续", kind: "StreamingDeltaEvent" }),
+          JSON.stringify({ id: "5", timestamp: "2026-08-15T10:00:05.010", source: "agent", reasoning_content: "下一步", kind: "StreamingDeltaEvent" }),
+          JSON.stringify({ id: "6", timestamp: "2026-08-15T10:00:06.000", source: "agent", type: "text", text: "可见回复", kind: "StreamingDeltaEvent" }),
+          JSON.stringify({ id: "7", timestamp: "2026-08-15T10:00:07.000", source: "agent", tool_call_id: "0:call_00", title: "mcp__brain_link__cu_act", status: "completed", kind: "ACPToolCallEvent" }),
+          JSON.stringify({ id: "8", timestamp: "2026-08-15T10:00:08.000", source: "agent", tool_call_id: "0:call_01", title: "mcp__brain_link__cu_observe", status: "completed", kind: "ACPToolCallEvent" }),
+          JSON.stringify({ id: "9", timestamp: "2026-08-15T10:00:09.000", source: "agent", tool_call_id: "0:call_02", title: "Bash", status: "completed", kind: "ACPToolCallEvent" }),
+        ].join("\n"),
+        "utf-8",
+      );
+      const r = reviewCommand(appRoot, ["sess-e2e-1", "--json"]);
+      assert.equal(r.status, "ok");
+      if (r.status !== "ok") return;
+      const d = r.data as ReviewResult;
+      assert.equal(d.ok, true, "events 输入返回 ok（原拒绝已放开）");
+      assert.equal(d.stepCount, 3, "stepCount = 工具事件数（3 个 ACPToolCallEvent）");
+      assert.equal(d.thoughtFingerprint?.firstStyle, "let_me", "首块「让我理解」→ let_me 风格");
+      assert.equal(d.thoughtFingerprint?.blocks, 2, "时间间隙聚类：碎片 1-3（<1s）并一块 + 碎片 4-5（间隔>1s）一块");
+      assert.equal(d.thoughtFingerprint?.letMe, 1, "中文「让我」计数 1");
+      assert.equal(d.thoughtFingerprint?.we, 1, "中文「我们」计数 1");
+      assert.equal(d.thoughtFingerprint?.i, 2, "中文「我」计数（让我+我们各含 1 我）");
+      assert.equal(d.thoughtFingerprint?.visibleReplies, 1, "可见 text 回复计数 1");
+      assert.deepEqual(d.toolCategoryCounts, { "cu_act 动作": 1, "cu_observe 观察": 1, other: 1 }, "工具分类占比：cu_act/cu_observe/other");
+    } finally {
+      cleanup();
+    }
+  });
 
+  test("reviewCommand 缺 id / 未找到（events 支持后仍拦截非法引用）", () => {
+    const { appRoot, cleanup } = setupTraceDir();
+    try {
       const noId = reviewCommand(appRoot, []);
       assert.equal(noId.status, "error");
       assert.equal((noId as { code: string }).code, "ERR_TRACE_MISSING_ID", "缺 traceId → ERR_TRACE_MISSING_ID");

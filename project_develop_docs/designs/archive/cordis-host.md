@@ -8,7 +8,8 @@
 ## 目标终态
 
 `@deepseek-ai/cordis` 在 dependencies；`src/cordis-host/` 宿主提供根 ctx + 服务注册 + 配置组合；capability 服务（`ctx.capabilities`）把 agent-gateway 的 capability 加载器包成 Cordis 服务；`templates/` 三份插件骨架模板（apply 函数 / Service 子类 / 消费 inject）——coder 复制模板填业务，新能力按模板开发。
-
+        
+        
 ## 架构
 
 模块落点 `src/cordis-host/`（宿主基础设施，不耦合现有业务模块）。cordis 框架在 node_modules（隔离第三方框架）。

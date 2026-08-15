@@ -543,11 +543,48 @@ function screenSize(): { width: number; height: number } {
   return getScreenSize();
 }
 
-/** 确定性原语：输入法检测（plan 56——GetKeyboardLayout，毫秒级零 OCR；无前台窗口/无法判定 → {ok:true, input_method:null}） */
-function inputMethod(): Record<string, unknown> {
+/** 确定性原语：输入法检测（plan 56 布局 + plan 57 IME 模式，毫秒级零 OCR）：
+ *  1) GetKeyboardLayout 布局判定（en 布局 → en，无 IME）；
+ *  2) 中文布局 → **win OCR 读任务栏右下输入法指示器 label（中/英/拼）**——TSF 输入法（微软拼音 Win10/11）
+ *     ImmGetConversionStatus 不可用（ImmGetContext 返回 NULL），OCR label 是可靠的中英模式判定；
+ *  3) OCR 不可用/读不到 → 回退布局/Imm 结论（保守）。
+ *  无前台窗口/LCID 无法判定 → {ok:true, input_method:null}。 */
+async function inputMethod(ctx: ScreenToolContext): Promise<Record<string, unknown>> {
   const im = getForegroundInputMethod();
+  const hwnd = im?.hwnd ?? 0;
+  const title = hwnd !== 0 ? getWindowTitle(hwnd) : null;
   if (im === null) return { ok: true, input_method: null };
-  return { ok: true, input_method: im.input_method, hwnd: im.hwnd, window_title: getWindowTitle(im.hwnd) };
+  if (im.input_method === "en") {
+    // 英文键盘布局（无 IME）——直接 en；中文布局但 Imm 判定 en（部分输入法支持）也归此
+    return { ok: true, input_method: "en", hwnd, window_title: title };
+  }
+  // 布局中文 → win OCR 任务栏指示器 label 兜底判中英（plan 57：TSF 输入法 Imm32 不可靠）
+  const label = await detectInputMethodLabel(ctx);
+  if (label !== null) return { ok: true, input_method: label, hwnd, window_title: title };
+  // OCR 不可用/读不到 → 回退布局/Imm 结论
+  return { ok: true, input_method: im.input_method, hwnd, window_title: title };
+}
+
+/** 输入法指示器 label 检测（plan 57：Paddle OCR + 放大 3x——任务栏小字号原尺寸读不到；
+ *  实测指示器"中/英"绝对 (2303,1408) 相对 = (w-257, h-32)，取聚焦区域 (w-300, h-42, 90, 34)
+ *  放大 3x 后 Paddle 高置信（≈1.0）；置信阈值 0.7 防低置信误判（如"英"误读"中(0.3)"））→ "en"|"zh"|null */
+async function detectInputMethodLabel(ctx: ScreenToolContext): Promise<"en" | "zh" | null> {
+  if (!ctx.captureSession) return null;
+  const size = getScreenSize();
+  // 任务栏右下输入法指示器聚焦区域（时钟左侧；90x34 覆盖"中/英"字 + 漂移容差）
+  const W = 90, H = 34;
+  const x = Math.max(0, size.width - 300);
+  const y = Math.max(0, size.height - 42);
+  const bmp = ctx.captureSession.capture(x, y, W, H);
+  if (!bmp) return null;
+  const { decodeBmp, scaleBmp } = await import("../../ocr/bmp.ts");
+  const paddle = await ctx.getPaddle();
+  const img = decodeBmp(scaleBmp(bmp, 3)); // 放大 3x（小字号 OCR 必需——原尺寸读不到）
+  const blocks = await paddle.ocrRgba(img.rgba, img.width, img.height);
+  const conf = (b: { text: string; conf?: number }) => b.conf ?? 1;
+  if (blocks.some((b) => /^中$|^拼$/.test(b.text.trim()) && conf(b) >= 0.7)) return "zh";
+  if (blocks.some((b) => /^(英|E|EN)$/i.test(b.text.trim()) && conf(b) >= 0.7)) return "en";
+  return null;
 }
 
 /** 确定性原语：移动窗口（S11，对齐 nuphus desktop_window_move；x/y 可为 -32000 移屏外） */
@@ -842,7 +879,7 @@ export async function startMcpServer(): Promise<void> {
     // S11：确定性原语（消费层 nuphus 替换，对齐 desktop_windows_list/screen_size/window_move）
     screen_windows_list: async () => windowsList(),
     screen_screen_size: async () => screenSize(),
-    screen_input_method: async () => inputMethod(), // plan 56：输入法检测（毫秒级零 OCR）
+    screen_input_method: async () => inputMethod(ctx), // plan 56 布局 + plan 57 win OCR label 中英模式（TSF 输入法 Imm32 不可用兜底）
     // plan 59：YOLO 图标检测（视觉通道——OCR 文本互补；本地 onnx 推理）
     screen_icons: async (args) => detectIcons(ctx, args),
     screen_window_move: async (args) => windowMove(args),

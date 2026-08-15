@@ -2,7 +2,7 @@
 // src/openhands-tools/brain-link.ts — brain-link MCP server（cu_* 工具面）
 // 形态（参考源 = MYPI_REF openhand_service/tools/ 工具面模块）：消费层
 //   （openhands-client）包装成 MCP server 暴露给大脑——大脑经 cu_* 工具控制小脑。
-//   分层：cerebellum（小脑控制，11 工具）。
+//   分层：cerebellum（小脑控制，3 工具——plan 66：cu_act/cu_observe/cu_status）。
 // 移植适配：
 //   - 删残留 ApprovalPolicy import（未使用，无死代码）
 //   - 硬编码路径全 env 注入（ENV.stateDir，弃参考源 mcp_service 布局）
@@ -17,6 +17,14 @@
 //   - plan 53 Step 16（共享注入底层）：injectBrain 构造内容后改调共享模块 injectBrainMessage(run=true)——
 //     busy 保护（pit90）迁入 src/openhands-tools/brain-inject.ts（与 e2e_steer run=false 入队共用，
 //     agent loop 注入统一入口）；HOOK_INJECT_BUSY/isBrainBusy 内联段删除
+//   - plan 66（大脑工具面极简重构，兼容 dsh 极简模式）：工具面 7 → 3（cu_act/cu_observe/cu_status）
+//     ——旧 cu_get_events/cu_trace 并入 cu_status 的 trace command、cu_input_method 并入 cu_observe
+//     的 input_method command、cu_schema 移除（描述自包含）；输入 {command, ...扁平参数}（对齐 SWE-bench
+//     扁平 JSON）、输出纯文本 body + 行尾 `[error: ...]`（数据非 isError）；command 分发器（简短动作名 →
+//     ACT_COMMAND_MAP/OBSERVE_COMMAND_MAP → screen-tools 引擎 tool + args 重组，引擎零改动）；
+//     cu_status.status 承担任务状态（phase=环境准备|执行|复盘 + ready + last_action + stalled，**无 step**——
+//     小脑无状态，动作计数多余已去）——phase 由确定性工程惰性验证维护（三分屏 win API 检查，非大脑自报）；
+//     ctx.hook.step 移除（hook 注入消息去"第 N 步"，stalled 检测保持 noProgress 注入摘要指纹）。
 // 协议：手写 stdio JSON-RPC 2.0（零 SDK 依赖）；stdout 只走协议，日志走 stderr。
 // 多会话：每 target 独立 OpenHandsClient 实例（独立 StateStore/EventBus），状态由壳统一管理。
 // =============================================================================
@@ -32,23 +40,24 @@ import type { EngineEvent, SignalEvent } from "../openhands-client/index.ts";
 import { withTimeout } from "./timeout.ts";
 import { injectBrainMessage } from "./brain-inject.ts";
 import {
+  ACT_COMMAND_MAP,
   ENV,
+  OBSERVE_COMMAND_MAP,
   type BrainInjectionMessage,
   type BrainLinkServerOptions,
+  type CuStatusResult,
   type CuTraceResult,
   type HookCompleteSignal,
   type ProcessedEvent,
   type ScreenToolCallResult,
   type ScreenToolsCaller,
+  type TaskPhase,
   type ToolDef,
 } from "./types.ts";
-import { EXPOSED_TOOL_NAMES, OBSERVE_TOOL_NAMES, getScreenToolSchema, cacheScreenToolSchemas, type ScreenToolSchema } from "../screen-tools/types.ts";
+import { getScreenToolSchema } from "../screen-tools/types.ts";
 
 /** 单工具调用超时（长轮询除外） */
 const TOOL_TIMEOUT_MS = 30_000;
-/** 长轮询事件超时（默认 10s，看门狗兜底 30s） */
-const EVENT_TIMEOUT_MS = 10_000;
-const EVENT_WATCHDOG_MS = 30_000;
 
 // ---- plan 53 Step 15：screen-tools 确定性执行层（cu_act 直调端点 + 超时）----
 /** screen-tools http MCP 端点（service 托管 8123——确定性执行层；env 覆盖供测试/部署） */
@@ -65,21 +74,17 @@ const TOOL_OUTPUT_SUMMARY_CHARS = 800;
 const TOOL_OUTPUT_TOP_N = 5;
 /** hook 注入最小间隔（防风暴：同一瞬间多个完成事件只触发一次——一次注入 = 一个动作，动作间大脑决策；
  *  节流语义 = 降频 + 合并：窗口内后续完成信号并入最近一次注入（pending），不单独注入；窗口内最后一个且无后续信号的
- *  完成事件不补注（已知限制——大脑可 cu_trace 全量回溯自查） */
+ *  完成事件不补注（已知限制——大脑可 cu_status trace 全量回溯自查） */
 const HOOK_INJECT_MIN_INTERVAL_MS = 1_000;
 /** hook 无进展熔断阈值（连续 N 次完成信号的注入摘要无变化 → 停注入 + 记日志——防"小脑反复做同一动作"风暴；
  *  大脑 cu_act 下发新动作（resetHookStall）后恢复） */
 const HOOK_STALL_LIMIT = 3;
-/** cu_trace 单次回溯最大页数（每页 limit 条；防全量翻页无限循环——超出停在与大脑可续调的位置） */
+/** cu_status trace 单次回溯最大页数（每页 limit 条；防全量翻页无限循环——超出停在与大脑可续调的位置） */
 const TRACE_MAX_PAGES = 20;
 
-/**
- * screen_* 白名单判定（前缀匹配——14 暴露工具 + screen_window_move 内部原语；新增 screen_* 自动涵盖）。
- * 兼容两种形态（plan 53 端到端复测第二轮根因）：壳事件流里小脑 MCP 工具名 = kimi ACP 完整格式
- * `mcp__screen_tools__screen_windows_list`（transport 从 ACPToolCallEvent.title 原样解析），
- * 旧判定 `startsWith("screen_")` 直接 miss → hook 检测不到完成信号 → 不注入大脑。取最后一段
- * `split("__").pop()`：对裸名 `screen_windows_list`（无 `__`）返回自身，`startsWith("screen_")` 仍 true。
- */
+/** 单动作纯文本摘要上限（决策 1 输出纯文本化——成功 body 直出；超长截断防大脑 token 爆炸） */
+const PLAIN_TEXT_SUMMARY_CHARS = 800;
+
 // ---------------------------------------------------------------------------
 // plan 53 Step 15：screen-tools http JSON-RPC client（cu_act 确定性执行层——零新依赖 node:http）
 // 协议：MCP streamable-http（8123 无状态模式——每请求独立 transport/McpServer，sessionIdGenerator:
@@ -178,226 +183,82 @@ async function callScreenToolHttp(tool: string, args: Record<string, unknown>): 
   }
 }
 
-/** tools/list 返回项防御性过滤（白名单 + 形状校验——screen-tools 8123 已过滤，防御性再过滤防配置漂移） */
-function isScreenToolSchema(t: unknown): t is ScreenToolSchema {
-  if (typeof t !== "object" || t === null) return false;
-  const o = t as Record<string, unknown>;
-  return typeof o.name === "string" && EXPOSED_TOOL_NAMES.includes(o.name) && typeof o.description === "string";
-}
-
-/**
- * 拉取 screen-tools 工具面 schema（tools/list——cu_act 工具描述注入，plan 55）。
- * 复用 callScreenToolHttp 的 http JSON-RPC client（httpPostJson + parseJsonRpc）：initialize → tools/list，
- * 返回白名单 15 工具完整 schema（含 description——引擎 SCREEN_TOOLS 是单一事实源，运行时拉取不静态镜像）；
- * 失败 → null + stderr 日志（`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS]` 前缀沿用）——降级纯枚举名，不阻断 cu_act。
- */
-async function fetchScreenToolSchemasHttp(): Promise<ScreenToolSchema[] | null> {
-  try {
-    // 完整握手（无状态模式每请求独立——对齐 callScreenToolHttp 的 initialize → tools/call 序列）
-    const init = await httpPostJson(
-      SCREEN_TOOLS_BASE,
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "mypi-brain-link", version: "0.1.0" } },
-      },
-      SCREEN_TOOL_CALL_TIMEOUT_MS,
-    );
-    if (init.status !== 200 && init.status !== 202) {
-      process.stderr.write(`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS] screen-tools initialize 状态码 ${init.status}: ${init.text.slice(0, 200)}\n`);
-      return null;
-    }
-    const resp = await httpPostJson(SCREEN_TOOLS_BASE, { jsonrpc: "2.0", id: 2, method: "tools/list" }, SCREEN_TOOL_CALL_TIMEOUT_MS);
-    if (resp.status !== 200 && resp.status !== 202) {
-      process.stderr.write(`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS] screen-tools tools/list 状态码 ${resp.status}: ${resp.text.slice(0, 200)}\n`);
-      return null;
-    }
-    const parsed = parseJsonRpc(resp.text);
-    if (parsed === null) return null; // 空响应
-    if (parsed.error !== undefined) {
-      process.stderr.write(`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS] tools/list JSON-RPC 错误（code=${parsed.error.code ?? "-"}）: ${parsed.error.message ?? ""}\n`);
-      return null;
-    }
-    const tools = (parsed.result as { tools?: unknown } | undefined)?.tools;
-    if (!Array.isArray(tools)) {
-      process.stderr.write("[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS] screen-tools tools/list 响应缺 tools 数组\n");
-      return null;
-    }
-    const schemas = tools.filter(isScreenToolSchema);
-    if (schemas.length === 0) {
-      process.stderr.write("[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS] screen-tools tools/list 无白名单工具 schema（过滤后空）\n");
-      return null;
-    }
-    return schemas;
-  } catch (e) {
-    process.stderr.write(`[ERR_OPENHANDS_TOOLS_SCREEN_TOOLS] screen-tools tools/list 拉取失败: ${(e as Error)?.message ?? String(e)}\n`);
-    return null;
-  }
-}
-
-/** 拉取 screen-tools 工具 schema（test 注入优先：caller.listTools（mock）→ 默认 http JSON-RPC 拉取；无实现 → null 降级） */
-async function fetchScreenToolSchemas(caller: ScreenToolsCaller): Promise<ScreenToolSchema[] | null> {
-  if (caller.listTools !== undefined) return caller.listTools();
-  return fetchScreenToolSchemasHttp();
-}
-
-/**
- * 拼装 cu_act 的 tool 参数描述（**索引层，渐进式设计（plan 55 v2）**）：
- * 只列 15 个工具名 + 首句一句话语义（≈500 字符，不塞全量 4.4KB description）——
- * 详细 schema（参数名/坐标基准/必填/坑提示）经 `cu_schema {tool}` 按需查询（类似 CLI `subcommand --help`）。
- * schemas null/空（screen-tools 不可达/拉取失败）→ 降级纯枚举名表述（功能不阻断——描述是增强非必需）。
- */
-function buildCuActToolDescription(schemas: ScreenToolSchema[] | null): string {
-  if (schemas === null || schemas.length === 0) {
-    return `小脑执行的 screen_* 工具（白名单——直接调 screen-tools 执行；screen-tools 工具面不可达，描述缺失）：${EXPOSED_TOOL_NAMES.join("/")}`;
-  }
-  return [
-    "小脑执行的 screen_* 工具（白名单——直接调 screen-tools 执行）。",
-    "工具索引（渐进式：详细参数/坐标/坑提示用 cu_schema {tool} 按需查询——类似 CLI subcommand --help）：",
-    ...schemas.map((s) => `- ${s.name}：${firstSentence(s.description)}`),
-  ].join("\n");
-}
-
-/** 提取 description 首句（渐进式索引层用——一句话语义；无句号则整段截断 80 字符） */
-function firstSentence(description: string): string {
-  const trimmed = description.trim();
-  const dot = trimmed.search(/[。.!！]/);
-  if (dot > 0) return trimmed.slice(0, dot + 1);
-  return trimmed.length > 80 ? `${trimmed.slice(0, 80)}…` : trimmed;
-}
-
-/**
- * 拼装 cu_observe 的 tool 参数描述（plan 56——**只列 OBSERVE_TOOL_NAMES 观察白名单子集**，
- * 复用 plan 55 schema 缓存/拉取链：schemas 是全部白名单 schema，过滤出观察子集做索引层；
- * schemas null/空（screen-tools 不可达/拉取失败）→ 降级纯枚举名（功能不阻断）。
- */
-function buildCuObserveToolDescription(schemas: ScreenToolSchema[] | null): string {
-  if (schemas === null || schemas.length === 0) {
-    return `大脑只读观察的 screen_* 感知类工具（白名单——直接调 screen-tools，同步返回，不经 hook 注入）：${OBSERVE_TOOL_NAMES.join("/")}`;
-  }
-  const observeSchemas = schemas.filter((s) => OBSERVE_TOOL_NAMES.includes(s.name));
-  return [
-    "大脑只读观察的 screen_* 感知类工具（白名单——直接调 screen-tools，同步返回，不经 hook 注入）。",
-    "工具索引（渐进式：详细参数/坐标用 cu_schema {tool} 按需查询）：",
-    ...observeSchemas.map((s) => `- ${s.name}：${firstSentence(s.description)}`),
-  ].join("\n");
-}
-
-/** 拼装单工具完整 schema 详情（cu_schema {tool} 返回——参数名/必填/坑提示全量；渐进式详情层） */
-function buildToolSchemaDetail(schema: ScreenToolSchema): string {
-  const props = schema.inputSchema?.properties ?? {};
-  const required = schema.inputSchema?.required ?? [];
-  const paramLines = Object.entries(props).map(([k, v]) => {
-    const req = required.includes(k) ? "（必填）" : "";
-    const desc = typeof v?.description === "string" && v.description.length > 0 ? `：${v.description}` : "";
-    return `  - ${k}${req}${desc}`;
-  });
-  return [
-    `工具 ${schema.name}：${schema.description}`,
-    paramLines.length > 0 ? `参数：\n${paramLines.join("\n")}` : "参数：无",
-  ].join("\n");
-}
-
 /** 默认 screen-tools 调用器（http 无状态——单例安全共享；测试注入 mock 覆写） */
 const defaultScreenToolsCaller: ScreenToolsCaller = {
   call: callScreenToolHttp,
-  listTools: fetchScreenToolSchemasHttp,
 };
 
 // ---------------------------------------------------------------------------
 // 工具面定义（MCP tools/list 返回；业务层工具面，消费层原语同构）
+// plan 66：工具面 7 → 3（cu_act/cu_observe/cu_status）——旧 cu_get_events/cu_trace 并入
+//   cu_status 的 trace command、cu_input_method 并入 cu_observe 的 input_method command、
+//   cu_schema 移除（描述自包含——bash 原语风格，环境事实 + 用法指引，定稿后逐字固定）。
 // ---------------------------------------------------------------------------
 
-const STATIC_TOOLS: ToolDef[] = [
-  // ---- cerebellum（大脑 → 小脑控制）----
-  // Step 15：删 7 个生命周期工具（cu_pause/cu_interrupt/cu_resume/cu_abort/cu_confirm/cu_finish/
-  //   cu_cleanup——小脑改确定性执行后无 LLM run，8 态控制失去对象，用户三拍板删除）
-  // plan 55：cu_act 不在此静态数组——其 tool 参数 description 需动态拼装引擎 schema（见 CU_ACT_BASE + buildCuActTool）
-  {
-    name: "cu_status",
-    description:
-      "当前步骤状态（Step 15 语义：小脑无 LLM run——返回上次 cu_act 执行结果 + 累计步数，不再依赖小脑会话状态机）。无参数。返回 {ok, last_action, step, stalled}。",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "cu_get_events",
-    description:
-      "小脑事件长轮询（增量，事件加工后返回）：after=上次游标，阻塞 ≤10s（看门狗 30s 兜底），有事件即返/超时兜底返回空。返回 {events, next_seq}（thought 碎片归并成思考块 + 工具输出摘要化——非逐字碎片/原始全量）。",
-    inputSchema: {
-      type: "object",
-      properties: { after: { type: "number" } },
-    },
-  },
-  // plan 55：cu_act 移出静态数组——tool 参数 description 动态拼装引擎 schema（首次 tools/list 拉取 + 缓存，
-  // 失败降级纯枚举名）。静态部分（工具描述/args 参数）见下方 CU_ACT_BASE。
-  {
-    name: "cu_trace",
-    description:
-      "小脑全量事件历史回溯（plan 53）：封装壳事件搜索（/api/conversations/{id}/events/search，与 e2e_events 同源）→ **循环翻页（next_page_id 透传）合并全部页，历史事件可达** → 事件加工（工具输出摘要化）→ ProcessedEvent[]。参数：after（游标，上次 next_after 跳过已消费；**语义 = 壳事件合并列表位置，与 cu_get_events 的本地 seq 不互通**）、limit（每页大小，默认 100）、type（过滤：tool_call/agent_message/state_update/all，默认 all）。返回 {events, next_after}。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        after: { type: "number", description: "游标（上次 next_after，跳过已消费事件——壳事件合并列表位置）" },
-        limit: { type: "number" },
-        type: { type: "string", enum: ["tool_call", "agent_message", "state_update", "all"] },
-      },
-    },
-  },
-];
-
-/**
- * cu_act 静态部分（工具描述 + args 参数——plan 55：tool 参数 description 动态拼装引擎 schema，
- * 见 BrainLinkServer.buildCuActTool；设计意图 = 大脑 tools/list 直接看到每个 screen_* 工具的
- * 参数语义/坐标基准/坑提示，从源头消除"猜参数"）。
- */
-const CU_ACT_BASE = {
-  name: "cu_act",
-  description:
-    "小脑单动作执行（plan 53 Step 15，**确定性执行**）：**brain-link 直接调 screen-tools（8123）**执行该原子 screen_* 工具——不经小脑 LLM 文本注入，工具必然执行（程序调用，无\"未执行即停\"）；执行结果（成功/失败/超时）**直接注入大脑决策请求**（hook 信号源 = 直接调用结果，不再依赖小脑会话 WS 事件流检测完成信号）。**结构化 {tool, args}（用户拍板，Step 9）**：tool ∈ screen_* 白名单（如 screen_perceive），args 为工具参数 JSON（如 {target_hwnd: 1182174}，按 screen-tools schema 校验必填字段）。参数：tool（必填，白名单 + 完整工具语义见 inputSchema description）、args（可选——部分工具无参）。返回 {ok, tool, result|error, step}。",
-  argsSchema: {
-    type: "object",
-    additionalProperties: true,
-    description: "工具参数 JSON（按 screen-tools schema 校验必填字段；部分工具无参可省）",
-  },
-} as const;
-
-/** cu_schema 工具定义（渐进式详情层——plan 55 v2：大脑按需查单工具完整 schema，不塞 cu_act 全量） */
-const CU_SCHEMA_TOOL = {
-  name: "cu_schema",
-  description:
-    "查询 screen_* 工具完整 schema（渐进式详情层——类似 CLI `subcommand --help`）：返回指定工具的**完整描述**（参数名/必填/坐标基准/坑提示）。cu_act 的 tool 索引只给一句话语义，**决定用哪个工具后先 cu_schema {tool} 查详情再下发 cu_act**——避免猜参数（plan 55 v2 渐进式，替代全量内联）。参数：tool（必填，∈ screen_* 白名单）。返回 {tool, schema, ok}。",
+/** cu_status 工具定义（status = 任务状态 phase 惰性验证；trace = 小脑历史回溯——含旧 cu_get_events/cu_trace 语义） */
+const CU_STATUS_TOOL: ToolDef = {
+  name: "cu_status",
+  description: `查询任务状态。命令 = status | trace。
+- status —— 返回 {phase: 环境准备|执行|复盘, ready, last_action, stalled}；phase=环境准备 时先搭三分屏，就位后自动转执行
+- trace {after?, limit?, type?} —— 回溯小脑历史事件（游标增量 + 类型过滤 tool_call/agent_message/state_update）`,
   inputSchema: {
     type: "object",
     properties: {
-      tool: { type: "string", description: "要查询详情的 screen_* 工具（如 screen_click）——白名单 15 个之一" },
+      command: { type: "string", enum: ["status", "trace"] },
+      after: { type: "number", description: "trace 游标（上次 next_after，跳过已消费——壳事件合并列表位置）" },
+      limit: { type: "number", description: "trace 每页大小（默认 100）" },
+      type: { type: "string", enum: ["tool_call", "agent_message", "state_update", "all"], description: "trace 类型过滤（默认 all）" },
     },
-    required: ["tool"],
+    required: ["command"],
   },
-} as const;
+};
 
-/**
- * cu_observe 静态部分（plan 56——大脑只读观察通道（眼睛））：工具描述 + args 参数；
- * tool 参数 description 动态拼装观察白名单 schema（buildCuObserveTool——只列 OBSERVE_TOOL_NAMES 子集）。
- */
-const CU_OBSERVE_BASE = {
-  name: "cu_observe",
-  description:
-    "只读观察通道（plan 56，大脑眼睛）：**直接调 screen-tools 感知类工具，同步返回**（不经 cu_act→hook 注入异步链路）——决策前看屏幕/窗口/输入法状态，边看边做。**只读白名单**（tool ∈ OBSERVE_TOOL_NAMES——perceive/region/title/list/size/input_method 感知类全集，与 cu_act 同源引擎）；**操作类（click/type/hotkey/act/scroll/layout）经此通道不可达**——大脑只决策不下手，操作一律 cu_act 小脑执行。参数：tool（必填，∈ 观察白名单，完整语义见 inputSchema description）、args（可选——部分工具无参）。返回 {ok, tool, result|error}。布局/几何判断用 screen_windows_list（确定性 win API），勿用视觉通道（YOLO/OCR）猜布局。",
-  argsSchema: {
+/** cu_act 工具定义（plan 66——输入 {command, ...扁平参数}；命令参数语义在描述内自包含，不逐命令写 schema） */
+const CU_ACT_TOOL: ToolDef = {
+  name: "cu_act",
+  description: `执行屏幕动作。命令 = 简短动作名，参数扁平平铺（无嵌套）。
+命令：
+- click {x, y} —— 左键点击；x/y 是绝对像素（非归一化），取 screen_perceive targets 中心（x+w/2, y+h/2）（double: true = 双击）
+- type {hwnd, text} —— 向窗口输入文本（enter: true = 输入后回车）；输入前查 input_method——zh 态下先 shift 切英文再输入（中文输入法拦截逐字符 SendInput → 吞字符/不上屏，pit84 实测）；输入后感知确认上屏
+- hotkey {hwnd, keys} —— 发送组合快捷键（如 "ctrl,p"，逗号分隔小写）；keys 必须含主键（纯修饰键组合如 "ctrl,shift" 不支持）
+- act {hwnd} —— 激活窗口至前台
+- back {hwnd} —— 窗口后退
+- scroll {x, y, hwnd} —— 滚动（direction: "up"|"down"）；x/y 是绝对像素（同 click）
+- layout {left_hwnd, mid_hwnd, right_hwnd, norm_left, norm_mid} —— 窗口平铺：三列 = 传 mid_hwnd（左|中|右，norm_left/norm_mid 为 0-1 归一化宽度占比，右列 = 剩余）；不传 mid_hwnd = 二列近似（左|右）
+- clear {target_hwnd, target_keyword} —— 移开遮挡窗口
+操作前先观察确认目标窗口（cu_observe）。坐标用绝对像素（如 click x=100 y=200）。状态跨调用持久。避免产生大量输出。`,
+  inputSchema: {
     type: "object",
+    properties: {
+      command: { type: "string", enum: Object.keys(ACT_COMMAND_MAP) },
+    },
+    required: ["command"],
     additionalProperties: true,
-    description: "工具参数 JSON（透传 screen-tools；部分工具无参可省）",
   },
-} as const;
+};
 
-/** cu_input_method 工具定义（plan 56——输入法检测，毫秒级零 OCR，无参数） */
-const CU_INPUT_METHOD_TOOL = {
-  name: "cu_input_method",
-  description:
-    "输入法检测（plan 56，毫秒级零 OCR——Win32 GetKeyboardLayout 确定性）：返回当前**前台窗口**输入法状态 {ok, input_method: en|zh|null, hwnd, window_title}——**输入前先查状态**（确认已切英文再 type），根治盲切输入法（input_method=null = 无前台窗口/无法判定）。无参数。",
-  inputSchema: { type: "object", properties: {} },
-} as const;
+/** cu_observe 工具定义（plan 66——只读观察通道；input_method 命令并入，旧 cu_input_method 工具移除） */
+const CU_OBSERVE_TOOL: ToolDef = {
+  name: "cu_observe",
+  description: `只读观察（不产生动作）。命令 = 简短感知名，参数扁平平铺。
+命令：
+- list —— 枚举窗口（布局/几何判定首选：win API 精确，谁在哪/多大/重叠）
+- title {hwnd} —— 窗口标题
+- size —— 屏幕尺寸（归一化→绝对像素换算基准）
+- perceive {target_hwnd?} —— 全屏 OCR 文本感知；特殊字符/短行可能读不出（OCR 盲区，返回空）——需交叉验证
+- region {x, y, width, height} —— 区域 OCR；x/y/width/height 是屏幕绝对坐标；返回 targets 是 region 相对坐标（屏幕绝对 = region 起点 + target）
+- icons {x?, y?, width?, height?} —— YOLO 图标/图形定位
+- input_method —— 输入法状态（en/zh；输入文本前必查）
+操作类命令（click/type/hotkey/act/scroll/layout）不在此工具——经 cu_act 执行。布局/几何判断用 list（确定性 win API），勿用视觉通道猜布局。`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      command: { type: "string", enum: Object.keys(OBSERVE_COMMAND_MAP) },
+    },
+    required: ["command"],
+    additionalProperties: true,
+  },
+};
 
 // ---------------------------------------------------------------------------
 // 每 target 的 client 实例
@@ -413,15 +274,13 @@ interface TargetCtx {
   screenTools: ScreenToolsCaller;
   /** 上次 cu_act 执行结果（cu_status 语义——当前步骤状态；null = 尚未执行过） */
   lastAction: { tool: string; ok: boolean; error?: string; at: string } | null;
-  /** 事件缓冲（环形 200）+ 长轮询 waiters */
+  /** 事件缓冲（环形 200）——thought 归并 + 注入摘要上下文（plan 66：cu_get_events 长轮询已并入 trace，缓冲保留供注入 thought 块） */
   events: Array<{ seq: number; ev: EngineEvent | SignalEvent | null; processed: ProcessedEvent }>;
   seq: number;
-  waiters: Set<() => void>;
   /** 事件加工：thought 碎片归并 pending（未 flush 的流式思考碎片——flush 后以 thought_block 进缓冲） */
   thoughtPending: { text: string; at: string } | null;
-  /** hook 状态（完成信号触发计数 + 上次注入时间 + 节流 pending + 无进展熔断——step 计数 + 防风暴） */
+  /** hook 状态（完成信号触发计数 + 上次注入时间 + 节流 pending + 无进展熔断——防风暴） */
   hook: {
-    step: number;
     lastInjectedAt: number;
     /** 节流窗口内到达的完成信号（并入最近一次注入——连续动作不丢关键完成事件） */
     pending: Array<{ signal: HookCompleteSignal; rawOutput: string | undefined }>;
@@ -495,13 +354,12 @@ function toProcessedEvent(ev: EngineEvent | SignalEvent, seq: number, at: string
   }
 }
 
-/** 事件缓冲（target 独立）——subscribe 时挂 client.onEngine/onSignal */
+/** 事件缓冲（target 独立）——subscribe 时挂 client.onEngine/onSignal（plan 66：缓冲供 thought 归并 +
+ *  注入摘要上下文；cu_get_events 长轮询已删，waiters 机制随之移除） */
 function attachEventSink(ctx: TargetCtx): void {
   const pushProcessed = (processed: ProcessedEvent, ev: EngineEvent | SignalEvent | null) => {
     ctx.events.push({ seq: ++ctx.seq, ev, processed });
     if (ctx.events.length > 200) ctx.events.shift();
-    for (const w of [...ctx.waiters]) w();
-    ctx.waiters.clear();
   };
   /** flush pending thought 碎片 → thought_block（碎片本身不进缓冲——防大脑看到逐字碎片） */
   const flushThought = () => {
@@ -527,28 +385,57 @@ function attachEventSink(ctx: TargetCtx): void {
     pushProcessed(toProcessedEvent(ev, ctx.seq + 1, now), ev);
     // Step 15：hook 信号源 = cu_act 直接调用结果（成功/失败/超时 → 注入大脑），不再依赖
     // 小脑会话 WS 事件流检测完成信号——小脑改确定性执行后无 LLM run，事件流无新 tool_call
-    // completed（事件流仅服务 cu_get_events/cu_trace 历史回溯）
+    // completed（事件流仅服务注入 thought 块上下文 / cu_status trace 历史回溯）
   };
   ctx.client.onEngine((ev) => record(ev));
   ctx.client.onSignal((ev) => record(ev));
 }
 
 // ---------------------------------------------------------------------------
-// hook 检测 + 注入大脑（plan 53 Step 2——确定性：screen_* tool_call completed 触发）
+// brain-session.json 状态文件（phase 惰性验证载体——e2e-mcp spawn 写初始态，brain-link 读 + 推进）
+// plan 66：{sessionId, at, phase: 环境准备|执行|复盘, ready}——phase 由确定性工程维护，非大脑自报
 // ---------------------------------------------------------------------------
 
-/** 大脑会话 id 读取（跨服务共享状态文件——e2e-mcp spawn 写 `${stateDir}/brain-session.json`{sessionId, at}；
- *  brain-link target 只有 cerebellum、无大脑引用，经共享文件解耦；读失败/缺 sessionId → 不注入） */
-async function readBrainSession(filePath: string): Promise<{ sessionId: string; at: string } | null> {
+/** brain-session.json 内容（phase/ready 扩展——决策 3/6） */
+interface BrainSessionState {
+  sessionId: string;
+  at: string;
+  phase: TaskPhase;
+  ready: boolean;
+}
+
+/** 大脑会话状态读取（跨服务共享状态文件——e2e-mcp spawn 写 `${stateDir}/brain-session.json`；
+ *  brain-link target 只有 cerebellum、无大脑引用，经共享文件解耦；读失败/缺 sessionId → null） */
+async function readBrainSessionFile(filePath: string): Promise<BrainSessionState | null> {
   try {
     const { readFileSync } = await import("node:fs");
-    const parsed = JSON.parse(readFileSync(filePath, "utf-8")) as { sessionId?: unknown; at?: unknown };
+    const parsed = JSON.parse(readFileSync(filePath, "utf-8")) as Record<string, unknown>;
     if (typeof parsed.sessionId !== "string" || parsed.sessionId.length === 0) return null;
-    return { sessionId: parsed.sessionId, at: typeof parsed.at === "string" ? parsed.at : "" };
+    return {
+      sessionId: parsed.sessionId,
+      at: typeof parsed.at === "string" ? parsed.at : "",
+      // phase 容错：仅认执行/复盘（确定性工程写入）；其余（含缺省）→ 环境准备
+      phase: parsed.phase === "执行" || parsed.phase === "复盘" ? parsed.phase : "环境准备",
+      ready: parsed.ready === true,
+    };
   } catch {
     return null;
   }
 }
+
+/** 大脑会话状态写回（phase 推进——环境准备 → 执行；失败静默，下次 cu_status 重试） */
+async function writeBrainSessionFile(filePath: string, state: BrainSessionState): Promise<void> {
+  try {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const { dirname } = await import("node:path");
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, JSON.stringify(state), "utf-8");
+  } catch { /* 写失败不阻断（phase 推进失败 → 下次 cu_status 重试验证） */ }
+}
+
+// ---------------------------------------------------------------------------
+// hook 检测 + 注入大脑（plan 53 Step 2——确定性：cu_act 直接调用结果触发）
+// ---------------------------------------------------------------------------
 
 /**
  * hook 触发注入（Step 15：信号源 = cu_act 直接调用结果——fire-and-forget，同步段完成全部状态机
@@ -559,11 +446,11 @@ async function readBrainSession(filePath: string): Promise<{ sessionId: string; 
  * 返回是否触发本次注入（false = 熔断停注入 / 节流并入 pending——信号已消费不丢，并入最近注入）。
  */
 function maybeInjectBrain(ctx: TargetCtx, signal: HookCompleteSignal): boolean {
-  // ① 熔断：无进展停注入（大脑可 cu_trace/cu_act 干预）
+  // ① 熔断：无进展停注入（大脑可 cu_status trace / cu_act 干预）
   if (ctx.hook.stalled) return false;
   const nowMs = Date.now();
   // ② 节流窗口内 → 挂 pending（并入最近一次注入；防风暴 + 不丢连续动作完成事件）
-  if (ctx.hook.step > 0 && nowMs - ctx.hook.lastInjectedAt < HOOK_INJECT_MIN_INTERVAL_MS) {
+  if (ctx.hook.lastInjectedAt > 0 && nowMs - ctx.hook.lastInjectedAt < HOOK_INJECT_MIN_INTERVAL_MS) {
     ctx.hook.pending.push({ signal, rawOutput: signal.rawOutput });
     return false;
   }
@@ -574,20 +461,19 @@ function maybeInjectBrain(ctx: TargetCtx, signal: HookCompleteSignal): boolean {
 }
 
 /** 注入大脑决策请求（agent-server 会话注入，run=true 自动唤醒大脑 LLM 决策）；
- *  outputSummary = thought 归并块（最近思考，design 契约）+ tool_call 摘要（含节流合并 pending） */
+ *  outputSummary = thought 归并块（最近思考，design 契约）+ tool_call 摘要（含节流合并 pending）。
+ *  plan 66 去 step：注入消息不再带"第 N 步"（小脑无状态，动作计数多余）；stalled 检测基于摘要 noProgress 不变。 */
 async function injectBrain(
   ctx: TargetCtx,
   signal: HookCompleteSignal,
   nowMs: number,
 ): Promise<void> {
   try {
-    const brainSession = await readBrainSession(ctx.brainSessionFile);
+    const brainSession = await readBrainSessionFile(ctx.brainSessionFile);
     if (brainSession === null) return; // 无大脑会话（未 spawn 或已清）→ 不注入
     // 节流合并：pending（窗口内到达的完成信号）并入本次注入（不丢关键完成事件）
     const pending = [...ctx.hook.pending];
     ctx.hook.pending = [];
-    const step = ctx.hook.step + 1;
-    ctx.hook.step = step;
     // thought 归并块（design 契约：outputSummary = thought 归并 + tool_call 摘要）——取缓冲中最近思考块
     let thoughtText: string | null = null;
     for (let i = ctx.events.length - 1; i >= 0; i--) {
@@ -605,11 +491,11 @@ async function injectBrain(
       ...(pendingSummaries.length > 0 ? [`另完成 ${pendingSummaries.length} 个动作（节流合并）：${pendingSummaries.join("；")}`] : []),
     ];
     const msg: BrainInjectionMessage = {
-      step,
+      toolName: signal.toolName,
       outputSummary: summaryParts.join("\n"),
       request: "请决策下一步动作（要不要做某件事/做什么）",
     };
-    const content = `小脑第 ${msg.step} 步完成。输出摘要:\n${msg.outputSummary}\n${msg.request}`;
+    const content = `小脑动作完成（${msg.toolName}）。输出摘要:\n${msg.outputSummary}\n${msg.request}`;
     // 无进展熔断：注入摘要与上次相同（连续动作输出无变化）→ 停注入 + 记日志
     const fingerprint = msg.outputSummary;
     if (ctx.hook.lastSummary !== null && fingerprint === ctx.hook.lastSummary) {
@@ -617,9 +503,9 @@ async function injectBrain(
       if (ctx.hook.noProgress >= HOOK_STALL_LIMIT) {
         ctx.hook.stalled = true;
         process.stderr.write(
-          `[brain-link] hook 熔断：连续 ${HOOK_STALL_LIMIT} 步无进展（注入摘要无变化）——停注入防风暴；大脑可 cu_trace 回溯 / cu_act 下发新动作恢复\n`,
+          `[brain-link] hook 熔断：连续 ${HOOK_STALL_LIMIT} 步无进展（注入摘要无变化）——停注入防风暴；大脑可 cu_status trace 回溯 / cu_act 下发新动作恢复\n`,
         );
-        return; // 熔断不注入（大脑仍在会话，可 cu_trace/cu_status 主动查）
+        return; // 熔断不注入（大脑仍在会话，可 cu_status/cu_act 主动查）
       }
     } else {
       ctx.hook.noProgress = 0;
@@ -636,120 +522,164 @@ async function injectBrain(
   }
 }
 
-/** 熔断恢复（cu_act 新动作下发后调用——stalled 停注入后大脑下发新动作 = 新进展信号，恢复注入；
- *  step 单调递增不归零（Step 15 无 run/resume 目标语义——会话期累计执行步数，注入消息"第 N 步"连续）） */
+/** 熔断恢复（cu_act 新动作下发后调用——stalled 停注入后大脑下发新动作 = 新进展信号，恢复注入） */
 function resetHookStall(ctx: TargetCtx): void {
   ctx.hook.noProgress = 0;
   ctx.hook.lastSummary = null;
   ctx.hook.stalled = false;
 }
 
-/**
- * cu_act 单动作执行（plan 53 Step 15——小脑确定性执行，用户三拍板）：
- *   **直接调 screen-tools（8123）**执行该原子 screen_* 工具——不经小脑 LLM 文本注入，
- *   工具必然执行（程序调用，消除 LLM"未执行工具即停"的不可控）；执行结果（成功/失败/超时）
- *   **直接注入大脑决策请求**（hook 信号源 = 直接调用结果，不再依赖小脑会话 WS 事件流检测
- *   tool_call completed）；小脑会话暂留不注入（engine.state/session 机制保留但不再 run）。
- * 入参（用户拍板结构化 {tool, args}——Step 9）：tool 必填 + ∈ EXPOSED_TOOL_NAMES（非法 → 抛
- *   ERR_OPENHANDS_TOOLS_CU_ACT 注明合法枚举）；args 按 getScreenToolSchema 校验必填字段（schema 可得时）。
- * 返回 {ok, tool, result|error, step}——step = 累计执行步数（注入成功递增；失败同样注入错误摘要）。
- */
-async function dispatchSingleAction(ctx: TargetCtx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  // 入参校验：tool ∈ screen_* 白名单（单一事实源 EXPOSED_TOOL_NAMES）+ args 必填字段
-  // （schema = getScreenToolSchema——plan 55 起完整投影优先，未缓存回退必填字段镜像）
-  const schema = getScreenToolSchema(tool);
-  if (!EXPOSED_TOOL_NAMES.includes(tool) || schema === null) {
-    throw new Error(`[ERR_OPENHANDS_TOOLS_CU_ACT] cu_act: tool 非法（${tool}）——合法枚举: ${EXPOSED_TOOL_NAMES.join(", ")}`);
+// ---------------------------------------------------------------------------
+// plan 66：纯文本返回组装（决策 1——成功零开销 body 直出；失败行尾 `[error: 描述]` 数据非 isError）
+// ---------------------------------------------------------------------------
+
+/** 工具结果 → 纯文本摘要（成功 body——数组 top-N 行、对象 JSON 紧凑、超长截断） */
+function summarizePlain(r: unknown, max = PLAIN_TEXT_SUMMARY_CHARS): string {
+  if (r === undefined || r === null) return "";
+  if (Array.isArray(r)) {
+    const shown = r.slice(0, TOOL_OUTPUT_TOP_N);
+    const lines = shown.map((x) => JSON.stringify(x));
+    return r.length > shown.length
+      ? `${lines.join("\n")}\n…（共 ${r.length} 项，仅展示前 ${shown.length}）`
+      : lines.join("\n");
   }
-  const required = schema.inputSchema.required ?? [];
-  const missing = required.filter((f) => !(f in args));
-  if (missing.length > 0) {
-    throw new Error(`[ERR_OPENHANDS_TOOLS_CU_ACT] cu_act: ${tool} 缺必填参数: ${missing.join(", ")}（schema 必填: ${required.join(", ") || "无"}）`);
-  }
-  // Step 15：直接调 screen-tools（程序调用，工具必然执行）——失败/超时不抛错（hook 信号源三态）
-  const exec = await withTimeout(ctx.screenTools.call(tool, args), SCREEN_TOOL_CALL_TIMEOUT_MS, `screen-tools.${tool}`)
-    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
-  // 上次执行结果（cu_status 语义——当前步骤状态，不再依赖小脑会话状态机）
-  // 注意：stalled 恢复判断必须基于**本次执行前**的 lastAction（prevAction）——先更新再判断会
-  // 使 `prevAction.tool !== tool` 恒 false（本次动作覆盖旧值），熔断永远不恢复
-  const prevAction = ctx.lastAction;
-  ctx.lastAction = { tool, ok: exec.ok, ...(exec.error !== undefined ? { error: exec.error } : {}), at: new Date().toISOString() };
-  // hook 信号源 = 直接调用结果（Step 15）——构造完成信号 → 注入大脑决策请求（节流/熔断/大脑状态检查管线复用）
-  const signal: HookCompleteSignal = {
-    seq: ctx.seq,
-    toolName: tool,
-    status: exec.ok ? "completed" : "error",
-    at: new Date().toISOString(),
-    rawOutput: exec.ok ? JSON.stringify(exec.result) : exec.error,
-  };
-  // stalled 恢复（Step 15）：大脑下发与上次**不同**的动作 = 干预信号 → 恢复注入
-  // （同动作重复 = 风暴延续不恢复——防"同动作反复熔断-恢复"抖动；熔断触发后大脑可 cu_status
-  //  看 stalled 标志，下发新动作即恢复）
-  if (ctx.hook.stalled && prevAction !== null && prevAction.tool !== tool) {
-    resetHookStall(ctx);
-  }
-  maybeInjectBrain(ctx, signal);
-  return {
-    ok: exec.ok,
-    tool,
-    ...(exec.ok ? { result: exec.result } : { error: exec.error }),
-    step: ctx.hook.step,
-  };
+  if (typeof r === "string") return r.length > max ? `${r.slice(0, max)}…<clipped>` : r;
+  if (typeof r === "number" || typeof r === "boolean") return String(r);
+  let json: string;
+  try { json = JSON.stringify(r); } catch { return String(r); }
+  if (json === undefined) return String(r);
+  return json.length > max ? `${json.slice(0, max)}…<clipped>` : json;
 }
 
-/**
- * cu_observe 只读观察（plan 56——大脑眼睛）：tool ∈ OBSERVE_TOOL_NAMES（感知类白名单）→
- *   直接调 screen-tools（复用 callScreenToolHttp 链路），**同步返回感知结果**（不经 cu_act→hook
- *   注入异步链路——大脑这一轮内直接拿结果决策）；tool 不在白名单（操作类 click/type/hotkey/act/
- *   scroll/layout 或未知）→ 拒绝（ERR_OPENHANDS_TOOLS_OBSERVE——大脑只决策不下手）。
- *   **只读保证**：白名单全是感知类（读）；本通道不递增 hook step、不触发注入（观察不打断大脑）。
- */
-async function dispatchObserve(ctx: TargetCtx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if (!OBSERVE_TOOL_NAMES.includes(tool)) {
-    throw new Error(
-      `[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: tool 非法（${tool}）——cu_observe 是只读观察通道，仅感知类工具（${OBSERVE_TOOL_NAMES.join(", ")}）；操作类（click/type/hotkey/act/scroll/layout）经 cu_act 小脑执行`,
-    );
-  }
-  // 🟡-3 修复（plan 56 审查）：必填参数校验与 cu_act 同源（getScreenToolSchema）——
-  // 缺参不静默走引擎默认值（如 perceive_region 缺参返回 100×100@(0,0) 区域，大脑拿非预期感知）
-  const schema = getScreenToolSchema(tool);
-  const required = schema?.inputSchema.required ?? [];
-  const missing = required.filter((f) => !(f in args));
-  if (missing.length > 0) {
-    throw new Error(`[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: ${tool} 缺必填参数: ${missing.join(", ")}（schema 必填: ${required.join(", ") || "无"}）`);
-  }
-  // 同步请求-响应（观察不注入大脑、不递增 step——大脑决策通道，与 cu_act 行动通道并行）
-  const exec = await withTimeout(ctx.screenTools.call(tool, args), SCREEN_TOOL_CALL_TIMEOUT_MS, `screen-tools.${tool}`)
-    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
-  if (!exec.ok) {
-    return { ok: false, tool, error: exec.error };
-  }
-  return { ok: true, tool, result: exec.result };
-}
-
-/**
- * cu_input_method 输入法检测（plan 56——大脑自己看，毫秒级零 OCR）：调 screen-tools
- *   screen_input_method（复用 http 链路——brain-link 不 import src/screen-mcp/，经 8123 tools/call）。
- *   返回 {ok, input_method: en|zh|null, hwnd, window_title}——输入前查状态，根治盲切输入法。
- */
-async function dispatchInputMethod(ctx: TargetCtx): Promise<Record<string, unknown>> {
-  const exec = await withTimeout(ctx.screenTools.call("screen_input_method", {}), SCREEN_TOOL_CALL_TIMEOUT_MS, "screen-tools.screen_input_method")
-    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
-  if (!exec.ok) {
-    return { ok: false, error: exec.error };
-  }
-  // 归一化契约（screen-mcp 返回 {ok, input_method, hwnd, window_title}——容错缺字段）
-  const r = exec.result as Record<string, unknown> | undefined;
-  return {
-    ok: true,
-    input_method: (r?.input_method === "en" || r?.input_method === "zh" ? r.input_method : null),
-    ...(typeof r?.hwnd === "number" ? { hwnd: r.hwnd } : {}),
-    ...(typeof r?.window_title === "string" ? { window_title: r.window_title } : {}),
-  };
+/** 成功 body 组装：`{command} ok` + 结果摘要（无结果零开销不加） */
+function formatPlainResult(command: string, exec: ScreenToolCallResult): string {
+  if (!exec.ok) return `[error: ${exec.error ?? "screen-tools 调用失败"}]`;
+  const body = summarizePlain(exec.result);
+  return body.length === 0 ? `${command} ok` : `${command} ok ${body}`;
 }
 
 // ---------------------------------------------------------------------------
-// cu_trace 全量回溯（plan 53 Step 4——壳事件搜索封装 + 事件加工 + 游标/类型过滤）
+// cu_act / cu_observe 执行（command 分发器——plan 66 决策 5：简短 command + 扁平参数 → screen_* tool + args 重组，引擎零改动）
+// ---------------------------------------------------------------------------
+
+/**
+ * phase 门禁（plan 68——用户拍板：三分屏确定性验收是环境搭建 phase 的一环，完成才进下一 phase）：
+ *   phase=环境准备 时 cu_act 只允许搭屏 command（三分屏搭建最小集），非搭屏 command 拒绝；
+ *   phase=执行/复盘 或 无 brain-session.json → null（全放行，行为不变）。
+ *   返回 { allow, diagnosis }——diagnosis 复用三分屏验收诊断（pit90：缺哪屏），给大脑明确下一步。
+ */
+async function phaseGateForCuAct(ctx: TargetCtx): Promise<{ allow: readonly string[]; diagnosis: string } | null> {
+  const session = await readBrainSessionFile(ctx.brainSessionFile);
+  if (session === null || session.phase !== "环境准备") return null; // 执行/复盘/无状态 → 全放行
+  // 搭屏白名单：三分屏搭建最小集（act 激活 / click 点图标 / hotkey 贴屏+开观测页 / layout 排布 / type 输入观测页 URL）
+  //   ——list/perceive/region/title/size 观察类走 cu_observe（本函数只管 cu_act 动作面）
+  const allow = ["act", "click", "hotkey", "layout", "type"] as const;
+  // 诊断：复用三分屏验收（缺哪屏）——非搭屏动作被拒时告诉大脑差什么
+  const check = await checkThreeScreenReady(ctx);
+  return { allow, diagnosis: check.diagnosis ?? "三分屏未就位（可先 cu_status status 看诊断）" };
+}
+
+/**
+ * cu_act 单动作执行（plan 66 command 分发器 + 决策 1 纯文本返回）：
+ *   command ∈ ACT_COMMAND_MAP（简短动作名）→ 映射 screen_* 引擎工具 + 扁平参数重组 →
+ *   必填字段校验（getScreenToolSchema——单一事实源引擎 schema 投影/镜像）→ 直接调 screen-tools（8123）。
+ *   执行结果（成功/失败/超时）直接注入大脑决策请求（hook 信号源）；失败返回 `[error: ...]` 文本（数据非 isError）。
+ * 返回纯文本 body（成功 `click ok ...`；失败 `[error: ERR_OPENHANDS_TOOLS_CU_ACT ...]`）。
+ */
+async function dispatchSingleAction(ctx: TargetCtx, args: Record<string, unknown>): Promise<string> {
+  try {
+    const command = typeof args.command === "string" ? args.command : "";
+    const mapping = ACT_COMMAND_MAP[command];
+    if (mapping === undefined) {
+      throw new Error(
+        `[ERR_OPENHANDS_TOOLS_CU_ACT] cu_act: command 非法（${command === "" ? "空" : command}）——合法命令: ${Object.keys(ACT_COMMAND_MAP).join(", ")}`,
+      );
+    }
+    // phase 门禁（plan 68——用户拍板：三分屏确定性验收是环境搭建 phase 的一环，完成才进下一 phase）：
+    //   phase=环境准备 时 cu_act 只允许搭屏 command（三分屏搭建最小集），非搭屏 command 拒绝——
+    //   防大脑"三分屏未就位就打开文件/乱点/重搭布局"（e2e 第 3 轮实测：验收门禁形同虚设，cu_act 不查 phase）。
+    //   phase=执行/复盘 或 无状态文件 → 全放行（行为不变）。
+    const phaseGate = await phaseGateForCuAct(ctx);
+    if (phaseGate !== null && !phaseGate.allow.includes(command)) {
+      return `[error: ERR_OPENHANDS_TOOLS_PHASE_GATE cu_act: 环境准备阶段只允许搭屏动作（command 白名单: ${phaseGate.allow.join("/")}），${command} 被拒——三分屏就位（cu_status ready=true）后 phase 自动转执行，才允许打开文件/阅读。诊断: ${phaseGate.diagnosis}]`;
+    }
+    const tool = mapping.tool;
+    // 扁平参数重组：剥 command 键（非引擎参数），其余透传；remap 存在按需重组（当前命令全为同形参数）
+    const { command: _command, ...rest } = args;
+    const toolArgs = mapping.remap !== undefined ? mapping.remap(rest) : rest;
+    // 必填字段校验（schema = getScreenToolSchema——描述与校验同源；缺参不静默走引擎默认值）
+    const schema = getScreenToolSchema(tool);
+    const required = schema?.inputSchema.required ?? [];
+    const missing = required.filter((f) => !(f in toolArgs));
+    if (missing.length > 0) {
+      throw new Error(`[ERR_OPENHANDS_TOOLS_CU_ACT] cu_act: ${command}（→${tool}）缺必填参数: ${missing.join(", ")}（schema 必填: ${required.join(", ") || "无"}）`);
+    }
+    // Step 15：直接调 screen-tools（程序调用，工具必然执行）——失败/超时不抛错（hook 信号源三态）
+    const exec = await withTimeout(ctx.screenTools.call(tool, toolArgs), SCREEN_TOOL_CALL_TIMEOUT_MS, `screen-tools.${tool}`)
+      .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
+    // 上次执行结果（cu_status 语义——当前步骤状态）
+    // 注意：stalled 恢复判断必须基于**本次执行前**的 lastAction（prevAction）——先更新再判断会
+    // 使 `prevAction.tool !== tool` 恒 false（本次动作覆盖旧值），熔断永远不恢复
+    const prevAction = ctx.lastAction;
+    ctx.lastAction = { tool, ok: exec.ok, ...(exec.error !== undefined ? { error: exec.error } : {}), at: new Date().toISOString() };
+    // hook 信号源 = 直接调用结果（Step 15）——构造完成信号 → 注入大脑决策请求（节流/熔断/大脑状态检查管线复用）
+    const signal: HookCompleteSignal = {
+      seq: ctx.seq,
+      toolName: tool,
+      status: exec.ok ? "completed" : "error",
+      at: new Date().toISOString(),
+      rawOutput: exec.ok ? JSON.stringify(exec.result) : exec.error,
+    };
+    // stalled 恢复（Step 15）：大脑下发与上次**不同**的动作 = 干预信号 → 恢复注入
+    // （同动作重复 = 风暴延续不恢复——防"同动作反复熔断-恢复"抖动；熔断触发后大脑可 cu_status
+    //  看 stalled 标志，下发新动作即恢复）
+    if (ctx.hook.stalled && prevAction !== null && prevAction.tool !== tool) {
+      resetHookStall(ctx);
+    }
+    maybeInjectBrain(ctx, signal);
+    return formatPlainResult(command, exec);
+  } catch (e) {
+    return `[error: ${(e as Error)?.message ?? String(e)}]`;
+  }
+}
+
+/**
+ * cu_observe 只读观察（plan 66 command 分发器——大脑眼睛）：command ∈ OBSERVE_COMMAND_MAP（感知白名单）
+ *   → 直接调 screen-tools，**同步返回纯文本**（不经 cu_act→hook 注入异步链路——大脑这一轮内直接拿结果决策）；
+ *   操作类命令（click/type/hotkey/act/scroll/layout）不在白名单 → 拒绝（ERR_OPENHANDS_TOOLS_OBSERVE——大脑只决策不下手）。
+ *   **只读保证**：白名单全是感知类（读）；本通道不触发注入（观察不打断大脑）。
+ */
+async function dispatchObserve(ctx: TargetCtx, args: Record<string, unknown>): Promise<string> {
+  try {
+    const command = typeof args.command === "string" ? args.command : "";
+    const mapping = OBSERVE_COMMAND_MAP[command];
+    if (mapping === undefined) {
+      throw new Error(
+        `[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: command 非法（${command === "" ? "空" : command}）——cu_observe 是只读观察通道，仅感知类命令（${Object.keys(OBSERVE_COMMAND_MAP).join(", ")}）；操作类（click/type/hotkey/act/scroll/layout）经 cu_act 小脑执行`,
+      );
+    }
+    const tool = mapping.tool;
+    const { command: _command, ...rest } = args;
+    const toolArgs = rest;
+    // 必填参数校验与 cu_act 同源（getScreenToolSchema）——缺参不静默走引擎默认值
+    const schema = getScreenToolSchema(tool);
+    const required = schema?.inputSchema.required ?? [];
+    const missing = required.filter((f) => !(f in toolArgs));
+    if (missing.length > 0) {
+      throw new Error(`[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: ${command}（→${tool}）缺必填参数: ${missing.join(", ")}（schema 必填: ${required.join(", ") || "无"}）`);
+    }
+    // 同步请求-响应（观察不注入大脑——大脑决策通道，与 cu_act 行动通道并行）
+    const exec = await withTimeout(ctx.screenTools.call(tool, toolArgs), SCREEN_TOOL_CALL_TIMEOUT_MS, `screen-tools.${tool}`)
+      .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
+    return formatPlainResult(command, exec);
+  } catch (e) {
+    return `[error: ${(e as Error)?.message ?? String(e)}]`;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// cu_status trace 全量回溯（plan 53 Step 4——壳事件搜索封装 + 事件加工 + 游标/类型过滤；
+// plan 66：cu_trace/cu_get_events 并入 cu_status 的 trace command）
 // ---------------------------------------------------------------------------
 
 /** 原始壳事件类型（OpenHands ConversationEvent.type 投影——与 transport parseWsEvent 同源字段） */
@@ -761,7 +691,7 @@ function rawEventType(raw: unknown): string {
   return "";
 }
 
-/** 类型过滤（cu_trace type 参数——tool_call/agent_message/state_update/all） */
+/** 类型过滤（trace type 参数——tool_call/agent_message/state_update/all） */
 function matchesTraceType(raw: unknown, type: string): boolean {
   const t = rawEventType(raw);
   switch (type) {
@@ -772,7 +702,7 @@ function matchesTraceType(raw: unknown, type: string): boolean {
   }
 }
 
-/** 原始壳事件 → ProcessedEvent（cu_trace 加工——与流式管线共享摘要函数；回溯无流式归并） */
+/** 原始壳事件 → ProcessedEvent（trace 加工——与流式管线共享摘要函数；回溯无流式归并） */
 function processRawShellEvent(raw: unknown, seq: number): ProcessedEvent | null {
   if (typeof raw !== "object" || raw === null) return null;
   const ev = raw as Record<string, unknown>;
@@ -810,8 +740,8 @@ function processRawShellEvent(raw: unknown, seq: number): ProcessedEvent | null 
 /** 游标 + 类型过滤 → CuTraceResult。游标语义（审查违规 2 修复登记）：
  *  seq = **壳事件合并列表中的位置 1-based（跨页连续，含被过滤条目占位）**——after 跳过已消费位置，
  *  next_after = 最后处理位置，增量衔接不重复。
- *  坐标独立性：本游标是"壳事件列表位置"，与 cu_get_events 的本地事件缓冲 seq（订阅期递增）**不互通**——
- *  只承担"已消费到哪"的增量衔接，不保证与 cu_get_events 序号一致（两坐标系各自自洽）。 */
+ *  坐标独立性：本游标是"壳事件列表位置"，与旧 cu_get_events 的本地事件缓冲 seq（订阅期递增）**不互通**——
+ *  只承担"已消费到哪"的增量衔接，不保证与本地序号一致（两坐标系各自自洽）。 */
 function toTraceResult(rawEvents: unknown[], after: number, type: string): CuTraceResult {
   const events: ProcessedEvent[] = [];
   let nextAfter = after;
@@ -828,26 +758,125 @@ function toTraceResult(rawEvents: unknown[], after: number, type: string): CuTra
   return { events, next_after: nextAfter };
 }
 
-/** 长轮询读取：after 增量 + 看门狗兜底（返回加工后事件——thought 归并/摘要） */
-async function longPollEvents(ctx: TargetCtx, after: number, timeoutMs: number): Promise<{ events: ProcessedEvent[]; next_seq: number }> {
-  const drain = () => ctx.events.filter((e) => e.seq > after).map((e) => e.processed);
-  let newer = drain();
-  if (newer.length === 0) {
-    const waitMs = Math.min(timeoutMs, EVENT_WATCHDOG_MS);
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        ctx.waiters.delete(onEvent);
-        resolve();
-      }, waitMs);
-      const onEvent = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      ctx.waiters.add(onEvent);
-    });
-    newer = drain();
+// ---------------------------------------------------------------------------
+// cu_status status：phase 惰性验证（决策 6——三分屏 win API 确定性检查，非大脑自报）
+// ---------------------------------------------------------------------------
+
+/** 三分屏布局标准（plan 63 坐标——2560 屏宽基准，归一化 0.25/0.25/0.5）：
+ *  终端左 x0/w640、观测中 640/w640、操作面右 1280/w1280 */
+interface ThreeScreenPane {
+  pane: "terminal" | "dashboard" | "vscode";
+  x: number;
+  width: number;
+  titleHints: string[];
+}
+
+/**
+ * 三分屏期望几何（决策 6——动态换算，与搭屏同源）：默认归一化 0.25/0.25/0.5（2560 屏 → 640/640/1280）；
+ *  非 2560 屏或 env OH_THREE_SCREEN_NORM 覆盖时按实际屏宽 × 归一化换算（不赌固定像素——审查 🟡-3 修复）。
+ *  返回归一化默认（调用方按 screen_screen_size 实际宽度换算绝对几何）。
+ */
+const THREE_SCREEN_NORM_DEFAULT = { left: 0.25, mid: 0.25, right: 0.5 };
+
+/** 解析三分屏归一化（env OH_THREE_SCREEN_NORM 覆盖——与 computer-use-user-interact resolveThreeScreenNorm 同逻辑，brain-link 零 import 该文件） */
+function resolveThreeScreenNormForPhase(): { left: number; mid: number; right: number } {
+  const raw = process.env.OH_THREE_SCREEN_NORM;
+  if (raw === undefined) return THREE_SCREEN_NORM_DEFAULT;
+  const parts = raw.split(",").map((s) => Number(s.trim()));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n) || n < 0 || n > 1)) {
+    return THREE_SCREEN_NORM_DEFAULT;
   }
-  return { events: newer, next_seq: ctx.seq };
+  return { left: parts[0], mid: parts[1], right: parts[2] };
+}
+
+/** screen_windows_list 原始返回 → 窗口数组（兼容数组 / {windows} / {data} 三种形状——与 screen-tools toWindows 同源） */
+function normalizeWindows(raw: unknown): Array<Record<string, unknown>> {
+  let arr: unknown = raw;
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === "object" && raw !== null) {
+    const o = raw as Record<string, unknown>;
+    const w = Array.isArray(o.windows) ? o.windows : Array.isArray(o.data) ? o.data : o.windows;
+    arr = w ?? o.data;
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr.filter((w): w is Record<string, unknown> => typeof w === "object" && w !== null);
+}
+
+/** 窗口几何提取（兼容 {rect:{x,width}} / 扁平 {x,width} / rect:[x,y,w,h] 数组形态） */
+function windowRect(w: Record<string, unknown>): { x: number; width: number } | null {
+  const r = w.rect as unknown;
+  if (Array.isArray(r) && r.length >= 4 && r.slice(0, 4).every((n) => typeof n === "number")) {
+    return { x: Number(r[0]), width: Number(r[2]) };
+  }
+  if (typeof r === "object" && r !== null) {
+    const o = r as Record<string, unknown>;
+    if (typeof o.x === "number" && typeof o.width === "number") return { x: o.x, width: o.width };
+    if (typeof o.left === "number" && typeof o.right === "number" && typeof o.top === "number" && typeof o.bottom === "number") {
+      return { x: o.left, width: o.right - o.left };
+    }
+  }
+  if (typeof w.x === "number" && typeof w.width === "number") return { x: w.x, width: w.width };
+  return null;
+}
+
+/**
+ * 三分屏就位判定（决策 6——phase=环境准备 时 cu_status.status 调用触发；win API 毫秒级确定性，非 OCR）：
+ *   ① screen_screen_size 取实际屏宽 → 归一化（默认 0.25/0.25/0.5，env OH_THREE_SCREEN_NORM 覆盖）换算
+ *     三窗期望几何（终端 x0/w1、观测 w1/w2、操作面 w1+w2/w3，与搭屏同源——审查 🟡-3 修复，不赌固定 2560 像素）；
+ *   ② screen_windows_list → 三窗口（终端/观测/操作面）标题匹配 + 几何就位（±容差）；全就位 = true。
+ *   失败/不可达 → false（phase 保持环境准备，下次重试）。
+ *   返回 {ok, diagnosis}——ok=false 时 diagnosis 说明"哪一屏缺/哪一窗不匹配 + 实际 vs 期望几何"
+ *   （坑 90：大脑盲目重搭布局根因 = 验收只返回布尔，大脑不知道"缺观测页"vs"布局比例不对"）。
+ */
+async function checkThreeScreenReady(ctx: TargetCtx): Promise<{ ok: boolean; diagnosis?: string }> {
+  // ① 实际屏宽（screen_screen_size——{width, height}；失败/不可达 → 无法换算期望几何 → 未就绪）
+  const sizeExec = await withTimeout(ctx.screenTools.call("screen_screen_size", {}), SCREEN_TOOL_CALL_TIMEOUT_MS, "screen-tools.screen_screen_size")
+    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
+  if (!sizeExec.ok) return { ok: false, diagnosis: `无法获取屏幕尺寸（screen_screen_size 失败：${sizeExec.error ?? "未知"}）——无法验证三分屏` };
+  const screenWidth = Number((sizeExec.result as Record<string, unknown> | undefined)?.width);
+  if (!Number.isFinite(screenWidth) || screenWidth <= 0) return { ok: false, diagnosis: `屏幕宽度非法（${screenWidth}）——无法验证三分屏` };
+  // 归一化 → 绝对像素期望几何（与搭屏 workflow 同源换算：w1=left×width, w2=mid×width, w3=余量）
+  const norm = resolveThreeScreenNormForPhase();
+  const w1 = Math.round(norm.left * screenWidth);
+  const w2 = Math.round(norm.mid * screenWidth);
+  const expected: ThreeScreenPane[] = [
+    { pane: "terminal", x: 0, width: w1, titleHints: ["kimi", "terminal", "终端", "user"] },
+    { pane: "dashboard", x: w1, width: w2, titleHints: ["dashboard", "8124", "观测"] },
+    { pane: "vscode", x: w1 + w2, width: screenWidth - w1 - w2, titleHints: ["visual studio code", "vscode", "vs code"] },
+  ];
+  // ② 窗口几何 + 标题匹配
+  const exec = await withTimeout(ctx.screenTools.call("screen_windows_list", {}), SCREEN_TOOL_CALL_TIMEOUT_MS, "screen-tools.screen_windows_list")
+    .catch((e) => ({ ok: false, result: undefined, error: String((e as Error)?.message ?? e) } as ScreenToolCallResult));
+  if (!exec.ok) return { ok: false, diagnosis: `无法枚举窗口（screen_windows_list 失败：${exec.error ?? "未知"}）——无法验证三分屏` };
+  const windows = normalizeWindows(exec.result);
+  const missing: string[] = [];
+  for (const pane of expected) {
+    const match = windows.find((w) => {
+      const rect = windowRect(w);
+      if (rect === null) return false;
+      const title = String(w.title ?? "");
+      const titleHit = pane.titleHints.some((h) => title.toLowerCase().includes(h));
+      const geoHit = Math.abs(rect.x - pane.x) <= 40 && Math.abs(rect.width - pane.width) <= 80;
+      return titleHit && geoHit;
+    });
+    if (match === undefined) {
+      // 诊断：该窗是否完全缺失（无标题匹配）还是几何不匹配（标题匹配但位置/宽度不符）
+      const byTitle = windows.find((w) => pane.titleHints.some((h) => String(w.title ?? "").toLowerCase().includes(h)));
+      if (byTitle === undefined) {
+        missing.push(`屏「${pane.pane}」（${pane.titleHints.join("/")}）未找到——期望 x=${pane.x} w=${pane.width}，可能未打开或窗口标题不符`);
+      } else {
+        const rect = windowRect(byTitle);
+        missing.push(
+          `屏「${pane.pane}」（${pane.titleHints.join("/")}）几何不符——实际 x=${rect?.x ?? "?"} w=${rect?.width ?? "?"}，期望 x=${pane.x}±40 w=${pane.width}±80（用 cu_act layout 重排到正确位置）`,
+        );
+      }
+    }
+  }
+  if (missing.length > 0) {
+    return { ok: false, diagnosis: `三分屏未就位（缺 ${missing.length} 屏）：${missing.join("；")}` };
+  }
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -859,10 +888,6 @@ class BrainLinkServer {
   private readonly stateDirBase: string;
   private readonly brainSessionFile: string;
   private readonly screenToolsCaller: ScreenToolsCaller;
-  /** plan 55：screen-tools 工具 schema 实例级惰性缓存（undefined = 未拉取；数组 = 成功缓存；null = 拉取失败下次重试） */
-  private screenToolSchemas: ScreenToolSchema[] | null | undefined;
-  /** in-flight 拉取（并发 tools/list 防重复拉取） */
-  private screenToolSchemasInflight: Promise<ScreenToolSchema[] | null> | null = null;
 
   constructor(
     private readonly input: Readable,
@@ -909,9 +934,8 @@ class BrainLinkServer {
       lastAction: null,
       events: [],
       seq: 0,
-      waiters: new Set(),
       thoughtPending: null,
-      hook: { step: 0, lastInjectedAt: 0, pending: [], noProgress: 0, lastSummary: null, stalled: false },
+      hook: { lastInjectedAt: 0, pending: [], noProgress: 0, lastSummary: null, stalled: false },
       brainSessionFile: this.brainSessionFile,
     };
     this.targets.set(name, ctx);
@@ -920,16 +944,9 @@ class BrainLinkServer {
   }
 
   async call(name: string, args: Record<string, unknown>): Promise<unknown> {
-    // Step 15：工具面 11 → 4（cu_act/cu_status/cu_get_events/cu_trace——7 个生命周期工具已删：
-    // 小脑确定性执行后无 LLM run，8 态控制失去对象）；plan 55 v2：+cu_schema（渐进式详情层，纯查询不走 cerebellum）
-    if (name === "cu_schema") {
-      const tool = typeof args.tool === "string" ? args.tool : "";
-      if (tool.length === 0) throw new Error("[ERR_OPENHANDS_TOOLS_CU_SCHEMA] cu_schema: tool 必填");
-      return this.buildCuSchemaResult(tool);
-    }
-    if (name === "cu_status" || name === "cu_get_events" ||
-        name === "cu_act" || name === "cu_trace" ||
-        name === "cu_observe" || name === "cu_input_method") { // plan 56：只读观察通道（大脑眼睛）
+    // plan 66：工具面 7 → 3（cu_act/cu_observe/cu_status——旧 cu_get_events/cu_trace 并入 cu_status trace、
+    //   cu_input_method 并入 cu_observe input_method、cu_schema 移除）；command 分发器在 callCerebellum 内
+    if (name === "cu_status" || name === "cu_act" || name === "cu_observe") {
       const ctx = await this.ensureCerebellum();
       return this.callCerebellum(ctx, name, args);
     }
@@ -937,182 +954,95 @@ class BrainLinkServer {
   }
 
   private async callCerebellum(ctx: TargetCtx, name: string, args: Record<string, unknown>): Promise<unknown> {
-    const c = ctx.client;
     switch (name) {
-      case "cu_status":
-        // Step 15：语义改"上次执行结果/当前步骤状态"（小脑无 LLM run，无 8 态会话状态机可查）
-        return {
-          ok: ctx.lastAction === null || ctx.lastAction.ok,
-          last_action: ctx.lastAction,
-          step: ctx.hook.step,
-          stalled: ctx.hook.stalled,
-        };
-      case "cu_get_events":
-        return longPollEvents(ctx, Number(args.after ?? 0), EVENT_TIMEOUT_MS);
-      case "cu_act": {
-        // plan 53 + Step 9（用户拍板）：结构化 {tool, args} 单动作执行——
-        // 大脑指定工具+参数（决策），brain-link 直接调 screen-tools 执行（Step 15，不经小脑 LLM）。
-        // 校验在 dispatchSingleAction（tool 白名单 + args 必填字段 schema 校验，非法抛 ERR_OPENHANDS_TOOLS_CU_ACT）
-        const tool = typeof args.tool === "string" ? args.tool : "";
-        // args 可空（部分工具无参 → 默认 {}）；传了但非对象 → 拒绝（防错型参数静默吞）
-        const rawArgs = args.args;
-        let toolArgs: Record<string, unknown>;
-        if (rawArgs === undefined) {
-          toolArgs = {};
-        } else if (typeof rawArgs === "object" && rawArgs !== null && !Array.isArray(rawArgs)) {
-          toolArgs = rawArgs as Record<string, unknown>;
-        } else {
-          throw new Error("[ERR_OPENHANDS_TOOLS_CU_ACT] cu_act: args 必须是对象（工具参数 JSON）");
-        }
-        return dispatchSingleAction(ctx, tool, toolArgs);
+      case "cu_status": {
+        // plan 66：command 分发（status = 任务状态 phase 惰性验证；trace = 历史回溯——含旧 cu_trace/cu_get_events 语义）
+        const command = typeof args.command === "string" ? args.command : "";
+        if (command === "status") return this.cuStatus(ctx);
+        if (command === "trace") return this.cuTrace(ctx, args);
+        return `[error: ERR_OPENHANDS_TOOLS_CU_STATUS cu_status: command 非法（${command === "" ? "空" : command}）——合法命令: status/trace]`;
       }
-      case "cu_trace": {
-        // plan 53：全量回溯（审查违规 2 修复）——壳事件搜索（与 e2e_events 同源端点
-        // /api/conversations/{id}/events/search），**循环翻页（next_page_id 透传）合并全部页**——
-        // 壳只回最近 limit 条，next_page_id 被丢则历史事件不可达；游标 + 类型过滤，
-        // 返回加工后 ProcessedEvent[]。Step 15：cu_act 不再建小脑会话——无会话（镜像
-        // session_id null）→ 无历史事件可回溯（报错提示）
-        const snapshot = c.status();
-        if (snapshot.session_id === null) {
-          throw new Error("[ERR_OPENHANDS_TOOLS_CU_TRACE] cu_trace: 无小脑会话（无历史事件可回溯——小脑会话暂留不执行，无会话则壳无事件可查）");
-        }
-        const limit = typeof args.limit === "number" ? args.limit : 100;
-        const type = typeof args.type === "string" ? args.type : "all";
-        const after = typeof args.after === "number" ? args.after : 0;
-        // 循环翻页（审查违规 2 修复）：next_page_id 透传取后续页（历史事件可达），合并全部页；
-        // 翻页上限 TRACE_MAX_PAGES 防无限（超大会话——位置游标自洽，大脑可多次调用续回溯）
-        const rawEvents: unknown[] = [];
-        let pageId: string | undefined;
-        for (let page = 0; page < TRACE_MAX_PAGES; page++) {
-          const pageResult = await c.sessionOps.eventsPaged(snapshot.session_id, limit, pageId);
-          rawEvents.push(...pageResult.items);
-          if (pageResult.next_page_id === null) break;
-          pageId = pageResult.next_page_id;
-        }
-        return toTraceResult(rawEvents, after, type);
-      }
-      case "cu_observe": {
-        // plan 56：只读观察通道（大脑眼睛）——tool ∈ OBSERVE_TOOL_NAMES 白名单，
-        // 直接调 screen-tools 同步返回（不经 cu_act→hook 注入）；操作类 → 拒绝（ERR_OPENHANDS_TOOLS_OBSERVE）
-        const tool = typeof args.tool === "string" ? args.tool : "";
-        const rawArgs = args.args;
-        let toolArgs: Record<string, unknown>;
-        if (rawArgs === undefined) {
-          toolArgs = {};
-        } else if (typeof rawArgs === "object" && rawArgs !== null && !Array.isArray(rawArgs)) {
-          toolArgs = rawArgs as Record<string, unknown>;
-        } else {
-          throw new Error("[ERR_OPENHANDS_TOOLS_OBSERVE] cu_observe: args 必须是对象（工具参数 JSON）");
-        }
-        return dispatchObserve(ctx, tool, toolArgs);
-      }
-      case "cu_input_method":
-        // plan 56：输入法检测（毫秒级零 OCR——大脑自己看，经 screen-tools 8123，不 import screen-mcp）
-        return dispatchInputMethod(ctx);
+      case "cu_act":
+        // plan 66：{command, ...扁平参数} → command 分发器（简短动作名 → 引擎 screen_* tool + args 重组）
+        return dispatchSingleAction(ctx, args);
+      case "cu_observe":
+        // plan 66：只读观察（感知白名单 command → 引擎工具同步返回）
+        return dispatchObserve(ctx, args);
       default:
         throw new Error(`unknown cerebellum tool: ${name}`);
+    }
+  }
+
+  /** cu_status.status——任务状态（决策 3：phase + ready + last_action + stalled，**无 step**）；
+   *  phase 惰性验证（决策 6）：phase=环境准备 → screen_windows_list 检查三分屏 → 就位写 phase=执行/ready=true；
+   *  无会话状态文件 → 默认环境准备未就绪（不验证——无会话上下文）。 */
+  private async cuStatus(ctx: TargetCtx): Promise<string> {
+    const session = await readBrainSessionFile(ctx.brainSessionFile);
+    let phase: TaskPhase = "环境准备";
+    let ready = false;
+    let screenDiag: string | undefined; // 坑 90：三分屏验收失败诊断（缺哪屏/哪窗几何不符）
+    if (session !== null) {
+      phase = session.phase;
+      ready = session.ready;
+      if (phase === "环境准备") {
+        const check = await checkThreeScreenReady(ctx);
+        if (check.ok) {
+          phase = "执行";
+          ready = true;
+          await writeBrainSessionFile(ctx.brainSessionFile, { ...session, phase, ready });
+        } else {
+          // 坑 90：验收失败带诊断——大脑知道"缺哪一屏/哪窗几何不符"，不再盲目重搭布局
+          screenDiag = check.diagnosis;
+        }
+      }
+    }
+    const status: CuStatusResult = { ok: true, phase, ready, last_action: ctx.lastAction, stalled: ctx.hook.stalled };
+    const la = status.last_action === null
+      ? "null"
+      : `${status.last_action.tool}(${status.last_action.ok ? "ok" : "error"})`;
+    return screenDiag !== undefined
+      ? `ok phase=${status.phase} ready=${status.ready} stalled=${status.stalled} last_action=${la} 三分屏诊断: ${screenDiag}`
+      : `ok phase=${status.phase} ready=${status.ready} stalled=${status.stalled} last_action=${la}`;
+  }
+
+  /** cu_status trace——小脑全量事件历史回溯（旧 cu_trace + cu_get_events 并入；壳事件搜索 + 翻页 + 游标/类型过滤） */
+  private async cuTrace(ctx: TargetCtx, args: Record<string, unknown>): Promise<string> {
+    try {
+      const c = ctx.client;
+      const snapshot = c.status();
+      if (snapshot.session_id === null) {
+        throw new Error("[ERR_OPENHANDS_TOOLS_CU_TRACE] cu_status trace: 无小脑会话（无历史事件可回溯——小脑会话暂留不执行，无会话则壳无事件可查）");
+      }
+      const limit = typeof args.limit === "number" ? args.limit : 100;
+      const type = typeof args.type === "string" ? args.type : "all";
+      const after = typeof args.after === "number" ? args.after : 0;
+      // 循环翻页（审查违规 2 修复）：next_page_id 透传取后续页（历史事件可达），合并全部页；
+      // 翻页上限 TRACE_MAX_PAGES 防无限（超大会话——位置游标自洽，大脑可多次调用续回溯）
+      const rawEvents: unknown[] = [];
+      let pageId: string | undefined;
+      for (let page = 0; page < TRACE_MAX_PAGES; page++) {
+        const pageResult = await c.sessionOps.eventsPaged(snapshot.session_id, limit, pageId);
+        rawEvents.push(...pageResult.items);
+        if (pageResult.next_page_id === null) break;
+        pageId = pageResult.next_page_id;
+      }
+      const result = toTraceResult(rawEvents, after, type);
+      if (result.events.length === 0) return `trace ok（无事件，after=${after}）`;
+      const lines = result.events.map((e) => `[${e.seq}] ${e.type} ${e.content}`);
+      return `trace ok（${result.events.length} 条，next_after=${result.next_after}）\n${lines.join("\n")}`;
+    } catch (e) {
+      return `[error: ${(e as Error)?.message ?? String(e)}]`;
     }
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    for (const ctx of this.targets.values()) {
-      ctx.waiters.clear();
-    }
   }
 
-  /** plan 55：确保工具 schema 缓存就绪（惰性拉取——成功缓存复用；失败/空 → 下次重试不永久降级；in-flight 防并发重拉）。
-   *  拉取成功同时喂共享投影缓存（cacheScreenToolSchemas——同进程 getScreenToolSchema 校验与描述同源，
-   *  不维护两份 schema 投影，spec 决策 5） */
-  private ensureScreenToolSchemas(): Promise<ScreenToolSchema[] | null> {
-    if (this.screenToolSchemas !== undefined) return Promise.resolve(this.screenToolSchemas);
-    if (this.screenToolSchemasInflight !== null) return this.screenToolSchemasInflight;
-    this.screenToolSchemasInflight = fetchScreenToolSchemas(this.screenToolsCaller).then((schemas) => {
-      this.screenToolSchemasInflight = null;
-      if (schemas !== null && schemas.length > 0) {
-        this.screenToolSchemas = schemas; // 成功缓存；失败/空 → 下次重试
-        cacheScreenToolSchemas(schemas); // 🔴-1 修复：喂共享投影缓存——getScreenToolSchema 校验走完整 schema（同源，不维护两份投影）
-      }
-      return schemas;
-    });
-    return this.screenToolSchemasInflight;
-  }
-
-  /**
-   * 构建 cu_act 工具定义（plan 55：tool 参数 description 动态拼装引擎 schema——首次调用拉取 + 缓存，
-   * 失败降级纯枚举名；enum 去除（design §类型定义），description 即完整白名单 + 工具语义）。
-   */
-  async buildCuActTool(): Promise<ToolDef> {
-    const schemas = await this.ensureScreenToolSchemas();
-    return {
-      name: CU_ACT_BASE.name,
-      description: CU_ACT_BASE.description,
-      inputSchema: {
-        type: "object",
-        properties: {
-          // plan 55：tool 从"纯枚举名"改为"string + description 内联全量工具语义"（描述 = 拼装结果）；
-          // 参数校验仍在 dispatchSingleAction 按 EXPOSED_TOOL_NAMES + getScreenToolSchema（描述与校验同源）
-          tool: { type: "string", description: buildCuActToolDescription(schemas) },
-          args: CU_ACT_BASE.argsSchema,
-        },
-        required: ["tool"],
-      },
-    };
-  }
-
-  /**
-   * 构建 cu_observe 工具定义（plan 56：tool 参数 description 动态拼装观察白名单 schema——
-   * 复用 plan 55 schema 缓存/拉取链，只列 OBSERVE_TOOL_NAMES 子集；失败降级纯枚举名）。
-   */
-  async buildCuObserveTool(): Promise<ToolDef> {
-    const schemas = await this.ensureScreenToolSchemas();
-    return {
-      name: CU_OBSERVE_BASE.name,
-      description: CU_OBSERVE_BASE.description,
-      inputSchema: {
-        type: "object",
-        properties: {
-          tool: { type: "string", description: buildCuObserveToolDescription(schemas) },
-          args: CU_OBSERVE_BASE.argsSchema,
-        },
-        required: ["tool"],
-      },
-    };
-  }
-
-  /** 完整工具面（cu_status/cu_get_events/cu_act/cu_schema/cu_trace + plan 56 cu_observe/cu_input_method——
-   *  cu_act/cu_observe 描述动态拼装索引层；stdio/http 两模式共用） */
-  async buildToolsList(): Promise<ToolDef[]> {
-    return [
-      STATIC_TOOLS[0]!,
-      STATIC_TOOLS[1]!,
-      await this.buildCuActTool(),
-      await this.buildCuObserveTool(), // plan 56：大脑只读观察通道（眼睛）
-      CU_INPUT_METHOD_TOOL, // plan 56：输入法检测（毫秒级零 OCR）
-      CU_SCHEMA_TOOL,
-      STATIC_TOOLS[2]!,
-    ];
-  }
-
-  /** 查询单工具完整 schema（渐进式详情层——plan 55 v2：tool ∈ 白名单，返回完整描述含参数/坐标/坑） */
-  async buildCuSchemaResult(tool: string): Promise<Record<string, unknown>> {
-    const schemas = await this.ensureScreenToolSchemas();
-    const schema = schemas?.find((s) => s.name === tool);
-    if (schema === undefined) {
-      // 白名单校验（含拉取失败降级：无缓存时按 EXPOSED_TOOL_NAMES 校验工具名合法性）
-      if (!EXPOSED_TOOL_NAMES.includes(tool)) {
-        throw new Error(`[ERR_OPENHANDS_TOOLS_CU_SCHEMA] cu_schema: tool 非法（${tool}）——合法枚举: ${EXPOSED_TOOL_NAMES.join(", ")}`);
-      }
-      return {
-        ok: false,
-        tool,
-        error: `screen-tools 工具面不可达，schema 缺失——工具名合法但详情不可用（降级：参数见 cu_act 索引）`,
-        // 降级给工具名 + 白名单（至少大脑知道工具存在）
-        available: EXPOSED_TOOL_NAMES,
-      };
-    }
-    return { ok: true, tool, schema: buildToolSchemaDetail(schema) };
+  /** 完整工具面（plan 66：cu_act/cu_observe/cu_status 3 工具——描述自包含静态，无运行时 schema 拉取） */
+  buildToolsList(): ToolDef[] {
+    return [CU_ACT_TOOL, CU_OBSERVE_TOOL, CU_STATUS_TOOL];
   }
 }
 
@@ -1163,8 +1093,7 @@ export function startBrainLinkServer(options: Partial<BrainLinkServerOptions> = 
       return;
     }
     if (method === "tools/list") {
-      // plan 55：cu_act 描述动态拼装（首次拉取 screen-tools schema + 缓存；失败降级纯枚举名——功能不阻断）
-      const tools = await server.buildToolsList();
+      const tools = server.buildToolsList();
       respond({ jsonrpc: "2.0", id, result: { tools } });
       return;
     }
@@ -1173,7 +1102,9 @@ export function startBrainLinkServer(options: Partial<BrainLinkServerOptions> = 
       const name = String(p?.name ?? "");
       try {
         const result = await withTimeout(server.call(name, p?.arguments ?? {}), toolTimeoutMs, name);
-        respond({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
+        // plan 66：cu_* 返回纯文本（决策 1）——字符串直出不二次 JSON.stringify（防引号包裹）；对象仍 JSON
+        const text = typeof result === "string" ? result : JSON.stringify(result);
+        respond({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
       } catch (e) {
         respond({
           jsonrpc: "2.0",
@@ -1212,12 +1143,9 @@ if (import.meta.main) {
     const portArg = process.argv.indexOf("--port");
     const port = portArg !== -1 ? Number(process.argv[portArg + 1]) : 8125;
     const { startHttpMcpServer } = await import("./http-mcp.ts");
-    // 单例（每请求新建会丢 targets/events cursor——长轮询 cu_get_events 跨请求
-    // 必须共享同一 BrainLinkServer 实例；http 长驻进程内一次创建）
+    // 单例（每请求新建会丢 targets/events cursor——跨请求必须共享同一 BrainLinkServer 实例；
+    // http 长驻进程内一次创建）
     const bs = new BrainLinkServer(process.stdin, process.stdout);
-    // plan 55：http tools/list 走**惰性 provider**（每次请求动态求值 buildToolsList——
-    //   buildCuActTool 内部 ensureScreenToolSchemas 惰性拉取 + 实例缓存 + 失败下次重试；
-    //   不做启动预热——无启动时序依赖（spec 决策 3：惰性加载，不阻塞启动，失败不永久降级））
     const server = await startHttpMcpServer({
       port,
       name: "brain-link",

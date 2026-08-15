@@ -138,7 +138,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   },
   {
     name: "screen_type",
-    description: "向窗口逐字符输入文本并按回车（人类化间隔 60-150ms 防丢字符，pit83；**长文本自动提速——plan 53 Step 15：>30 字符压缩间隔（总预算 3.5s，52 字符不超 5s 上限），humanize 间隔决策见 type-delay.ts**；hwnd 先激活窗口 + 聚焦就绪再输入）。参数 hwnd（目标窗口）、text、enter（默认 true）、humanize（默认 true，false 用 40ms 固定间隔）。",
+    description: "向窗口逐字符输入文本并按回车（人类化间隔 60-150ms 防丢字符，pit83；**长文本自动提速——plan 53 Step 15：>30 字符压缩间隔（总预算 3.5s，52 字符不超 5s 上限），humanize 间隔决策见 type-delay.ts**；hwnd 先激活窗口 + 聚焦就绪再输入）。参数 hwnd（目标窗口）、text、enter（默认 true）、humanize（默认 true，false 用 40ms 固定间隔）。**输入法纪律（输入前必做，中文输入法下 ASCII 斜杠/冒号/下划线会变顿号/撇号导致路径错乱）**：输入**英文/路径**前先确认输入法为英文——用 cu_input_method（毫秒级零 OCR，无参数）查状态；若返回 zh，先 screen_hotkey {keys:\"shift\"} 切英文再输入；输入后感知确认上屏正确再回车。仅当目标文本**本身就是中文**时保持中文输入法（不切）。",
     inputSchema: {
       type: "object",
       properties: {
@@ -164,7 +164,7 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   {
     name: "screen_input_method",
     description:
-      "确定性输入法检测（plan 56，Win32 GetKeyboardLayout，毫秒级零 OCR）：返回当前前台窗口输入法状态 {ok, input_method: en|zh|null, hwnd, window_title}——input_method=null 表示无前台窗口/LCID 无法判定。**用于输入前确认输入法**（大脑/小脑输入前查状态，根治盲切输入法）。",
+      "确定性输入法检测（plan 56 布局 + plan 57 win OCR label，毫秒级）：返回当前前台窗口**实际输入模式** {ok, input_method: en|zh|null, hwnd, window_title}——① GetKeyboardLayout 布局判定（英文键盘布局 → en）；② 中文布局（微软拼音等 TSF 输入法，Imm32 不可用）→ **win OCR 读任务栏右下角输入法指示器 label**：显示「中/拼」→ zh、显示「英/E」→ en（shift 中英切换后准确反映）；③ OCR 不可用 → 回退布局结论。input_method=null 表示无前台窗口/LCID 无法判定。**用于输入前确认输入法**（大脑/小脑输入前查状态，根治盲切输入法）。",
     inputSchema: { type: "object", properties: {} },
   },
   {

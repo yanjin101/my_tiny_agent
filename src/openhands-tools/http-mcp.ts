@@ -15,6 +15,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { ToolDef } from "./types.ts";
 
@@ -74,23 +75,36 @@ async function makeMcpServer(name: string, version: string, tools: ToolDef[] | (
     // ⚠️ 参数透传：SDK tool() 的 schema 必须是 "raw shape"（普通对象 + 值 = zod 类型）——
     // 用工具真实 inputSchema 转 zod raw shape（字段 any + required 可选性），参数完整透传
     const shape = jsonSchemaToZodShape(t.inputSchema);
-    srv.tool(
-      t.name,
-      t.description,
-      shape,
-      async (args) => {
-        const raw = (args as Record<string, unknown> | undefined) ?? {};
-        try {
-          const result = await callTool(t.name, raw);
-          return { content: [{ type: "text", text: JSON.stringify(result) }] };
-        } catch (e) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ ok: false, error: String((e as Error)?.message ?? e) }) }],
-            isError: true,
-          };
-        }
-      },
-    );
+    // ⚠️ 扁平参数透传（plan 66 工具面 `{command, ...扁平参数}`）：inputSchema.additionalProperties === true 时
+    // 必须允许任意额外键（hwnd/x/y/target_hwnd 等附加参数靠 additionalProperties 透传）。根因：raw shape →
+    // SDK 内部 z.object() 默认 strip——tools/list 序列化出 additionalProperties:false，客户端 ajv 校验直接拒
+    // 附加键（e2e 实机发现：cu_observe {command:"title", hwnd:657590} 报 "must NOT have additional
+    // property 'hwnd'"）。修复：raw shape 包成 z.object().passthrough() 经 registerTool（config 签名收 zod
+    // 实例；tool() 旧签名只收 raw shape，传 zod 实例抛 "unrecognized object"）注册——JSON schema 序列化出
+    // additionalProperties:true（客户端放行）+ 服务端 parse 保留全部键（strip 会丢附加参数，双修）。
+    // additionalProperties 缺省/undefined 时保持现状（raw shape + tool() 旧签名）。
+    const passthrough = t.inputSchema?.additionalProperties === true;
+    // 返回类型显式标注 CallToolResult（独立变量丢 tool() 上下文类型——不标注时 "text" 字面量会被拓宽为 string）
+    const handle = async (args: unknown): Promise<CallToolResult> => {
+      const raw = (args as Record<string, unknown> | undefined) ?? {};
+      try {
+        const result = await callTool(t.name, raw);
+        // 纯文本工具返回（plan 66：cu_* 决策 1——body 直出，不二次 JSON.stringify 防引号包裹）；
+        // 程序面工具（e2e_* 等）返回对象仍 JSON.stringify（双层分离：只工具返回面纯文本化）
+        const text = typeof result === "string" ? result : JSON.stringify(result);
+        return { content: [{ type: "text", text }] };
+      } catch (e) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ok: false, error: String((e as Error)?.message ?? e) }) }],
+          isError: true,
+        };
+      }
+    };
+    if (passthrough) {
+      srv.registerTool(t.name, { description: t.description, inputSchema: z.object(shape).passthrough() }, handle);
+    } else {
+      srv.tool(t.name, t.description, shape, handle);
+    }
   }
   return srv;
 }

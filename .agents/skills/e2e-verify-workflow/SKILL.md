@@ -1,9 +1,9 @@
 ---
 name: e2e-verify-workflow
 title: E2E Verify Workflow（端到端验证模板）
-description: 端到端闭环验证模板——"用户给 goal，零操作；主 agent 零执行指令，系统自主闭环到结论转达"。用于验证"大脑（被管 agent）自主完成 goal 闭环"这条完整链路（e2e_spawn → 自主执行 → e2e_result 结论），核心契约 = 用户零操作 + 主 agent 零执行指令。当用户要求"端到端测试""跑个闭环看看""给个 goal 验证系统"时使用。
+description: 端到端闭环验证模板——"用户给 goal，零操作；主 agent 零执行指令，系统自主闭环到结论转达"。**触发场景（满足任一必须加载）：用户说"开始端到端测试/端到端验证/跑个闭环/给个goal验证系统"；主 agent 准备用 e2e_spawn 建大脑会话做自主闭环验证（goal→自主执行→e2e_result 结论）**。核心契约 = 用户零操作 + 主 agent 零执行指令（只用 e2e 四工具）。
 type: prompt
-whenToUse: 用户要求端到端测试 / 验证 goal 自主闭环 / 验证完整链路（服务→大脑→结论转达）；区别于 integration-test-workflow（单元/集成级），本模板管"全链路自主闭环"验证
+whenToUse: 满足任一即触发：① 用户说"开始端到端测试/端到端验证/跑个闭环/给个goal验证系统/验证完整链路"（端到端话术）；② 主 agent 准备用 e2e_spawn 建大脑会话做"自主闭环验证"（goal → 大脑自主执行 → e2e_result 转达结论）；③ 需要写端到端实例文件（instance_workflow/integration-test/ 的 e2e 场景）。判断标准：验证对象是"大脑/被管 agent 自主完成 goal 闭环"（全链路）→ 用本模板；若验证对象是单元/集成级行为（判据表驱动自测试、主 agent 亲手断言）→ 用 integration-test-workflow，不要用本模板。
 ---
 
 # E2E Verify Workflow（端到端验证模板）
@@ -66,8 +66,9 @@ whenToUse: 用户要求端到端测试 / 验证 goal 自主闭环 / 验证完整
 
 ### Step 3：执行
 
-- `service start` → `e2e_spawn`（给 goal）→ **后台 observe 轮询**（等完成通知）→ `e2e_result` 转达
-- 全程主 agent 只做这 4 步，不碰其他
+- `service start` → `e2e_spawn`（给 goal）→ **CronCreate 定时 observe 轮询**（pit82：spawn 后建 cron 定时任务如每 1min fire → fire 注入 prompt → 主 agent `e2e_observe` 看进度；完成 → `e2e_result` 转达 → CronDelete 删 cron）→ `e2e_result` 转达
+- **观测定时机制 = CronCreate（pit82），禁止 bash sleep+curl 轮询壳 API**（bash 脚本 = 一次性动作，监督 = 定时机制，两者分离；细则见 e2e-supervision SKILL.md 行 42-43）
+- 全程主 agent 只做 spawn → observe（cron 驱动）→ result，不碰其他
 
 ### Step 4：验证
 

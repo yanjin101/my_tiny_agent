@@ -174,7 +174,7 @@ export async function run() {
     await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
     assert.ok(mock.lastGoalObjective.includes("被注入后决策"), "objective 闭环段为被注入后决策（hook 事件驱动）");
     assert.ok(mock.lastGoalObjective.includes("cu_act"), "objective 指明 cu_act 单动作下发（非 workflow 全文）");
-    assert.ok(mock.lastGoalObjective.includes("cu_trace"), "objective 指明 cu_trace 全量回溯");
+    assert.ok(mock.lastGoalObjective.includes('cu_status {command:"trace"}'), "objective 指明 cu_status trace 回溯（plan 66：旧 cu_trace 并入 cu_status command）");
     assert.ok(mock.lastGoalObjective.includes("hook 事件驱动"), "objective 提及 hook 事件驱动（替代轮询）");
     assert.ok(!mock.lastGoalObjective.includes("长轮询（after 游标"), "objective 不再指示大脑 cu_get_events 长轮询 observe（决策由 hook 注入驱动）");
     assert.ok(mock.lastGoalObjective.includes("结论由你自主判断并输出"), "objective 指明结论由大脑自主判断输出（唯一决策者，不依赖外部验收）");
@@ -186,7 +186,7 @@ export async function run() {
     setClientFactory(mock.factory);
     await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
     assert.ok(mock.lastGoalObjective.includes("[AWAIT_CEREBELLUM]"), "objective 含 [AWAIT_CEREBELLUM] 硬纪律标记");
-    assert.ok(mock.lastGoalObjective.includes("已下发第 N 步"), "objective 指明下发后以 [AWAIT_CEREBELLUM] 行结束本轮（含步骤号）");
+    assert.ok(mock.lastGoalObjective.includes("已下发动作"), "objective 指明下发后以 [AWAIT_CEREBELLUM] 行结束本轮（plan 66 去'第 N 步'——小脑无状态）");
     assert.ok(mock.lastGoalObjective.includes("结束本轮 run()"), "objective 指明下发后立即结束本轮 run()（不等推理）");
     assert.ok(mock.lastGoalObjective.includes("禁止"), "objective 指明下发后禁止继续调用工具/推理下一步");
     assert.ok(mock.lastGoalObjective.includes("(No response from ACP server)"), "objective 含原因一句话（busy 打断实测空完成）");
@@ -200,17 +200,21 @@ export async function run() {
     await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空" });
     const file = join(resolveStateDir(), "brain-session.json");
     assert.ok(existsSync(file), `spawn 成功写入注入 stateDir 的 brain-session.json（${file}）`);
-    const parsed = JSON.parse(readFileSync(file, "utf-8")) as { sessionId: string; at: string };
+    const parsed = JSON.parse(readFileSync(file, "utf-8")) as { sessionId: string; at: string; phase: string; ready: boolean };
     assert.equal(parsed.sessionId, "mock-brain-1", "状态文件 sessionId = spawn 大脑会话");
     assert.ok(typeof parsed.at === "string" && parsed.at.length > 0, "状态文件含时间戳 at");
+    assert.equal(parsed.phase, "环境准备", "状态文件 phase 初始态 = 环境准备（plan 66 决策 3/6——确定性工程写，大脑不自报）");
+    assert.equal(parsed.ready, false, "状态文件 ready 初始态 = false");
   });
 
-  test("persistBrainSession 纯函数：写 {sessionId, at} 到指定目录（跨服务共享文件解耦）", () => {
+  test("persistBrainSession 纯函数：写 {sessionId, at, phase: 环境准备, ready: false} 到指定目录（跨服务共享文件解耦）", () => {
     const dir = mkdtempSync(join(tmpdir(), "e2e-brain-session-"));
     persistBrainSession(dir, "brain-x");
-    const parsed = JSON.parse(readFileSync(join(dir, "brain-session.json"), "utf-8")) as { sessionId: string; at: string };
+    const parsed = JSON.parse(readFileSync(join(dir, "brain-session.json"), "utf-8")) as { sessionId: string; at: string; phase: string; ready: boolean };
     assert.equal(parsed.sessionId, "brain-x");
     assert.ok(typeof parsed.at === "string" && parsed.at.length > 0, "含 at 时间戳");
+    assert.equal(parsed.phase, "环境准备", "phase 初始态 = 环境准备");
+    assert.equal(parsed.ready, false, "ready 初始态 = false");
   });
 
   test("e2e_spawn objective 含「环境准备（三分屏）」段（约束 3：大脑闭环第一义务——可执行语义）", async () => {
@@ -220,7 +224,7 @@ export async function run() {
     assert.ok(mock.lastGoalObjective.includes("三分屏"), "objective 含三分屏字样（约束 3 模板断言）");
     assert.ok(mock.lastGoalObjective.includes("环境准备（第一义务"), "objective 含环境准备段（第一义务）");
     assert.ok(mock.lastGoalObjective.includes("env.md"), "objective 提及 env.md（hook 注入通道）");
-    assert.ok(mock.lastGoalObjective.includes("拆原子 screen_* 步骤逐个 cu_act 下发"), "objective 指明搭屏 = 大脑拆原子步骤逐个 cu_act 下发（可执行语义，Step 12）");
+    assert.ok(mock.lastGoalObjective.includes("拆原子步骤逐个 cu_act/cu_observe 下发"), "objective 指明搭屏 = 大脑拆原子步骤逐个 cu_act/cu_observe 下发（可执行语义，Step 12；plan 66 command 分发器）");
     assert.ok(!mock.lastGoalObjective.includes("cu_run"), "objective 不再引用 cu_run（Step 12 删除——唯一下发通道 cu_act）");
     assert.ok(mock.lastGoalObjective.includes("归一化坐标"), "objective 含归一化坐标（搭屏坐标机制）");
     assert.ok(mock.lastGoalObjective.includes("停止收尾指令"), "objective 收尾协议含停止分支（被叫停：复盘 + finish）");
@@ -433,8 +437,8 @@ export async function run() {
     await handleCall("e2e_spawn", { goal: "computer_use 打开 Excel 填写表格", acceptance: "errHits 非空" });
     assert.ok(mock.lastGoalObjective.includes("搭屏"), "含搭屏字样（搭屏前置段）");
     assert.ok(mock.lastGoalObjective.includes("归一化坐标"), "含归一化坐标（搭屏坐标机制）");
-    assert.ok(mock.lastGoalObjective.includes("screen_windows_list"), "含枚举窗口步骤");
-    assert.ok(mock.lastGoalObjective.includes("screen_layout_windows"), "含三列平铺步骤");
+    assert.ok(mock.lastGoalObjective.includes('cu_observe {command:"list"}'), "含枚举窗口步骤（command 分发器简短名——screen_* 全名不外露）");
+    assert.ok(mock.lastGoalObjective.includes('cu_act {command:"layout"'), "含三列平铺步骤");
     assert.ok(mock.lastGoalObjective.includes("三分屏就位"), "含回报三分屏就位");
     assert.ok(mock.lastGoalObjective.includes("computer_use 执行纪律"), "含 computer_use 执行纪律段");
     assert.ok(mock.lastGoalObjective.includes("闭环协议"), "含闭环协议引用段");
@@ -449,7 +453,7 @@ export async function run() {
     setClientFactory(mock.factory);
     await handleCall("e2e_spawn", { goal: "检测 mermaid 渲染错误", acceptance: "errHits 非空" });
     assert.ok(mock.lastGoalObjective.includes("闭环流程"), "通用模板含闭环流程");
-    assert.ok(mock.lastGoalObjective.includes("拆原子 screen_* 步骤逐个 cu_act 下发"), "通用模板环境准备段含搭屏原子步骤语义（Step 12——删 cu_run 后唯一通道）");
+    assert.ok(mock.lastGoalObjective.includes("拆原子步骤逐个 cu_act/cu_observe 下发"), "通用模板环境准备段含搭屏原子步骤语义（Step 12——删 cu_run 后唯一通道；plan 66 command 分发器）");
     assert.ok(mock.lastGoalObjective.includes("环境准备"), "通用模板仍含环境准备段（约束 3）");
     assert.ok(!mock.lastGoalObjective.includes("版本：v1"), "非 computer_use 不注入完整搭屏步骤模板（版本块——computer_use_user_interact 专属）");
     assert.ok(!mock.lastGoalObjective.includes("computer_use 执行纪律"), "非 computer_use 不注入封装层执行纪律段（回退语义）");
@@ -556,8 +560,10 @@ export async function run() {
     await handleCall("e2e_spawn", { goal: "g", acceptance: "errHits 非空", mode: "new" });
     const sharedFile = join(resolveStateDir(), "brain-session.json");
     assert.ok(existsSync(sharedFile), "new 模式 spawn 后共享 brain-session.json 仍在（固定路径）");
-    const parsed = JSON.parse(readFileSync(sharedFile, "utf-8")) as { sessionId: string };
+    const parsed = JSON.parse(readFileSync(sharedFile, "utf-8")) as { sessionId: string; phase: string; ready: boolean };
     assert.equal(parsed.sessionId, "mock-brain-1", "共享文件 sessionId = 本次 spawn 大脑会话");
+    assert.equal(parsed.phase, "环境准备", "共享文件 phase 初始态 = 环境准备（new 模式同样写初始态）");
+    assert.equal(parsed.ready, false, "共享文件 ready 初始态 = false");
     // 唯一化的是 client 的 stateDir（engine.state 所在），不是共享 brain-session.json——路径不含唯一后缀
     assert.ok(!sharedFile.includes("/e2e-mcp-brain/"), "共享路径不含 e2e-mcp-brain/ 唯一子目录（非唯一化对象）");
   });
@@ -571,21 +577,22 @@ export async function run() {
     assert.ok(ins.includes("打开计算器"), "goal 占位符替换");
     assert.ok(ins.includes("errHits 非空"), "验收标准占位符替换");
     assert.ok(ins.includes("搭屏步骤"), "搭屏步骤嵌入（占位符 <搭屏步骤>）");
-    assert.ok(ins.includes("版本：v1"), "步骤模板版本块（doc-completeness）");
+    assert.ok(ins.includes("版本：v2"), "步骤模板版本块（doc-completeness——plan 66 改造后 v2）");
     assert.ok(ins.includes("变更历史"), "步骤模板变更历史");
     assert.ok(!ins.includes("<goal>") && !ins.includes("<验收标准>") && !ins.includes("<搭屏步骤>"), "占位符全部替换，无残留");
   });
 
-  test("buildThreeScreenWorkflow 默认归一化（1/4 1/4 1/2）嵌入 + 搭屏步骤齐全", () => {
+  test("buildThreeScreenWorkflow 默认归一化（1/4 1/4 1/2）嵌入 + 搭屏步骤齐全（command 分发器简短名——plan 66）", () => {
     const wf = buildThreeScreenWorkflow();
     assert.ok(wf.includes("norm_left=0.25 norm_mid=0.25"), "默认 norm_left/norm_mid = 0.25（1/4）");
     assert.ok(wf.includes("剩余 0.5"), "默认右列 = 0.5（1/2）");
-    assert.ok(wf.includes("screen_windows_list"), "步骤 1 枚举窗口");
-    assert.ok(wf.includes("screen_click"), "步骤 2 缺失窗口启动");
-    assert.ok(wf.includes("screen_layout_windows"), "步骤 3 三列平铺");
-    assert.ok(wf.includes("screen_perceive"), "步骤 4 全屏确认");
+    assert.ok(wf.includes('cu_observe {command:"list"}'), "步骤 1 枚举窗口（简短感知名，非 screen_windows_list）");
+    assert.ok(wf.includes('cu_act {command:"click"'), "步骤 2 缺失窗口启动");
+    assert.ok(wf.includes('cu_act {command:"layout"'), "步骤 3 三列平铺");
+    assert.ok(wf.includes('cu_observe {command:"perceive"}'), "步骤 4 全屏确认");
     assert.ok(wf.includes("三分屏就位"), "步骤 5 回报三分屏就位");
     assert.ok(wf.includes("不临场判断"), "布局失效恢复：重调不临场判断");
+    assert.ok(!wf.includes("screen_windows_list") && !wf.includes("screen_layout_windows"), "不露 screen_* 全名（command 分发器——简短名外露，引擎零改动）");
   });
 
   test("buildThreeScreenWorkflow env OH_THREE_SCREEN_NORM 覆盖归一化（0.3,0.3,0.4）", () => {

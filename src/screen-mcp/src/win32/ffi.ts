@@ -33,6 +33,7 @@ interface Win32Lib {
   user32: koffi.IKoffiLib;
   gdi32: koffi.IKoffiLib;
   kernel32: koffi.IKoffiLib;
+  imm32: koffi.IKoffiLib; // plan 57→ImmGetConversionStatus（IME 中英模式检测——GetKeyboardLayout 只判布局，shift 中英切换检测不到）
 }
 
 let lib: Win32Lib | null = null;
@@ -45,6 +46,7 @@ export function win32(): Win32Lib {
       user32: koffi.load("user32.dll"),
       gdi32: koffi.load("gdi32.dll"),
       kernel32: koffi.load("kernel32.dll"), // GetLastError（SendInput 失败诊断——审查 🔴#1）
+      imm32: koffi.load("imm32.dll"), // ImmGetConversionStatus（IME 转换状态——中英模式判定）
     };
   }
   return lib;
@@ -96,12 +98,15 @@ let fns: {
   sendInput: koffi.KoffiFunction;
   mapVirtualKey: koffi.KoffiFunction;
   getLastError: koffi.KoffiFunction;
+  immGetContext: koffi.KoffiFunction;
+  immGetConversionStatus: koffi.KoffiFunction;
+  immReleaseContext: koffi.KoffiFunction;
 } | null = null;
 
 /** 解析并缓存全部 FFI 函数（首次 win32() 后执行） */
 function ffi(): NonNullable<typeof fns> {
   if (fns) return fns;
-  const { user32, gdi32, kernel32 } = win32();
+  const { user32, gdi32, kernel32, imm32 } = win32();
   fns = {
     getSystemMetrics: user32.func("int GetSystemMetrics(int nIndex)"),
     systemParametersInfoW: user32.func("int __stdcall SystemParametersInfoW(unsigned int uiAction, unsigned int uiParam, void *pvParam, unsigned int fWinIni)"),
@@ -131,6 +136,10 @@ function ffi(): NonNullable<typeof fns> {
     sendInput: user32.func("unsigned int SendInput(unsigned int cInputs, void *pInputs, int cbSize)"),
     mapVirtualKey: user32.func("unsigned int MapVirtualKeyW(unsigned int uCode, unsigned int uMapType)"), // plan 57：VK → 扫描码（SendInput 纯修饰键）
     getLastError: kernel32.func("uint32 __stdcall GetLastError()"), // SendInput 失败诊断（返回 0 时读错误码——审查 🔴#1 不静默）
+    // plan 57：Imm*（IME 转换状态——中英模式检测；GetKeyboardLayout 只判布局语言，shift 中英切换不改 LCID 检测不到）
+    immGetContext: imm32.func("void *__stdcall ImmGetContext(HWND hWnd)"), // HIMC = void*（无 IME 上下文返回 NULL）
+    immGetConversionStatus: imm32.func("int __stdcall ImmGetConversionStatus(void *himc, _Out_ uint32_t *lpdwConversion, _Out_ uint32_t *lpdwSentence)"),
+    immReleaseContext: imm32.func("int __stdcall ImmReleaseContext(HWND hWnd, void *himc)"),
   };
   return fns;
 }
@@ -204,8 +213,21 @@ export function lcidToInputMethod(lcid: number): "en" | "zh" | null {
 }
 
 /**
- * 前台线程键盘布局 → 输入法判定（plan 56，毫秒级零 OCR）：
+ * IME 转换状态 → 输入法模式判定（纯函数，plan 57——GetKeyboardLayout 只判布局，此函数判中英模式）：
+ *   conversion & IME_CMODE_ALPHANUMERIC（0x0001）= 英文模式（shift 切换后）→ en；
+ *   否则中文模式 → zh。仅对"布局为中文"的输入法调用（英文键盘布局无 IME，直接 en）。
+ */
+export function imeModeToInputMethod(conversion: number): "en" | "zh" {
+  return (conversion & 0x0001) !== 0 ? "en" : "zh"; // IME_CMODE_ALPHANUMERIC
+}
+
+/**
+ * 前台线程键盘布局 → 输入法判定（plan 56，毫秒级零 OCR；plan 57 增强 IME 模式检测）：
  *   GetForegroundWindow → GetWindowThreadProcessId（线程 id）→ GetKeyboardLayout（LCID 低 16 位）→ lcidToInputMethod。
+ *   **布局为中文（微软拼音等）时，GetKeyboardLayout 只判"用的中文输入法"，无法反映 shift 中英切换后的
+ *   实际输入模式**——再经 ImmGetContext → ImmGetConversionStatus 查 IME 转换状态（imeModeToInputMethod）：
+ *   conversion & IME_CMODE_ALPHANUMERIC（0x0001）= 英文模式（返回 en），否则中文模式（返回 zh）。
+ *   Imm API 不可用（无 IME 上下文/调用失败）→ 保守按布局返回 zh（与旧行为一致）。
  *   无前台窗口（hwnd=0）或 LCID 无法判定 → null（调用方给 {ok:true, input_method:null} 语义）。
  */
 export function getForegroundInputMethod(): { input_method: "en" | "zh"; hwnd: number } | null {
@@ -215,9 +237,24 @@ export function getForegroundInputMethod(): { input_method: "en" | "zh"; hwnd: n
   const pidBuf = Buffer.alloc(4);
   const threadId = ffi().getWindowThreadProcessId(hwnd, pidBuf);
   const layout = ffi().getKeyboardLayout(threadId); // HKL = uintptr（64 位 bigint → Number 取低 16 位 LCID）
-  const inputMethod = lcidToInputMethod(Number(layout) & 0xffff);
-  if (inputMethod === null) return null;
-  return { input_method: inputMethod, hwnd };
+  const layoutMethod = lcidToInputMethod(Number(layout) & 0xffff);
+  if (layoutMethod === null) return null;
+  if (layoutMethod === "en") return { input_method: "en", hwnd }; // 英文键盘布局无 IME，直接 en
+  // 布局中文 → ImmGetConversionStatus 判实际中英模式（plan 57：微软拼音 shift 切换不改 HKL，必须查 IME 状态）
+  const himc = ffi().immGetContext(hwnd);
+  if (himc && hwndToNumber(himc) !== 0) {
+    try {
+      const convBuf = Buffer.alloc(4);
+      const sentBuf = Buffer.alloc(4);
+      const ok = ffi().immGetConversionStatus(himc, convBuf, sentBuf);
+      if (ok) {
+        return { input_method: imeModeToInputMethod(convBuf.readUInt32LE(0)), hwnd };
+      }
+    } finally {
+      ffi().immReleaseContext(hwnd, himc);
+    }
+  }
+  return { input_method: "zh", hwnd }; // Imm 不可用 → 保守按布局（中文输入法）
 }
 
 /** 窗口矩形（GetWindowRect，虚拟屏幕坐标）——结构字段经 koffi.decode 读取 */
@@ -502,6 +539,15 @@ function sleepSync(ms: number): void {
  */
 export function keyPress(vkCode: number | null, modifiers: number[] = []): void {
   const f = ffi();
+  // 纯 Shift 中英切换特判（plan 57 修正——实测）：SendInput + KEYEVENTF_SCANCODE 的 Shift
+  // 对 TSF 输入法（微软拼音 Win10/11）中英切换**无效**（指示器 label 不变）；keybd_event 发 shift 有效。
+  // 仅特判"单 shift 修饰键 + 无主键"（中英切换场景）；组合键（ctrl+shift 切输入法 / win+R 等）保持
+  // SendInput SCANCODE（plan 57/62 已验证系统快捷键识别必需）。
+  if (vkCode === null && modifiers.length === 1 && modifiers[0] === VK.SHIFT) {
+    f.keybdEvent(VK.SHIFT, 0, 0, 0); // 按下
+    f.keybdEvent(VK.SHIFT, 0, 0x0002, 0); // KEYEVENTF_KEYUP
+    return;
+  }
   // 修饰键全按下（SendInput + KEYEVENTF_SCANCODE——带扫描码才被 Windows 识别为系统快捷键）
   const scancodes = modifiers.map((vk) => f.mapVirtualKey(vk, 0)); // MAPVK_VK_TO_VSC
   for (const [i, vk] of modifiers.entries()) {

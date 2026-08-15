@@ -77,7 +77,7 @@ const SCREEN_TOOL_REQUIRED_ARGS: Readonly<Record<string, Readonly<Record<string,
   screen_window_title: { hwnd: "number" },
   screen_layout_windows: { left_hwnd: "number", right_hwnd: "number" }, // 可选: mid_hwnd / norm_left / norm_mid
   screen_clear_obstacles: { target_hwnd: "number", target_keyword: "string" },
-  screen_click: { x: "number", y: "number" },
+  screen_click: { x: "number", y: "number" }, // 可选: double（双击——引擎 schema 透传，不入 required）
   screen_scroll_page: { x: "number", y: "number", hwnd: "number" }, // 可选: direction
   screen_hotkey: { hwnd: "number", keys: "string" },
   screen_type: { hwnd: "number", text: "string" }, // 可选: enter / humanize

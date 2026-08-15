@@ -77,9 +77,15 @@ const TOOL_MAP: Record<string, MappedCall> = {
   desktop_mouse: {
     // S11 补漏（e2e 实测）：dispatch cmdClick/cmdScrollPage 聚焦点击走 throttledMouse
     //   → desktop_mouse {action:"click",x,y}；nuphus 时代 desktop_mouse 兼 click/scroll，
-    //   现滚动统一 screen_scroll_page 键盘翻页（坑 23/28），只映射 click 语义
+    //   现滚动统一 screen_scroll_page 键盘翻页（坑 23/28），只映射 click 语义。
+    // plan 62：double 保留透传（cmdClick 双击 → 引擎 click handler 的 double 分支——
+    //   审查 🔴#2：旧实现 adaptArgs 剥掉 double，双击原语在消费层被丢弃）
     tool: "screen_click",
-    adaptArgs: (args) => ({ x: Number(args.x), y: Number(args.y) }),
+    adaptArgs: (args) => ({
+      x: Number(args.x),
+      y: Number(args.y),
+      ...(args.double !== undefined ? { double: args.double } : {}),
+    }),
   },
   desktop_windows_list: { tool: "screen_windows_list" }, // 返回 {windows:[...]} 透传（toWindows 兼容）
   desktop_screen_size: { tool: "screen_screen_size" }, // 返回 {width,height} 透传

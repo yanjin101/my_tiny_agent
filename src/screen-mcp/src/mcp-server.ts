@@ -34,6 +34,7 @@ import {
   keyPress,
   listWindows,
   mouseClick,
+  mouseDoubleClick,
   setForegroundWindow,
   setWindowPos,
   showWindow,
@@ -712,12 +713,14 @@ function clearObstacles(args: Record<string, unknown>): CmdResult {
   return { cmd: "clear_obstacles", ok: true, obstacles_found: moved.length, moved };
 }
 
-/** 确定性原语：点击（SetCursorPos + mouse_event） */
-function click(args: Record<string, unknown>): CmdResult {
+/** 确定性原语：点击（SetCursorPos + mouse_event；double:true = 双击——启动应用/文件关联，plan 62） */
+export function click(args: Record<string, unknown>): CmdResult {
   const x = Number(args.x ?? 0);
   const y = Number(args.y ?? 0);
-  mouseClick(x, y);
-  return { cmd: "click", ok: true, x, y };
+  const double = args.double === true;
+  if (double) mouseDoubleClick(x, y);
+  else mouseClick(x, y);
+  return { cmd: double ? "double_click" : "click", ok: true, x, y };
 }
 
 /** 确定性原语：键盘翻页（PageDown/PageUp，滚动用） */

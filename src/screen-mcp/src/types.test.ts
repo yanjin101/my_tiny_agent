@@ -1,9 +1,10 @@
 // =============================================================================
-// 测试：screen-mcp 工具 schema 单一事实源（SCREEN_TOOLS——plan 61 感知工具选型提示）
+// 测试：screen-mcp 工具 schema 单一事实源（SCREEN_TOOLS——plan 61 感知工具选型提示 + plan 62 双击）
 // 覆盖（spec/design 测试接缝）：
 //   1 SCREEN_TOOLS 16 工具齐全（契约对齐参考源冻结）
 //   2 选型提示：windows_list/perceive/icons/act 等 description 含"何时用"选型提示
 //     （确定性 win API / YOLO / OCR 三通道分工 + 禁用途——大脑选型引导，plan 61）
+//   3 plan 62：screen_click double 可选参数（双击语义——required 不变 x/y，缺省单击）
 // 纯数据测试（零 Win32 依赖）——直接断言引擎 schema 常量（单一事实源）。
 // 测试格式：{name, fn} 数组 + 末尾 for await 串行（本项目模式，参考 layout-norm.test.ts）
 // =============================================================================
@@ -66,6 +67,16 @@ export async function run() {
     const d = desc("screen_act");
     assert.ok(d.includes("确定性"), "含确定性标注");
     assert.ok(d.includes("win API"), "含 win API 配合引导");
+  });
+
+  test("plan 62：screen_click double 可选（双击语义——required 不变 x/y，缺省单击）", () => {
+    const t = SCREEN_TOOLS.find((s) => s.name === "screen_click");
+    assert.ok(t, "SCREEN_TOOLS 含 screen_click");
+    const props = t!.inputSchema.properties;
+    assert.equal(props.double!.type, "boolean", "double 为 boolean");
+    assert.ok(props.double!.description!.includes("双击"), "double 描述含双击语义");
+    assert.deepEqual(t!.inputSchema.required, ["x", "y"], "required 不变 x/y（double 可选不入 required）");
+    assert.ok(t!.description.includes("double:true 双击"), "工具 description 含双击语义说明");
   });
 
   // 顺序执行（真正串行——沿用本项目测试模式）

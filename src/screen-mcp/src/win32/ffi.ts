@@ -32,6 +32,7 @@ export function assertWindowsPlatform(): void {
 interface Win32Lib {
   user32: koffi.IKoffiLib;
   gdi32: koffi.IKoffiLib;
+  kernel32: koffi.IKoffiLib;
 }
 
 let lib: Win32Lib | null = null;
@@ -43,6 +44,7 @@ export function win32(): Win32Lib {
     lib = {
       user32: koffi.load("user32.dll"),
       gdi32: koffi.load("gdi32.dll"),
+      kernel32: koffi.load("kernel32.dll"), // GetLastError（SendInput 失败诊断——审查 🔴#1）
     };
   }
   return lib;
@@ -93,12 +95,13 @@ let fns: {
   keybdEvent: koffi.KoffiFunction;
   sendInput: koffi.KoffiFunction;
   mapVirtualKey: koffi.KoffiFunction;
+  getLastError: koffi.KoffiFunction;
 } | null = null;
 
 /** 解析并缓存全部 FFI 函数（首次 win32() 后执行） */
 function ffi(): NonNullable<typeof fns> {
   if (fns) return fns;
-  const { user32, gdi32 } = win32();
+  const { user32, gdi32, kernel32 } = win32();
   fns = {
     getSystemMetrics: user32.func("int GetSystemMetrics(int nIndex)"),
     systemParametersInfoW: user32.func("int __stdcall SystemParametersInfoW(unsigned int uiAction, unsigned int uiParam, void *pvParam, unsigned int fWinIni)"),
@@ -127,8 +130,21 @@ function ffi(): NonNullable<typeof fns> {
     keybdEvent: user32.func("void keybd_event(unsigned char vk, unsigned char scan, unsigned long flags, int extra)"),
     sendInput: user32.func("unsigned int SendInput(unsigned int cInputs, void *pInputs, int cbSize)"),
     mapVirtualKey: user32.func("unsigned int MapVirtualKeyW(unsigned int uCode, unsigned int uMapType)"), // plan 57：VK → 扫描码（SendInput 纯修饰键）
+    getLastError: kernel32.func("uint32 __stdcall GetLastError()"), // SendInput 失败诊断（返回 0 时读错误码——审查 🔴#1 不静默）
   };
   return fns;
+}
+
+/**
+ * 测试注入：替换 FFI 函数表（plan 62——mouseClick/mouseDoubleClick/keyPress 事件序列级断言用，
+ * mock 零真实输入）。默认 null = koffi 真实加载；测试传 mock 表（Partial——只提供被测函数，
+ * 任意签名，见 MockFfiTable）断言调用序列，结束传 null 恢复真实路径（与 resetProgress/resetThrottle
+ * 测试辅助惯例一致）。
+ */
+export type MockFfiTable = Record<string, (...args: any[]) => any>;
+
+export function setMockFfi(mock: Partial<MockFfiTable> | null): void {
+  fns = mock as NonNullable<typeof fns> | null;
 }
 
 /** 外部指针对象 → number（HWND 值；null 返回 0） */
@@ -371,6 +387,80 @@ export function captureWindow(hwnd: number, width: number, height: number): Buff
 // 输入（SendInput 鼠标/键盘）
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// INPUT 结构布局（SendInput——x64/x86 ABI 不同，koffi 运行时探测防硬编码单一 arch）
+//   Windows INPUT（WinUser.h）：
+//     DWORD type;                  // offset 0（4 字节）
+//     union {                      // x64: offset 8（uintptr 8 字节对齐）；x86: offset 4
+//       MOUSEINPUT      mi;        // x64: 32 字节
+//       KEYBDINPUT      ki;        // x64: 24 字节（wVk@0 wScan@2 dwFlags@4 time@8 dwExtraInfo@16）
+//       HARDWAREINPUT   hi;        // 8 字节
+//     };
+//   sizeof(INPUT)：x64=40 / x86=28——SendInput 的 cbSize 必须 = sizeof(INPUT)，否则返回 0
+//     （ERROR_INVALID_PARAMETER）静默失败。审查 🔴#1 实机证据：旧实现 Buffer.alloc(28) +
+//     wVk@4/wScan@6 是 x86 布局——x64 下 cbSize=28 直接 ERROR_INVALID_PARAMETER，
+//     wVk 实际 @8/@10（@4-7 是 padding 被忽略），全部 SendInput 键盘路径在 x64 上都是死路。
+//   布局取值：KEYBDINPUT 内 wVk/wScan/dwFlags 相对 union 起点偏移固定（0/2/4，2/4 字节对齐
+//     两 arch 一致），union 起点 = round_up(sizeof(type)=4, alignof(union))。
+// ---------------------------------------------------------------------------
+const KEYBDINPUT = koffi.struct("KEYBDINPUT", {
+  wVk: "uint16",
+  wScan: "uint16",
+  dwFlags: "uint32",
+  time: "uint32",
+  dwExtraInfo: "uintptr",
+});
+const MOUSEINPUT = koffi.struct("MOUSEINPUT", {
+  dx: "int32",
+  dy: "int32",
+  mouseData: "uint32",
+  dwFlags: "uint32",
+  time: "uint32",
+  dwExtraInfo: "uintptr",
+});
+const HARDWAREINPUT = koffi.struct("HARDWAREINPUT", {
+  uMsg: "uint32",
+  wParamL: "uint16",
+  wParamH: "uint16",
+});
+const INPUT_U = koffi.union("INPUT_U", { mi: MOUSEINPUT, ki: KEYBDINPUT, hi: HARDWAREINPUT });
+const INPUT = koffi.struct("INPUT", { type: "uint32", u: INPUT_U });
+
+/** INPUT 结构运行时布局（模块加载时 koffi.sizeof/alignof 探测——x64/x86 自适应） */
+export const INPUT_LAYOUT: { cbSize: number; wVk: number; wScan: number; dwFlags: number } = (() => {
+  const unionAlign = koffi.alignof(INPUT_U); // union 对齐（uintptr 决定：x64=8 / x86=4）
+  const wVk = Math.ceil(4 / unionAlign) * unionAlign; // union 起点 = round_up(sizeof(type)=4, unionAlign)
+  return {
+    /** sizeof(INPUT)——SendInput cbSize 参数（x64=40 / x86=28） */
+    cbSize: koffi.sizeof(INPUT),
+    /** ki.wVk 偏移（相对 INPUT 起点；x64=8 / x86=4） */
+    wVk,
+    /** ki.wScan 偏移（相对 INPUT 起点；x64=10 / x86=6） */
+    wScan: wVk + 2,
+    /** ki.dwFlags 偏移（相对 INPUT 起点；x64=12 / x86=8） */
+    dwFlags: wVk + 4,
+  };
+})();
+
+/** 构造 INPUT 键盘事件缓冲（真实 ABI：cbSize=sizeof(INPUT) + ki 字段按 union 偏移——审查 🔴#1） */
+function makeKeyboardInput(wVk: number, wScan: number, flags: number): Buffer {
+  const buf = Buffer.alloc(INPUT_LAYOUT.cbSize);
+  buf.writeUInt32LE(1, 0); // INPUT_KEYBOARD = 1
+  buf.writeUInt16LE(wVk, INPUT_LAYOUT.wVk); // ki.wVk
+  buf.writeUInt16LE(wScan, INPUT_LAYOUT.wScan); // ki.wScan
+  buf.writeUInt32LE(flags, INPUT_LAYOUT.dwFlags); // ki.dwFlags
+  return buf;
+}
+
+/** SendInput 调用 + 返回值检查（0 = 失败——抛 ERR 不静默；审查 🔴#1：旧实现不检查，cbSize 错时静默失败） */
+function sendInputChecked(f: NonNullable<typeof fns>, input: Buffer, what: string): void {
+  const sent = f.sendInput(1, input, INPUT_LAYOUT.cbSize);
+  if (sent === 0) {
+    const err = f.getLastError();
+    throw new Error(`${ERR_PREFIX}: SendInput ${what}失败（返回 0——GetLastError=${err}，cbSize=${INPUT_LAYOUT.cbSize}）`);
+  }
+}
+
 /** 鼠标点击（SendInput：move + left down/up） */
 export function mouseClick(x: number, y: number): void {
   const f = ffi();
@@ -380,48 +470,51 @@ export function mouseClick(x: number, y: number): void {
 }
 
 /**
- * 键盘按键（keybd_event：按下+抬起，含修饰键；vkCode null = 纯修饰键——修饰按下+抬起无主键，
- * plan 57：支持 Ctrl+Shift 切输入法等纯修饰键组合）。
- * 纯修饰键用 **SendInput + KEYEVENTF_SCANCODE**（带扫描码的修饰键才被 Windows 识别为输入法
- * 切换等系统快捷键——keybd_event 纯 VK 无扫描码对系统快捷键无效，plan 57 实机验证发现）。
+ * 鼠标双击（SendInput：move + left down/up ×2，间隔 ~80ms——双击语义，文件关联/启动应用，
+ * plan 62）：单击在 Windows 双击速度阈值内只算"两次独立单击"（不触发文件关联打开），
+ * 需 ~80ms 间隔的二次 down/up 组成双击。同步阻塞（busy-wait 80ms 可接受——设计 §关键实现点）。
+ */
+export function mouseDoubleClick(x: number, y: number): void {
+  const f = ffi();
+  f.setCursorPos(x, y);
+  f.mouseEvent(0x0002, 0, 0, 0, 0); // LEFTDOWN
+  f.mouseEvent(0x0004, 0, 0, 0, 0); // LEFTUP
+  sleepSync(80); // 双击间隔（Windows GetDoubleClickTime 默认 500ms 阈值内）
+  f.mouseEvent(0x0002, 0, 0, 0, 0);
+  f.mouseEvent(0x0004, 0, 0, 0, 0);
+}
+
+/** 同步短延迟（busy-wait——mouseDoubleClick 双击间隔用；异步 sleep 不可用于同步原语，80ms 可接受） */
+function sleepSync(ms: number): void {
+  const end = Date.now() + ms;
+  while (Date.now() < end);
+}
+
+/**
+ * 键盘按键（plan 62 重构——主键 keybd_event + **修饰键统一 SendInput + KEYEVENTF_SCANCODE**）：
+ * 带扫描码的修饰键才被 Windows 识别为系统快捷键（Win/Win+R 打开运行对话框 / Ctrl+Shift 切输入法——
+ * keybd_event 纯 VK 无扫描码对系统快捷键无效，plan 57 实机验证 + plan 62 Win 键修复）。
+ * vkCode null = 纯修饰键（修饰按下+抬起无主键，如 ctrl,shift 切输入法——原 sendModifierChord 路径
+ * 合并进本函数，plan 62 决策：统一修饰键路径，sendModifierChord 删除）。
+ * 扫描码 = MapVirtualKey(vk, MAPVK_VK_TO_VSC=0)；dwFlags = KEYEVENTF_SCANCODE（0x0008）。
+ * INPUT 缓冲 = makeKeyboardInput（真实 ABI：cbSize=sizeof(INPUT) + ki 字段按 union 偏移——
+ * 审查 🔴#1：旧实现 x86 布局 x64 死路）；SendInput 返回值检查（0 = 失败抛 ERR，不静默）。
  */
 export function keyPress(vkCode: number | null, modifiers: number[] = []): void {
   const f = ffi();
-  // 纯修饰键（无主键）：SendInput + 扫描码（系统快捷键识别——输入法切换）
-  if (vkCode === null && modifiers.length > 0) {
-    sendModifierChord(modifiers);
-    return;
+  // 修饰键全按下（SendInput + KEYEVENTF_SCANCODE——带扫描码才被 Windows 识别为系统快捷键）
+  const scancodes = modifiers.map((vk) => f.mapVirtualKey(vk, 0)); // MAPVK_VK_TO_VSC
+  for (const [i, vk] of modifiers.entries()) {
+    sendInputChecked(f, makeKeyboardInput(vk, scancodes[i]! & 0xffff, 0x0008), "修饰键按下"); // KEYEVENTF_SCANCODE
   }
-  for (const m of modifiers) f.keybdEvent(m, 0, 0, 0); // 修饰键按下
+  // 主键（keybd_event——主键无需扫描码，系统快捷键由修饰键识别）
   if (vkCode !== null) {
     f.keybdEvent(vkCode, 0, 0, 0); // 主键按下
     f.keybdEvent(vkCode, 0, 0x0002, 0); // KEYEVENTF_KEYUP
   }
-  for (const m of [...modifiers].reverse()) f.keybdEvent(m, 0, 0x0002, 0); // 修饰键抬起
-}
-
-/**
- * 纯修饰键组合（如 Ctrl+Shift 切输入法）——SendInput + KEYEVENTF_SCANCODE（plan 57）：
- * 修饰键全按下（带扫描码）→ 短暂保持 → 修饰键全抬起（带扫描码）。
- * 扫描码 = MapVirtualKey(vk, MAPVK_VK_TO_VSC=0)；dwFlags = KEYEVENTF_SCANCODE（0x0008）。
- */
-function sendModifierChord(modifiers: number[]): void {
-  const f = ffi();
-  const scancodes = modifiers.map((vk) => f.mapVirtualKey(vk, 0)); // MAPVK_VK_TO_VSC
-  // INPUT 结构（28 字节：type(4) + union(24)，ki.wVk@4 + wScan@6 + dwFlags@12）
-  const input = Buffer.alloc(28);
-  input.writeUInt32LE(1, 0); // INPUT_KEYBOARD = 1
+  // 修饰键全抬起（SendInput + SCANCODE + KEYUP）
   for (const [i, vk] of modifiers.entries()) {
-    input.writeUInt16LE(vk, 4); // ki.wVk
-    input.writeUInt16LE(scancodes[i]! & 0xffff, 6); // ki.wScan
-    input.writeUInt32LE(0x0008, 12); // ki.dwFlags = KEYEVENTF_SCANCODE
-    f.sendInput(1, input, 28);
-  }
-  for (const [i, vk] of modifiers.entries()) {
-    input.writeUInt16LE(vk, 4);
-    input.writeUInt16LE(scancodes[i]! & 0xffff, 6);
-    input.writeUInt32LE(0x0008 | 0x0002, 12); // + KEYEVENTF_KEYUP
-    f.sendInput(1, input, 28);
+    sendInputChecked(f, makeKeyboardInput(vk, scancodes[i]! & 0xffff, 0x0008 | 0x0002), "修饰键抬起"); // KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
   }
 }
 
@@ -450,17 +543,13 @@ export async function typeText(
   }
 }
 
-/** Unicode 字符输入（SendInput KEYEVENTF_UNICODE=0x4——wScan 直接传 UTF-16 码元） */
+/** Unicode 字符输入（SendInput KEYEVENTF_UNICODE=0x4——wScan 直接传 UTF-16 码元；
+ *  wVk 必须为 0——UNICODE 模式 Windows 忽略 wVk；真实 ABI 布局（审查 🔴#1：旧实现 wScan@8 是 x86 布局）） */
 function typeUnicodeChar(ch: string): void {
   const unit = ch.charCodeAt(0);
-  // INPUT 结构（28 字节：type(4) + union(24)，这里只填 type + ki 的 wScan/flags）
-  const input = Buffer.alloc(28);
-  input.writeUInt32LE(1, 0); // INPUT_KEYBOARD = 1
-  input.writeUInt16LE(unit, 8); // ki.wScan = UTF-16 码元
-  input.writeUInt32LE(0x0004, 12); // ki.dwFlags = KEYEVENTF_UNICODE
-  ffi().sendInput(1, input, 28);
-  input.writeUInt32LE(0x0004 | 0x0002, 12); // + KEYEVENTF_KEYUP
-  ffi().sendInput(1, input, 28);
+  const f = ffi();
+  sendInputChecked(f, makeKeyboardInput(0, unit, 0x0004), "Unicode 按下"); // KEYEVENTF_UNICODE
+  sendInputChecked(f, makeKeyboardInput(0, unit, 0x0004 | 0x0002), "Unicode 抬起"); // + KEYEVENTF_KEYUP
 }
 
 /** 字符 → 虚拟键码（简化映射：ASCII 字母/数字/空格/回车；其余用 Unicode 输入） */

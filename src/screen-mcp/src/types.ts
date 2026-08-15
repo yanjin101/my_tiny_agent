@@ -105,8 +105,16 @@ export const SCREEN_TOOLS: readonly ScreenToolSchema[] = [
   },
   {
     name: "screen_click",
-    description: "在屏幕坐标 (x, y) 处单击左键（用于点击 tab/文件树条目）。坐标来自 screen_perceive 返回的 targets（取元素中心 x+w/2, y+h/2）。",
-    inputSchema: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"] },
+    description: "在屏幕坐标 (x, y) 处单击左键（用于点击 tab/文件树条目）；double:true 双击（启动应用/打开文件夹——文件关联）。坐标来自 screen_perceive 返回的 targets（取元素中心 x+w/2, y+h/2）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        x: { type: "number" },
+        y: { type: "number" },
+        double: { type: "boolean", description: "可选：true = 双击左键（启动应用/文件关联），缺省 = 单击" },
+      },
+      required: ["x", "y"],
+    },
   },
   {
     name: "screen_scroll_page",

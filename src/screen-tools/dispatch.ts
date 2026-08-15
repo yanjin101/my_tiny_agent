@@ -107,10 +107,11 @@ async function cmdScrollPage(ctx: DispatchContext, x: number, y: number, hwnd: n
   };
 }
 
-async function cmdClick(ctx: DispatchContext, x: number, y: number): Promise<CmdResult> {
-  await throttledMouse(ctx.call, { action: "click", x, y });
+/** 点击（double:true = 双击——文件关联/启动应用，plan 62；节流 + 渲染稳定等待） */
+async function cmdClick(ctx: DispatchContext, x: number, y: number, double = false): Promise<CmdResult> {
+  await throttledMouse(ctx.call, { action: "click", x, y, ...(double ? { double: true } : {}) });
   await sleep(800); // 点击后渲染稳定
-  return { cmd: "click", x, y, ok: true };
+  return { cmd: double ? "double_click" : "click", x, y, ok: true };
 }
 
 async function cmdType(ctx: DispatchContext, hwnd: number, text: string): Promise<CmdResult> {
@@ -160,7 +161,7 @@ export async function dispatchScreenTool(
     case "screen_back":
       return await cmdBack(ctx, Number(args.hwnd));
     case "screen_click":
-      return await cmdClick(ctx, Number(args.x), Number(args.y));
+      return await cmdClick(ctx, Number(args.x), Number(args.y), args.double === true); // plan 62：double 透传（双击——文件关联/启动应用）
     case "screen_layout_windows":
       return await cmdLayoutWindows(ctx.call, Number(args.left_hwnd), Number(args.right_hwnd), ctx.py);
     case "screen_clear_obstacles":

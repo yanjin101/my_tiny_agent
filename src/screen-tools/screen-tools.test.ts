@@ -222,6 +222,30 @@ export async function run() {
     assert.deepEqual((m as [string, Record<string, unknown>])[1], { action: "click", x: 10, y: 20 });
   });
 
+  test("dispatch：screen_click double:true → desktop_mouse 透传 double + cmd=double_click（plan 62 双击原语——审查 🔴#2）", async () => {
+    const { ctx, calls } = makeCtx([]);
+    const r = (await dispatchScreenTool(ctx, "screen_click", { x: 10, y: 20, double: true })) as { cmd: string; ok: boolean };
+    const m = calls.find(([t]) => t === "desktop_mouse");
+    assert.ok(m, "调用 desktop_mouse");
+    assert.deepEqual(
+      (m as [string, Record<string, unknown>])[1],
+      { action: "click", x: 10, y: 20, double: true },
+      "double 透传（旧实现硬编码丢弃——审查 🔴#2）",
+    );
+    assert.equal(r.cmd, "double_click", "cmd 区分双击");
+    assert.equal(r.ok, true);
+  });
+
+  test("dispatch：screen_click double:false/缺省 → 单击（不带 double 字段——行为保持）", async () => {
+    for (const args of [{ x: 1, y: 2, double: false }, { x: 1, y: 2 }]) {
+      const { ctx, calls } = makeCtx([]);
+      const r = (await dispatchScreenTool(ctx, "screen_click", args)) as { cmd: string };
+      const m = calls.find(([t]) => t === "desktop_mouse") as [string, Record<string, unknown>];
+      assert.deepEqual(m[1], { action: "click", x: 1, y: 2 }, `args=${JSON.stringify(args)} → 无 double 字段`);
+      assert.equal(r.cmd, "click", "cmd 单击");
+    }
+  });
+
   test("dispatch：screen_type → desktop_input(type 逐字符 + enter)", async () => {
     const { ctx, calls } = makeCtx([]);
     const r = (await dispatchScreenTool(ctx, "screen_type", { hwnd: 5, text: "ab" })) as { typed_chars: number };
@@ -508,6 +532,28 @@ export async function run() {
     assert.equal(r.cmd, "click", "返回透传");
     assert.equal(calls.length, 1, "映射 1 次调用");
     assert.equal(calls[0], 'screen_click:{"x":100,"y":200}', `映射到 screen_click 且剥掉 action（实际 ${calls[0]}）`);
+    bridge.close();
+  });
+
+  test("ScreenMcpBridge：desktop_mouse double → screen_click 保留 double（plan 62 链路贯通——审查 🔴#2）", async () => {
+    // 完整链路：dispatch cmdClick(double) → desktop_mouse{double} → bridge adaptArgs 保留 double
+    //   → 引擎 screen_click click handler double 分支（mcp-server.test.ts 已断言引擎侧）
+    const calls: string[] = [];
+    const fakeClient = {
+      initialize: async () => ({}),
+      callTool: async (tool: string, args: Record<string, unknown>) => {
+        calls.push(`${tool}:${JSON.stringify(args)}`);
+        return { content: [{ type: "text", text: '{"cmd":"double_click","ok":true}' }] };
+      },
+      close: () => {},
+    };
+    const bridge = new ScreenMcpBridge({
+      bin: "/mock/screen-mcp.js",
+      clientFactory: () => fakeClient as never,
+    });
+    const r = (await bridge.call("desktop_mouse", { action: "click", x: 100, y: 200, double: true })) as { cmd: string };
+    assert.equal(r.cmd, "double_click", "返回透传（引擎双击）");
+    assert.equal(calls[0], 'screen_click:{"x":100,"y":200,"double":true}', `double 保留透传引擎（实际 ${calls[0]}）`);
     bridge.close();
   });
 

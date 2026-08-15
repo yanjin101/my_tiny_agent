@@ -74,6 +74,7 @@ async function runAll() {
     await runOnly("hotkey-parse", "../screen-mcp/src/hotkey-parse.test.ts", "run"); // plan 57：hotkey 纯修饰键解析（纯函数）
     await runOnly("yolo", "../screen-mcp/src/vision/yolo.test.ts", "run"); // plan 59：YOLO 图标检测纯函数（letterbox/decode/nms——零真实模型）
     await runOnly("screen-mcp-types", "../screen-mcp/src/types.test.ts", "run"); // plan 61：工具 schema 选型提示断言
+    await runOnly("screen-mcp-server", "../screen-mcp/src/mcp-server.test.ts", "run"); // plan 62：click 双击分支断言（mock ffi）
     await runOnly("session-start-env", "../../.agents/hooks/session-start-env/handler.test.ts", "run");
     await runOnly("service", "../../built-in-cli/service/service.test.ts", "run");
     await runOnly("trace", "../../built-in-cli/trace/trace.test.ts", "run");
@@ -217,6 +218,10 @@ async function runAll() {
   // screen-mcp 工具 schema 选型提示测试（plan 61——SCREEN_TOOLS description 断言，纯数据零依赖）
   const screenMcpTypesTest = await import("../screen-mcp/src/types.test.ts");
   await screenMcpTypesTest.run();
+
+  // screen-mcp mcp-server 测试（plan 62——click 双击分支，setMockFfi mock 零真实输入）
+  const screenMcpServerTest = await import("../screen-mcp/src/mcp-server.test.ts");
+  await screenMcpServerTest.run();
 
   // session-start-env hook 测试（plan 35 约束 3 三分屏环境准备——env.md → AGENTS.md 专属节）
   const sessionStartEnvTest = await import("../../.agents/hooks/session-start-env/handler.test.ts");
